@@ -968,6 +968,17 @@ int main()
 	};
 	hooks.pollIntervalMs = 1;
 	hooks.submitTimeoutMs = 150;
+	bool auxArmed = false;
+	int32_t auxSlot = -1;
+	std::string auxFilter;
+	uint32_t auxCalls = 0;
+	hooks.readAuxPose = [&](bool arm, int32_t slot, const std::string& filter) -> std::string {
+		++auxCalls;
+		auxArmed = arm;
+		auxSlot = slot;
+		auxFilter = filter;
+		return R"({"ok":true,"probe":"mock"})";
+	};
 
 	GakuMotion::autotools::Adapter adapter(hooks);
 
@@ -976,7 +987,7 @@ int main()
 	Check(!adapter.IsConnected() && env.tools.empty(), "disconnected when registry unavailable");
 	env.registryAvailable = true;
 	adapter.OnTick();
-	Check(adapter.IsConnected() && env.tools.size() == 16, "lazy connect registers 16 tools");
+	Check(adapter.IsConnected() && env.tools.size() == 17, "lazy connect registers 17 tools");
 
 	// 2. Verify thread assignment invariant (never submit+poll on THREAD_MAIN)
 	auto checkThread = [&](const char* name, uint32_t expectedThread) {
@@ -987,6 +998,7 @@ int main()
 	checkThread("motion.status", GAKU_AUTOTOOLS_THREAD_MAIN);
 	checkThread("motion.scene_nodes", GAKU_AUTOTOOLS_THREAD_MAIN);
 	checkThread("diag.physics", GAKU_AUTOTOOLS_THREAD_MAIN);
+	checkThread("diag.aux", GAKU_AUTOTOOLS_THREAD_MAIN);
 	checkThread("diag.face", GAKU_AUTOTOOLS_THREAD_MAIN);
 	checkThread("diag.burst", GAKU_AUTOTOOLS_THREAD_MAIN);
 	checkThread("motion.list", GAKU_AUTOTOOLS_THREAD_ANY);
@@ -1013,7 +1025,7 @@ int main()
 		Check(st1 == GAKU_E_SIZE && req > sizeof(tiny), "motion.status returns GAKU_E_SIZE on small buffer");
 	}
 
-	// 4. Smoke all 16 tools + async Pending -> Ok polling
+	// 4. Smoke all 17 tools + async Pending -> Ok polling
 	const auto stRes = env.CallTool("motion.status");
 	Check(stRes.BoolPath("ready", false) && stRes.FloatPath("camera.output.fov", 0.0f) == 40.0f &&
 	      stRes.StringPath("actor.character", "") == "hski" &&
@@ -1227,6 +1239,15 @@ int main()
 
 	const auto physRes = env.CallTool("diag.physics");
 	Check(physRes.IntPath("solvedBones", 0) == 18, "diag.physics reads diagnostics/v1");
+	const auto auxArm = env.CallTool("diag.aux", R"({"action":"arm","slot_index":2,"filter":"ForeArm_H"})");
+	Check(auxArm.StringPath("probe", "") == "mock" && auxCalls == 1 && auxArmed && auxSlot == 2 &&
+	      auxFilter == "ForeArm_H", "diag.aux routes slot and exact case filter to the probe");
+	env.CallTool("diag.aux");
+	Check(auxCalls == 2 && !auxArmed && auxSlot == -1 && auxFilter.empty(),
+	      "diag.aux defaults to reading without supplying selection parameters");
+	env.CallTool("diag.aux", R"({"action":"arm"})");
+	Check(auxCalls == 3 && auxArmed && auxSlot == -1 && auxFilter.empty(),
+	      "diag.aux can arm the active or selected actor");
 	const auto faceRes = env.CallTool("diag.face");
 	Check(faceRes.IntPath("matchedCount", 0) == 1, "diag.face reads diagnostics/v1");
 	const auto burstRes = env.CallTool("diag.burst", R"({"dump_trace":true})");
@@ -1238,6 +1259,16 @@ int main()
 		const auto r = env.CallTool(tool, args, false);
 		Check(!r.BoolPath("ok", true) && r.StringPath("status", "") == "InvalidArgument", label);
 	};
+	checkInvalid("diag.aux", R"({"action":"clear"})", "diag.aux rejects unsupported action");
+	checkInvalid("diag.aux", R"({"action":"read","filter":"Sleeve"})", "diag.aux rejects selection on read");
+	checkInvalid("diag.aux", R"({"slot_index":0})", "diag.aux rejects selection with default action");
+	checkInvalid("diag.aux", R"({"action":"arm","slot_index":1.5})", "diag.aux rejects fractional slot");
+	checkInvalid("diag.aux", R"({"action":"arm","slot_index":2147483648})", "diag.aux rejects out-of-range slot");
+	checkInvalid("diag.aux", R"({"action":"arm","filter":42})", "diag.aux rejects non-string filter");
+	const std::string longAuxFilter = R"({"action":"arm","filter":")" + std::string(65, 'x') + "\"}";
+	checkInvalid("diag.aux", longAuxFilter.c_str(), "diag.aux rejects oversized filter");
+	checkInvalid("diag.aux", R"({"action":"arm","unknown":true})", "diag.aux rejects unknown field");
+	Check(auxCalls == 3, "invalid diag.aux requests do not invoke the probe");
 	checkInvalid("motion.load", R"({"motion_key":"track_alpha","mode":"fast"})", "motion.load invalid mode");
 	checkInvalid("motion.list", R"({"filter":123})", "motion.list non-string filter");
 	checkInvalid("motion.transport", R"({"action":"seek_frame","frame":-1})", "motion.transport negative seek_frame");

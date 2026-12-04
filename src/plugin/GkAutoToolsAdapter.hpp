@@ -111,6 +111,7 @@ namespace GakuMotion::autotools
 		std::function<void(const char*)> logWarn;
 		uint32_t pollIntervalMs{2};
 		uint32_t submitTimeoutMs{5000};
+		std::function<std::string(bool arm, int32_t slotIndex, const std::string& filter)> readAuxPose;
 	};
 
 	class Adapter
@@ -807,6 +808,10 @@ namespace GakuMotion::autotools
 		{
 			return InvokeTrampoline(ud, a, c, r, req, [](Adapter& s, const jsonlite::Value& args) { return s.HandleDiagPhysics(args); });
 		}
+		static GakuStatus InvokeDiagAux(void* ud, const char* a, uint32_t c, char* r, uint32_t* req)
+		{
+			return InvokeTrampoline(ud, a, c, r, req, [](Adapter& s, const jsonlite::Value& args) { return s.HandleDiagAux(args); });
+		}
 		static GakuStatus InvokeDiagFace(void* ud, const char* a, uint32_t c, char* r, uint32_t* req)
 		{
 			return InvokeTrampoline(ud, a, c, r, req, [](Adapter& s, const jsonlite::Value& args) { return s.HandleDiagFace(args); });
@@ -1259,6 +1264,18 @@ namespace GakuMotion::autotools
 					GAKU_AUTOTOOLS_REGISTRY_VERSION,
 					sizeof(GakuAutoToolsToolDescV1),
 					kOwnerPluginId,
+					"diag.aux",
+					"Arm an auxiliary pose sample for the next actor tick or read the sampled transforms.",
+					R"({"type":"object","properties":{"action":{"type":"string","enum":["arm","read"],"default":"read"},"slot_index":{"type":"integer","minimum":0,"maximum":2147483647,"description":"Actor slot for arm only."},"filter":{"type":"string","maxLength":64,"description":"Case-sensitive bone name substring for arm only, up to 64 UTF-8 bytes."}},"additionalProperties":false})",
+					GAKU_AUTOTOOLS_THREAD_MAIN,
+					0u,
+					&InvokeDiagAux,
+					this
+				},
+				{
+					GAKU_AUTOTOOLS_REGISTRY_VERSION,
+					sizeof(GakuAutoToolsToolDescV1),
+					kOwnerPluginId,
 					"diag.face",
 					"Read filtered GakuMotion facial channel diagnostics on the active or selected actor.",
 					R"({"type":"object","properties":{"only_active":{"type":"boolean","default":true},"only_diff":{"type":"boolean","default":false},"eps":{"type":"number","default":0.0001},"filter":{"type":"string","default":""},"limit":{"type":"integer","default":64},"slot_index":{"type":"integer"}}})",
@@ -1303,7 +1320,7 @@ namespace GakuMotion::autotools
 			connected_.store(true, std::memory_order_release);
 			if (hooks_.logInfo)
 			{
-				hooks_.logInfo("[GakuMotion][AutoTools] Registered 16 tools via gakuautotools.registry/v1");
+				hooks_.logInfo("[GakuMotion][AutoTools] Registered 17 tools via gakuautotools.registry/v1");
 			}
 			return true;
 		}
@@ -3735,6 +3752,39 @@ namespace GakuMotion::autotools
 			return "{\"ok\":true,\"available\":true,\"formationActive\":false"
 				",\"reason\":" + JStr(summary.reason) +
 				"," + PhysicsFieldsJson(summary.primary) + "}";
+		}
+
+		std::string HandleDiagAux(const jsonlite::Value& args)
+		{
+			for (const auto& member : args.objectMembers)
+				if (member.first != "action" && member.first != "slot_index" && member.first != "filter")
+					return MakeErrorJson("Unrecognized auxiliary pose argument", "InvalidArgument");
+			bool arm = false;
+			if (const auto* action = args.Find("action"))
+			{
+				if (!action->IsString() || (action->stringValue != "arm" && action->stringValue != "read"))
+					return MakeErrorJson("action must be arm or read", "InvalidArgument");
+				arm = action->stringValue == "arm";
+			}
+			const auto* slot = args.Find("slot_index");
+			const auto* filter = args.Find("filter");
+			if (!arm && (slot || filter))
+				return MakeErrorJson("slot_index and filter are accepted only when arming", "InvalidArgument");
+
+			int32_t requestedSlot = -1;
+			if (slot)
+			{
+				double number = 0;
+				if (!IsFiniteNumber(slot, number) || number < 0 ||
+					number > (std::numeric_limits<int32_t>::max)() || number != std::floor(number))
+					return MakeErrorJson("slot_index must be a non-negative 32-bit integer", "InvalidArgument");
+				requestedSlot = static_cast<int32_t>(number);
+			}
+			if (filter && (!filter->IsString() || filter->stringValue.size() > 64))
+				return MakeErrorJson("filter must be a string of at most 64 UTF-8 bytes", "InvalidArgument");
+			if (!hooks_.readAuxPose)
+				return MakeErrorJson("Auxiliary pose probe unavailable", "Unavailable");
+			return hooks_.readAuxPose(arm, requestedSlot, filter ? filter->stringValue : std::string{});
 		}
 
 		std::string HandleDiagFace(const jsonlite::Value& args)

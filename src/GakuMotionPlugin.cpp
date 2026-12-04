@@ -35,6 +35,7 @@
 #include <fstream>
 #include <algorithm>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <deque>
 #include <unordered_map>
@@ -46,6 +47,7 @@
 #include <condition_variable>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <limits>
 #include <sstream>
 #include <iomanip>
@@ -91,6 +93,7 @@ namespace
 
 #include "plugin/GkPluginProtectedContext.inl"
 #include "plugin/GkPluginHostAndPortraits.inl"
+#include "plugin/GkPluginAuxPoseProbe.inl"
 
 	std::atomic<bool> g_autoToolsShuttingDown{false};
 	std::mutex g_autoToolsAdapterMutex;
@@ -121,6 +124,7 @@ namespace
 			{
 				if (msg) GakuMotion::host::Warn("%s", msg);
 			};
+			hooks.readAuxPose = AuxPoseProbe::Handle;
 			g_autoToolsAdapter = std::make_shared<GakuMotion::autotools::Adapter>(std::move(hooks));
 		}
 		return g_autoToolsAdapter;

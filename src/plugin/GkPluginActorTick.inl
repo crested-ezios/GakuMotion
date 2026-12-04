@@ -214,6 +214,7 @@ static void MotionActorTickImpl(void* activeActor, float deltaTime, const char*&
 	const auto* ensembleProbeTrack = core.PlayerForActor(activeActor);
 	const uint64_t ensembleProbePoseBefore = ensembleProbeTrack ? ensembleProbeTrack->controller.footPoseWriteStamp.serial : 0;
 	phase = "late-update";
+	auto auxProbeFrame = AuxPoseProbe::Begin(core, activeActor, unityFrame);
 	EyeGazeProbe::Before(activeActor);
 	if (player.controller.targetActor || core.formation.active)
 		GakuMotion::OnLateUpdate(activeActor, anim, nullptr, dtToPass, isNewPhysicalFrame,
@@ -281,6 +282,7 @@ static void MotionActorTickImpl(void* activeActor, float deltaTime, const char*&
 	RunActorPhysicsAndProbes(core, player, activeActor, sceneHandle, unityFrame, s_fallbackFrame,
 	                         s_unscaledFrameDelta, bodyBegin, poseSerialBefore,
 	                         ensembleProbeTrack, ensembleProbePoseBefore);
+	if (auxProbeFrame) AuxPoseProbe::Finish(core, activeActor, unityFrame, *auxProbeFrame);
 }
 
 void MotionActorTick(void*, void* activeActor, float deltaTime)
