@@ -50,8 +50,7 @@
     "provider": "github-releases",
     "assetPattern": "GakuMotion-*-win-x64.zip",
     "prereleaseAssetPattern": "GakuMotion-*-win-x64.zip",
-    "checksumAsset": "SHA256SUMS.txt",
-    "signatureAsset": "SHA256SUMS.sig"
+    "checksumAsset": "SHA256SUMS.txt"
   },
   "install": {
     "layout": "plugins-root",
