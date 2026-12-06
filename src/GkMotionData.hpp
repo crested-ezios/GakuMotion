@@ -268,6 +268,7 @@ namespace GakuMotion
 		// v4 channels use VLActorFaceModel names and normalized [0,1] weights.
 		std::vector<std::string> blendshape_names;
 		std::vector<float> blendshape_weights; // frame-major
+		std::string sourceMotionFile; // Exact file that supplied this loaded clip.
 
 		// True when bone_rotations holds canonical LOCAL deltas and therefore has
 		// to be written as aligned local rotations through setLocalRotation.
@@ -294,6 +295,7 @@ namespace GakuMotion
 			{
 				MotionClip candidate;
 				if (!candidate.ReadValidatedFile(filepath, allocationBudget, error)) return false;
+				candidate.sourceMotionFile = filepath;
 				*this = std::move(candidate);
 				return true;
 			}

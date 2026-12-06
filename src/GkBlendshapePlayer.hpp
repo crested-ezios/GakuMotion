@@ -2,9 +2,11 @@
 #include "GkCharacterNames.hpp"
 #include "GkMotionData.hpp"
 #include "GakuFaceDiagnostics.h"
+#include "GakuRinhaDentalPreview.h"
 #include "GkFacialAdapter.hpp"
 #include "GkMikuFacialFit.hpp"
 #include "GkRestoreChecks.hpp"
+#include <array>
 #include <chrono>
 #include <cstring>
 #include <limits>
@@ -34,6 +36,8 @@ namespace GakuMotion
 		std::string (*getModelName)(void* model){nullptr}; // Existing Unity Object identity, bind-time only.
 		void (*reportFacialFit)(const char* component, const char* decision, const char* faceName){nullptr};
 		void (*reportMouthFit)(const char* decision, const char* faceName, const char* tableSha256, uint32_t qualityGrade){nullptr};
+		const GakuRinhaDentalTrack* (*identifyDental)(const char*, const char*, uint32_t, float){nullptr};
+		GakuStatus (*sampleDental)(const GakuRinhaDentalTrack*, void*, double, float, float*, uint32_t){nullptr};
 
 		bool Ready() const { return getModel && getCount && getName && getWeight && setWeight; }
 	};
@@ -108,6 +112,10 @@ namespace GakuMotion
 		// so a binding made before that must notice the later appearance.
 		unsigned boundFacialFitGeneration{0};
 		const MotionClip* boundClip{nullptr};
+		std::string dentalClipFile;
+		const GakuRinhaDentalTrack* dentalTrack{nullptr};
+		std::vector<int> dentalOutputSlots;
+		bool dentalReported{false};
 		std::string boundFaceName;
 		MikuFitDecision mikuFitDecision{MikuFitDecision::Disabled};
 		MikuFitDecision mikuEyeDecision{MikuFitDecision::Disabled};
@@ -255,7 +263,8 @@ namespace GakuMotion
 			if (!api.Ready()) return;
 			facial_fit::Ensure();
 			void* current = api.getModel(actor);
-			if (current != model || boundClip != &clip || names != clip.blendshape_names || boundCharacterOverride != characterOverride ||
+			if (current != model || boundClip != &clip || dentalClipFile != clip.sourceMotionFile ||
+				names != clip.blendshape_names || boundCharacterOverride != characterOverride ||
 				boundMikuMouthFit != enableMikuMouthFit || boundMikuEyeFit != enableMikuEyeFit ||
 				boundFacialFitAllowUnverified != facialFitAllowUnverified ||
 				boundFacialFitGeneration != facial_fit::generation || boundIdleBlinkEnabled != enableIdleBlink)
@@ -283,6 +292,7 @@ namespace GakuMotion
 				if (count <= 0 || count > 1024) return;
 				model = current;
 				boundClip = &clip;
+				dentalClipFile = clip.sourceMotionFile;
 				boundIdleBlinkEnabled = enableIdleBlink;
 				names = clip.blendshape_names;
 				boundCharacterOverride = characterOverride;
@@ -374,14 +384,34 @@ namespace GakuMotion
 						ownsEyes = true;
 					}
 				}
+				if (api.identifyDental && api.sampleDental && !dentalClipFile.empty())
+				{
+					const auto* track = api.identifyDental(boundFaceName.c_str(), dentalClipFile.c_str(), clip.total_frames, clip.fps);
+					if (track && track->names && track->count && track->count <= GAKU_RINHA_DENTAL_PREVIEW_MAX_WEIGHTS)
+					{
+						std::vector<std::string> requested;
+						for (uint32_t i = 0; i < track->count; ++i)
+						{
+							const char* name = track->names[i];
+							if (!name || std::count(modelNames.begin(), modelNames.end(), name) != 1 ||
+								std::find(requested.begin(), requested.end(), name) != requested.end()) break;
+							requested.emplace_back(name);
+						}
+						if (requested.size() == track->count) dentalTrack = track;
+					}
+				}
 				for (int j = 0; j < count; ++j)
 				{
+					int dentalOutput = -1;
+					if (dentalTrack) for (uint32_t i = 0; i < dentalTrack->count; ++i)
+						if (modelNames[j] == dentalTrack->names[i]) { dentalOutput = static_cast<int>(i); break; }
 					const auto found = std::find(names.begin(), names.end(), modelNames[j]);
 					const int slot = found == names.end() ? -1 : static_cast<int>(found - names.begin());
-					if (slot < 0 && !(families & ExpressionFamily(modelNames[j]))) continue;
+					if (slot < 0 && dentalOutput < 0 && !(families & ExpressionFamily(modelNames[j]))) continue;
 					ownedIndices.push_back(j);
 					ownedClipSlots.push_back(slot);
 					ownedNames.push_back(modelNames[j]);
+					dentalOutputSlots.push_back(dentalOutput);
 					const float saved = api.getWeight(model, j);
 					ownedSavedWeights.push_back(std::isfinite(saved) ? saved : 0.0f);
 				}
@@ -485,11 +515,23 @@ namespace GakuMotion
 				mikuEyeReportedDecisions |= eyeDecisionBit;
 			}
 
+			std::array<float, GAKU_RINHA_DENTAL_PREVIEW_MAX_WEIGHTS> dentalWeights{};
+			const float dentalGain = FacialWeights::SafeMultiplier(facialWeights.overall) * FacialWeights::SafeMultiplier(facialWeights.mouth);
+			const bool dentalApplied = dentalTrack && api.sampleDental && api.sampleDental(dentalTrack, model, time, dentalGain,
+				dentalWeights.data(), dentalTrack->count) == GAKU_OK && std::all_of(dentalWeights.begin(),
+					dentalWeights.begin() + dentalTrack->count, [](float w) { return std::isfinite(w) && w >= 0.f && w <= 100.f; });
+			if (dentalApplied && !dentalReported && api.reportFacialFit)
+			{
+				api.reportFacialFit("dental", "applied_arch_profile", boundFaceName.c_str());
+				dentalReported = true;
+			}
 			for (size_t i = 0; i < ownedIndices.size(); ++i)
 			{
 				const int slot = ownedClipSlots[i];
 				const bool idleEye = idleBlinkIndex >= 0 && ExpressionFamily(ownedNames[i]) == 2;
-				const float target = idleEye ? NativeWeight(ownedIndices[i] == idleBlinkIndex ? idleBlink : 0.f)
+				const int dentalSlot = dentalTrack ? dentalOutputSlots[i] : -1;
+				const float target = dentalApplied && dentalSlot >= 0 ? dentalWeights[dentalSlot]
+					: idleEye ? NativeWeight(ownedIndices[i] == idleBlinkIndex ? idleBlink : 0.f)
 					: NativeWeight(facialWeights.Apply(ownedNames[i], adapted[i]));
 				size_t diagnosticSlot = slot >= 0 ? static_cast<size_t>(slot) : diagnosticChannels.size();
 				if (observe && slot < 0 && diagnosticChannels.size() < GAKU_FACE_DIAGNOSTICS_CAPACITY)
