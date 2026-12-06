@@ -65,8 +65,13 @@ namespace
 #include "GkGroundShadowBootstrap.hpp"
 #include "GkBodyShadowBootstrap.hpp"
 #include "GkCameraBridge.hpp"
-#ifdef GKMOTION_ENABLE_SHOE_MESH_PROBE
+#if defined(GKMOTION_ENABLE_SHOE_MESH_PROBE) && defined(GKMOTION_ENABLE_WRIST_MESH_PROBE)
+#error Do not share the experimental mesh API state between shoe and wrist diagnostics.
+#elif defined(GKMOTION_ENABLE_SHOE_MESH_PROBE)
 #include "GkShoeMeshProbe.hpp"
+#elif defined(GKMOTION_ENABLE_WRIST_MESH_PROBE)
+#include "shoe/GkShoeMeshFrames.hpp"
+#include "plugin/GkWristMeshProbe.inl"
 #endif
 
 #include "GkStageRuntime.hpp"
@@ -125,6 +130,9 @@ namespace
 				if (msg) GakuMotion::host::Warn("%s", msg);
 			};
 			hooks.readAuxPose = AuxPoseProbe::Handle;
+#ifdef GKMOTION_ENABLE_WRIST_MESH_PROBE
+			hooks.armWristMesh = AuxPoseProbe::ArmWithMesh;
+#endif
 			g_autoToolsAdapter = std::make_shared<GakuMotion::autotools::Adapter>(std::move(hooks));
 		}
 		return g_autoToolsAdapter;

@@ -31,6 +31,7 @@ namespace AuxPoseProbe
 		Clock::time_point deadline;
 		std::string filter;
 		std::string result;
+		std::optional<GakuMotion::autotools::WristMeshRequest> wristMesh;
 	};
 	Request g_request;
 	uint64_t g_nextId{};
@@ -86,7 +87,8 @@ namespace AuxPoseProbe
 		return &it->second;
 	}
 
-	std::string Handle(bool arm, int32_t requestedSlot, const std::string& filter)
+	std::string HandleInternal(bool arm, int32_t requestedSlot, const std::string& filter,
+	                           std::optional<GakuMotion::autotools::WristMeshRequest> wristMesh)
 	{
 		if (!ProtectionOnUnityThread())
 			return R"({"ok":false,"error":"Unity main thread required"})";
@@ -120,9 +122,21 @@ namespace AuxPoseProbe
 			return R"({"ok":false,"error":"Actor motion binding unavailable"})";
 
 		g_request = {++g_nextId, entry->token, core.sceneActorRegistry.Epoch(), core.loadedMotionGeneration,
-			core.injectionSession, core.formation.revision, slotIndex, Clock::now() + std::chrono::seconds(3), filter, {}};
+			core.injectionSession, core.formation.revision, slotIndex, Clock::now() + std::chrono::seconds(3), filter, {}, std::move(wristMesh)};
 		return Status("armed");
 	}
+
+	std::string Handle(bool arm, int32_t requestedSlot, const std::string& filter)
+	{
+		return HandleInternal(arm, requestedSlot, filter, std::nullopt);
+	}
+
+#ifdef GKMOTION_ENABLE_WRIST_MESH_PROBE
+	std::string ArmWithMesh(int32_t slot, const std::string& filter, GakuMotion::autotools::WristMeshRequest request)
+	{
+		return HandleInternal(true, slot, filter, std::move(request));
+	}
+#endif
 
 	Observation Read(const IdolController& controller, void* transform)
 	{
@@ -236,6 +250,7 @@ namespace AuxPoseProbe
 				<< R"(,"motionKey":)" << GakuMotion::autotools::JStr(core.loadedMotionKey)
 				<< R"(,"clipTime":)" << track->currentTime << R"(,"motionSourceTime":)" << track->MotionSourceTime()
 				<< R"(,"poseSerial":)" << stamp.serial << R"(,"auxDriveMode":)" << controller.auxDriveMode
+				<< R"(,"forearmHContinuity":)" << (controller.forearmHContinuity ? "true" : "false")
 				<< R"(,"hierarchyTruncated":)" << (frame.truncated ? "true" : "false") << R"(,"bones":[)";
 			bool first = true;
 			for (const auto& bone : frame.bones)
@@ -254,7 +269,18 @@ namespace AuxPoseProbe
 				}
 				out << '}';
 			}
-			out << "]}";
+			out << ']';
+#ifdef GKMOTION_ENABLE_WRIST_MESH_PROBE
+			if (auto request = std::exchange(g_request.wristMesh, std::nullopt))
+			{
+				out << R"(,"wristMesh":)";
+				if (ProtectionOnUnityThread())
+					WristMeshProbe::Write(out, actor, controller, *request);
+				else
+					out << R"({"status":"unity_thread_unavailable"})";
+			}
+#endif
+			out << '}';
 			g_request.result = std::move(out).str();
 		}
 		catch (...) {}

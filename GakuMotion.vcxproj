@@ -171,6 +171,11 @@
       <GenerateDebugInformation>true</GenerateDebugInformation>
     </Link>
   </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(GkWristMeshDiagnostic)'=='true'">
+    <ClCompile>
+      <PreprocessorDefinitions>GKMOTION_ENABLE_WRIST_MESH_PROBE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(GkCaptureDiagnostics)'=='true'">
     <ClCompile>
       <PreprocessorDefinitions>GKMOTION_CAPTURE_DIAGNOSTICS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
