@@ -16,7 +16,12 @@ namespace GakuMotion
 
 		Vector3 vmdRootPos;
 		std::vector<Quaternion> vmdRotations;
+#ifdef GKMOTION_ENABLE_WRIST_MESH_PROBE
+		bodySourceWriteStamp = {b.actor, footPoseWriteStamp.serial, {}};
+		clip.Sample(currentTimeSeconds, vmdRootPos, vmdRotations, &bodySourceWriteStamp.sample);
+#else
 		clip.Sample(currentTimeSeconds, vmdRootPos, vmdRotations);
+#endif
 		// A partial clip may omit Hips. Start that unkeyed root from its original
 		// local pose, never from the preceding frame's placed rotation.
 		const bool clipWritesRoot = [&]

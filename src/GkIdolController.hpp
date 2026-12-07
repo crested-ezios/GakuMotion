@@ -40,6 +40,15 @@ namespace GakuMotion
 			std::array<void*, 2> transforms{};
 		} footPoseWriteStamp;
 
+#ifdef GKMOTION_ENABLE_WRIST_MESH_PROBE
+		struct BodySourceWriteStamp
+		{
+			void* actor{};
+			uint64_t poseSerial{};
+			MotionClip::BodySourceSample sample;
+		} bodySourceWriteStamp;
+#endif
+
 		struct EyePoseWriteStamp
 		{
 			uint64_t serial{0};

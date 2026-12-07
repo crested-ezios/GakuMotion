@@ -1,8 +1,8 @@
 #pragma once
 
 // Diagnostic build only. Reuses the runtime-checked mesh API and pinned managed
-// objects used by the historical Live sleeve probe (52f89fb). No actor, renderer,
-// shared mesh, or pose is written.
+// objects used by the historical Live sleeve probe (52f89fb).
+// The separate aux A/B build has a scoped single-bone perturbation.
 namespace WristMeshProbe
 {
 	using namespace ShoeMeshProbe;
@@ -80,7 +80,18 @@ namespace WristMeshProbe
 		Set(result, "forearmLocalLongitudinalAxis", std::move(localAxis));
 	}
 
-	inline const char* Sample(const Request& request, const GakuMotion::IdolController& controller,
+	struct CaptureScope
+	{
+		const GakuMotion::Core& core;
+		const GakuMotion::MotionPlayer& track;
+		void* actor;
+		uint64_t probeId;
+		uint64_t previousPlayerEvaluation;
+		ReceiptReadback& receipt;
+	};
+
+
+	inline const char* Sample(const Request& request, const CaptureScope& scope,
 	                          void* renderer, void* shared, const Pin& forearm, const Pin& hand,
 	                          Clock::time_point deadline, Json& result)
 	{
@@ -106,7 +117,7 @@ namespace WristMeshProbe
 		const UnityVector3 axis{wrist.x - elbow.x, wrist.y - elbow.y, wrist.z - elbow.z};
 		const float axisLength = Distance(elbow, wrist);
 		if (axisLength < 0.02f || axisLength > 1.f) return "forearm_axis_unavailable";
-		ReadArmPose(controller, forearm, hand, foreToWorld, worldToFore, elbow, wrist, result);
+		ReadArmPose(scope.track.controller, forearm, hand, foreToWorld, worldToFore, elbow, wrist, result);
 		if (Clock::now() >= deadline) return "budget_exhausted";
 
 		// One temporary destination mesh. The source is pinned by the caller.
@@ -116,8 +127,24 @@ namespace WristMeshProbe
 		if (!error.empty()) return "scratch_constructor_failed";
 		bool useScale = false;
 		void* args[] = {scratch.mesh.Get(), &useScale};
+		const auto observedBefore = Clock::now();
+		constexpr auto identityBudget = std::chrono::milliseconds(20);
+		scope.receipt.bindingBefore = ReadBinding(scope.core, scope.actor, renderer, shared, transform, forearm,
+			request.vertexCount, observedBefore + identityBudget);
+		Json surfaceCameraBefore, surfaceCameraAfter;
+		if (request.surfaceProbe) surfaceCameraBefore = WristSurfaceCamera::Read();
+		scope.receipt.bakeBefore = ReadEvaluation(scope.core, scope.track, scope.actor,
+			scope.probeId, scope.previousPlayerEvaluation);
+		deadline += Clock::now() - observedBefore;
 		Invoke(bakeMesh, renderer, args, error);
+		const auto observedAfter = Clock::now();
+		scope.receipt.bakeAfter = ReadEvaluation(scope.core, scope.track, scope.actor,
+			scope.probeId, scope.previousPlayerEvaluation);
 		if (!error.empty()) return "bake_failed";
+		if (request.surfaceProbe) surfaceCameraAfter = WristSurfaceCamera::Read();
+		scope.receipt.bindingAfter = ReadBinding(scope.core, scope.actor, renderer, shared, transform, forearm,
+			request.vertexCount, observedAfter + identityBudget);
+		deadline += Clock::now() - observedAfter;
 
 		Pin checkShared(Invoke(getSharedMesh, renderer, nullptr, error));
 		Pin vertices(Invoke(getVertices, scratch.mesh.Get(), nullptr, error));
@@ -160,17 +187,26 @@ namespace WristMeshProbe
 		Set(result, "elbowWorld", Vector(elbow));
 		Set(result, "wristWorld", Vector(wrist));
 		Set(result, "vertices", std::move(samples));
+		if (request.surfaceProbe)
+		{
+			auto surface = WristSurfaceProbe::Capture(scratch.mesh.Get(), vertices.Get(), request.vertexCount,
+				rendererToWorld, elbow, wrist, Clock::now() + std::chrono::milliseconds(75));
+			Set(surface, "cameraBefore", std::move(surfaceCameraBefore));
+			Set(surface, "cameraAfter", std::move(surfaceCameraAfter));
+			Set(surface, "surfaceEnd", ReadEvaluation(scope.core, scope.track, scope.actor,
+				scope.probeId, scope.previousPlayerEvaluation));
+			Set(result, "surface", std::move(surface));
+		}
 		scratch.Close();
 		return scanned == planned ? "sampled" : "sampled_partial_budget";
 	}
 
-	inline const char* Capture(void* actor, const GakuMotion::IdolController& controller,
-	                           const Request& request, Json& result)
+	inline const char* Capture(const CaptureScope& scope, const Request& request, Json& result)
 	{
 		const auto deadline = Clock::now() + std::chrono::milliseconds(25);
 		if (!available) Resolve(g_gameAssembly, "");
 		if (!available) return "mesh_api_unavailable";
-		Pin boundActor(actor);
+		Pin boundActor(scope.actor);
 		if (!boundActor.Get()) return "actor_pin_failed";
 		Pin forearm(HelperGetBoneTransform(boundActor.Get(), request.right ? 16 : 15));
 		Pin hand(HelperGetBoneTransform(boundActor.Get(), request.right ? 18 : 17));
@@ -225,15 +261,15 @@ namespace WristMeshProbe
 			return "inventory_only";
 		}
 		if (!selected || !selected->Get() || !selectedMesh || !selectedMesh->Get()) return "renderer_not_matched";
-		return Sample(request, controller, selected->Get(), selectedMesh->Get(), forearm, hand, deadline, result);
+		return Sample(request, scope, selected->Get(), selectedMesh->Get(), forearm, hand, deadline, result);
 	}
 
-	inline bool CaptureGuarded(void* actor, const GakuMotion::IdolController& controller,
-	                           const Request& request, Json& result, const char*& status)
+	inline bool CaptureGuarded(const CaptureScope& scope, const Request& request, Json& result,
+	                           const char*& status)
 	{
 		__try
 		{
-			status = Capture(actor, controller, request, result);
+			status = Capture(scope, request, result);
 			return true;
 		}
 		// Let ordinary C++ exceptions unwind the pinned-object RAII scopes.
@@ -243,8 +279,7 @@ namespace WristMeshProbe
 		}
 	}
 
-	inline void Write(std::ostream& out, void* actor, const GakuMotion::IdolController& controller,
-	                  const Request& request)
+	inline void Write(std::ostream& out, const CaptureScope& scope, const Request& request)
 	{
 		Json result = Object();
 		Set(result, "phase", Text("after_motion_and_secondary_callbacks"));
@@ -261,7 +296,7 @@ namespace WristMeshProbe
 		const char* status = "native_fault_disabled";
 		if (!faulted)
 		{
-			try { faulted = !CaptureGuarded(actor, controller, request, result, status); }
+			try { faulted = !CaptureGuarded(scope, request, result, status); }
 			catch (...) { faulted = true; }
 		}
 		Set(result, "status", Text(faulted ? "native_or_cpp_fault_disabled" : status));

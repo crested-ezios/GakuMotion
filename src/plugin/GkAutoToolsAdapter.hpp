@@ -105,7 +105,7 @@ namespace GakuMotion::autotools
 
 	struct WristMeshRequest
 	{
-		bool right{};
+		bool right{}, surfaceProbe{};
 		std::string renderer, mesh;
 		int vertexCount{};
 		std::vector<int> indices;
@@ -1275,7 +1275,8 @@ namespace GakuMotion::autotools
 					kOwnerPluginId,
 					"diag.aux",
 					"Arm an auxiliary pose sample for the next actor tick or read the sampled transforms.",
-					R"({"type":"object","properties":{"action":{"type":"string","enum":["arm","read"],"default":"read"},"slot_index":{"type":"integer","minimum":0,"maximum":2147483647,"description":"Actor slot for arm only."},"filter":{"type":"string","maxLength":64,"description":"Case-sensitive bone name substring for arm only, up to 64 UTF-8 bytes."},"wrist_mesh":{"type":"object","properties":{"side":{"type":"string","enum":["left","right"]},"renderer":{"type":"string","maxLength":128},"mesh":{"type":"string","maxLength":128},"vertex_count":{"type":"integer","minimum":1,"maximum":80000},"indices":{"type":"array","items":{"type":"integer","minimum":0},"maxItems":128}},"required":["side"],"additionalProperties":false}},"additionalProperties":false})",
+					R"({"type":"object","properties":{"action":{"type":"string","enum":["arm","read"],"default":"read"},"slot_index":{"type":"integer","minimum":0,"maximum":2147483647,"description":"Actor slot for arm only."},"filter":{"type":"string","maxLength":64,"description":"Case-sensitive bone name substring for arm only, up to 64 UTF-8 bytes."},"wrist_mesh":{"type":"object","properties":{"side":{"type":"string","enum":["left","right"]},"renderer":{"type":"string","maxLength":128},"mesh":{"type":"string","maxLength":128},"vertex_count":{"type":"integer","minimum":1,"maximum":80000},"surface_probe":{"type":"boolean","default":false})"
+					R"(,"indices":{"type":"array","items":{"type":"integer","minimum":0},"maxItems":128}},"required":["side"],"additionalProperties":false}},"additionalProperties":false})",
 					GAKU_AUTOTOOLS_THREAD_MAIN,
 					0u,
 					&InvokeDiagAux,
@@ -3768,7 +3769,8 @@ namespace GakuMotion::autotools
 			if (!value.IsObject()) return false;
 			for (const auto& member : value.objectMembers)
 				if (member.first != "side" && member.first != "renderer" && member.first != "mesh" &&
-				    member.first != "vertex_count" && member.first != "indices")
+				    member.first != "vertex_count" && member.first != "indices" && member.first != "surface_probe"
+				)
 					return false;
 			const auto* side = value.Find("side");
 			if (!side || !side->IsString() || (side->stringValue != "left" && side->stringValue != "right")) return false;
@@ -3777,7 +3779,10 @@ namespace GakuMotion::autotools
 			const auto* mesh = value.Find("mesh");
 			const auto* count = value.Find("vertex_count");
 			const auto* indices = value.Find("indices");
-			if (!renderer && !mesh && !count && !indices) return true;
+			const auto* surface = value.Find("surface_probe");
+			if (surface && !surface->IsBool()) return false;
+			request.surfaceProbe = surface && surface->boolValue;
+			if (!renderer && !mesh && !count && !indices && !request.surfaceProbe) return true;
 			const auto validName = [](const jsonlite::Value* name) {
 				return name && name->IsString() && !name->stringValue.empty() && name->stringValue.size() <= 128;
 			};
@@ -3840,7 +3845,7 @@ namespace GakuMotion::autotools
 					return MakeErrorJson("Wrist mesh diagnostic build required", "Unavailable");
 				WristMeshRequest request;
 				if (!ParseWristMeshRequest(*wristMesh, request))
-					return MakeErrorJson("Invalid wrist_mesh request. Specify side and optional exact renderer, mesh, vertex_count and indices.", "InvalidArgument");
+					return MakeErrorJson("Invalid wrist_mesh request. Specify side and optional exact renderer, mesh, vertex_count and indices. surface_probe requires the exact renderer, mesh and vertex_count.", "InvalidArgument");
 				return hooks_.armWristMesh(requestedSlot, filterValue, std::move(request));
 			}
 			if (!hooks_.readAuxPose)

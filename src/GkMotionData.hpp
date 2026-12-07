@@ -438,12 +438,38 @@ namespace GakuMotion
 				out.clear();
 		}
 
-		void Sample(float timeSeconds, Vector3& outRootPos, std::vector<Quaternion>& outRotations) const
+#ifdef GKMOTION_ENABLE_WRIST_MESH_PROBE
+		struct BodySourceSample
+		{
+			float sourceSeconds{}, fps{}, alpha{};
+			size_t frame0{}, frame1{};
+			bool valid{};
+		};
+#endif
+		void Sample(float timeSeconds, Vector3& outRootPos, std::vector<Quaternion>& outRotations
+#ifdef GKMOTION_ENABLE_WRIST_MESH_PROBE
+		            , BodySourceSample* observed = nullptr
+#endif
+		            ) const
 		{
 			const KineTexture::DenseClipView view{fps, total_frames, bone_count, root_positions, bone_rotations};
 			if (!std::isfinite(timeSeconds) || !KineTexture::ValidateDenseClipShape(view)) return;
 			outRotations.resize(bone_count);
+#ifdef GKMOTION_ENABLE_WRIST_MESH_PROBE
+			const auto sampled = KineTexture::SampleDensePose(view, timeSeconds, outRootPos, std::span<Quaternion>(outRotations));
+			if (sampled && observed)
+			{
+				// Same validated argument, float multiplication and end clamp as SampleDensePose.
+				const float position = (std::max)(0.0f, timeSeconds * view.fps);
+				const bool atEnd = position >= static_cast<float>(view.frame_count - 1);
+				const size_t frame0 = atEnd ? view.frame_count - 1 : static_cast<size_t>(position);
+				const size_t frame1 = (std::min)(frame0 + 1, view.frame_count - 1);
+				*observed = {timeSeconds, view.fps, atEnd ? 0.0f : position - static_cast<float>(frame0),
+					frame0, frame1, true};
+			}
+#else
 			KineTexture::SampleDensePose(view, timeSeconds, outRootPos, std::span<Quaternion>(outRotations));
+#endif
 		}
 	};
 } // namespace GakuMotion

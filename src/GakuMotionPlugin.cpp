@@ -54,6 +54,11 @@
 #include <locale>
 #include "GkWindowsPaths.hpp"
 
+#ifdef GKMOTION_ENABLE_SLEEVE_VOLUME_TRIAL
+#include "sleeve/GkSleeveVolumeAsset.hpp"
+#include "sleeve/GkSleeveVolumeTrialMath.hpp"
+#endif
+
 namespace
 {
 #include "plugin/GkPluginContextAndPhysics.inl"
@@ -71,7 +76,6 @@ namespace
 #include "GkShoeMeshProbe.hpp"
 #elif defined(GKMOTION_ENABLE_WRIST_MESH_PROBE)
 #include "shoe/GkShoeMeshFrames.hpp"
-#include "plugin/GkWristMeshProbe.inl"
 #endif
 
 #include "GkStageRuntime.hpp"
@@ -96,8 +100,23 @@ namespace
 #include "GkStudioDiagnostics.hpp"
 #include "GkPageObservation.hpp"
 
+#ifdef GKMOTION_ENABLE_SLEEVE_VOLUME_TRIAL
+	namespace SleeveVolumeTrial { inline bool ReleaseAll(); }
+#endif
 #include "plugin/GkPluginProtectedContext.inl"
 #include "plugin/GkPluginHostAndPortraits.inl"
+#ifdef GKMOTION_ENABLE_WRIST_MESH_PROBE
+#include "plugin/GkWristMeshIdentity.inl"
+#include "plugin/GkWristCostumeIdentity.inl"
+#include "plugin/GkWristCaptureReceipt.inl"
+#include "plugin/GkWristSurfaceCamera.inl"
+#include "plugin/GkWristSurfaceProbe.inl"
+#include "plugin/GkWristMeshProbe.inl"
+#endif
+#ifdef GKMOTION_ENABLE_SLEEVE_VOLUME_TRIAL
+#include "sleeve/GkSleeveMeshBinding.inl"
+#include "sleeve/GkSleeveVolumeTrial.inl"
+#endif
 #include "plugin/GkPluginAuxPoseProbe.inl"
 
 	std::atomic<bool> g_autoToolsShuttingDown{false};

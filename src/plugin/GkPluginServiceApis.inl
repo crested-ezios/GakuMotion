@@ -649,6 +649,9 @@ GakuStatus PublishActorReleaseApi()
 				const bool released = core.ReleaseActorByInstanceId(actorInstanceId, true,
 					[&](void* actor, uint64_t token) -> bool
 					{
+#ifdef GKMOTION_ENABLE_SLEEVE_VOLUME_TRIAL
+						if (!SleeveVolumeTrial::Release(token)) return false;
+#endif
 						if (!ReleaseActorSecondaryPhysics(core, actor, token, /*departed=*/false))
 							return false;
 						HelperEraseActorAnimatorCache(actor);

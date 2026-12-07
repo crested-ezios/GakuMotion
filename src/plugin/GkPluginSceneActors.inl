@@ -196,6 +196,9 @@ static bool RefreshSceneActors(GakuMotion::Core& core, bool force = false, void*
 		for (const auto& entry : oldEntries)
 		{
 			if (observedActor(observations, entry)) continue;
+#ifdef GKMOTION_ENABLE_SLEEVE_VOLUME_TRIAL
+			if (!SleeveVolumeTrial::Release(entry.token)) return false;
+#endif
 			if (!ReleaseActorSecondaryPhysics(core, entry.actor, entry.token, /*departed=*/true))
 			{
 				core.ensembleRestoreUnconfirmed = true;

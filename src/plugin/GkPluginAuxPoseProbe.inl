@@ -58,6 +58,9 @@ namespace AuxPoseProbe
 		void* root{};
 		std::vector<Bone> bones;
 		bool truncated{};
+#ifdef GKMOTION_ENABLE_WRIST_MESH_PROBE
+		uint64_t previousPlayerEvaluation{};
+#endif
 	};
 
 	std::string Status(const char* state)
@@ -171,6 +174,9 @@ namespace AuxPoseProbe
 			if (!controller.fnGetBoneTransform || controller.fnGetBoneTransform(actor, 0) != binding->rootTransform)
 				return std::nullopt;
 			Frame frame{g_request.id, controller.footPoseWriteStamp.serial, binding->rootTransform};
+#ifdef GKMOTION_ENABLE_WRIST_MESH_PROBE
+			frame.previousPlayerEvaluation = track->evaluatedFrameSerial;
+#endif
 			for (auto name : kBones)
 				if (name.find(g_request.filter) != std::string_view::npos) frame.bones.push_back({name});
 			std::vector<void*> traversal{binding->rootTransform};
@@ -273,11 +279,26 @@ namespace AuxPoseProbe
 #ifdef GKMOTION_ENABLE_WRIST_MESH_PROBE
 			if (auto request = std::exchange(g_request.wristMesh, std::nullopt))
 			{
+				WristMeshProbe::ReceiptReadback receipts;
 				out << R"(,"wristMesh":)";
 				if (ProtectionOnUnityThread())
-					WristMeshProbe::Write(out, actor, controller, *request);
+				{
+					receipts.pose = WristMeshProbe::ReadEvaluation(core, *track, actor, frame.id,
+						frame.previousPlayerEvaluation);
+					WristMeshProbe::CaptureScope scope{
+						core, *track, actor, frame.id, frame.previousPlayerEvaluation, receipts};
+					WristMeshProbe::Write(out, scope, *request);
+				}
 				else
 					out << R"({"status":"unity_thread_unavailable"})";
+				out << '}';
+				std::ostringstream envelope;
+				envelope << R"({"ok":true,"status":"captured","receiptVersion":1,"aux":)"
+					<< std::move(out).str() << R"(,"proof":)";
+				ShoeMeshProbe::WriteJson(envelope, WristMeshProbe::MakeProof(std::move(receipts), core.loadedMotionKey));
+				envelope << '}';
+				g_request.result = std::move(envelope).str();
+				return;
 			}
 #endif
 			out << '}';
