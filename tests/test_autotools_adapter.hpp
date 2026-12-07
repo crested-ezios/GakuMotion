@@ -727,14 +727,14 @@ static void TestAutoToolsAdapter()
 
 		reg.available = true;
 		adapter.OnTick();
-		Check(adapter.IsConnected() && reg.tools.size() == 16,
-		      "onTick lazily connects and registers all 16 tools when GakuAutoTools loads later");
+		Check(adapter.IsConnected() && reg.tools.size() == 17,
+		      "onTick lazily connects and registers all 17 tools when GakuAutoTools loads later");
 
 		const char* expectedTools[] = {
 			"motion.status", "motion.list", "motion.load", "motion.transport", "motion.scene_nodes",
 			"motion.formation", "motion.experiment",
 			"motion.camera", "motion.stage", "motion.facial", "motion.bone", "motion.gaze", "motion.studio",
-			"diag.physics", "diag.face", "diag.burst"
+			"diag.physics", "diag.aux", "diag.face", "diag.burst"
 		};
 		for (const char* name : expectedTools)
 		{
@@ -742,6 +742,10 @@ static void TestAutoToolsAdapter()
 			Check(desc != nullptr && desc->ownerPluginId && std::strcmp(desc->ownerPluginId, "gakumotion") == 0,
 			      std::string("registered under owner gakumotion: ") + name);
 		}
+
+		const auto unavailableAux = reg.Call("diag.aux");
+		Check(!unavailableAux.BoolPath("ok", true) && unavailableAux.StringPath("status", "") == "Unavailable",
+		      "diag.aux reports when the host has no auxiliary pose probe");
 
 		// Buffer retry check via motion.status & motion.list
 		const auto statusRes = reg.CallWithSizeRetry("motion.status");

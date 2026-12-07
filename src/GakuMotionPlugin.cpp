@@ -35,6 +35,7 @@
 #include <fstream>
 #include <algorithm>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <deque>
 #include <unordered_map>
@@ -46,11 +47,17 @@
 #include <condition_variable>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <limits>
 #include <sstream>
 #include <iomanip>
 #include <locale>
 #include "GkWindowsPaths.hpp"
+
+#ifdef GKMOTION_ENABLE_SLEEVE_VOLUME_TRIAL
+#include "sleeve/GkSleeveVolumeAsset.hpp"
+#include "sleeve/GkSleeveVolumeTrialMath.hpp"
+#endif
 
 namespace
 {
@@ -63,8 +70,12 @@ namespace
 #include "GkGroundShadowBootstrap.hpp"
 #include "GkBodyShadowBootstrap.hpp"
 #include "GkCameraBridge.hpp"
-#ifdef GKMOTION_ENABLE_SHOE_MESH_PROBE
+#if defined(GKMOTION_ENABLE_SHOE_MESH_PROBE) && defined(GKMOTION_ENABLE_WRIST_MESH_PROBE)
+#error Do not share the experimental mesh API state between shoe and wrist diagnostics.
+#elif defined(GKMOTION_ENABLE_SHOE_MESH_PROBE)
 #include "GkShoeMeshProbe.hpp"
+#elif defined(GKMOTION_ENABLE_WRIST_MESH_PROBE)
+#include "shoe/GkShoeMeshFrames.hpp"
 #endif
 
 #include "GkStageRuntime.hpp"
@@ -89,8 +100,24 @@ namespace
 #include "GkStudioDiagnostics.hpp"
 #include "GkPageObservation.hpp"
 
+#ifdef GKMOTION_ENABLE_SLEEVE_VOLUME_TRIAL
+	namespace SleeveVolumeTrial { inline bool ReleaseAll(); }
+#endif
 #include "plugin/GkPluginProtectedContext.inl"
 #include "plugin/GkPluginHostAndPortraits.inl"
+#ifdef GKMOTION_ENABLE_WRIST_MESH_PROBE
+#include "plugin/GkWristMeshIdentity.inl"
+#include "plugin/GkWristCostumeIdentity.inl"
+#include "plugin/GkWristCaptureReceipt.inl"
+#include "plugin/GkWristSurfaceCamera.inl"
+#include "plugin/GkWristSurfaceProbe.inl"
+#include "plugin/GkWristMeshProbe.inl"
+#endif
+#ifdef GKMOTION_ENABLE_SLEEVE_VOLUME_TRIAL
+#include "sleeve/GkSleeveMeshBinding.inl"
+#include "sleeve/GkSleeveVolumeTrial.inl"
+#endif
+#include "plugin/GkPluginAuxPoseProbe.inl"
 
 	std::atomic<bool> g_autoToolsShuttingDown{false};
 	std::mutex g_autoToolsAdapterMutex;
@@ -121,6 +148,10 @@ namespace
 			{
 				if (msg) GakuMotion::host::Warn("%s", msg);
 			};
+			hooks.readAuxPose = AuxPoseProbe::Handle;
+#ifdef GKMOTION_ENABLE_WRIST_MESH_PROBE
+			hooks.armWristMesh = AuxPoseProbe::ArmWithMesh;
+#endif
 			g_autoToolsAdapter = std::make_shared<GakuMotion::autotools::Adapter>(std::move(hooks));
 		}
 		return g_autoToolsAdapter;

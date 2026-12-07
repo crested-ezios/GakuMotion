@@ -50,6 +50,9 @@ static void MotionActorTickImpl(void* activeActor, float deltaTime, const char*&
 	// alone is safe without a dancer; transport commands wait for a valid actor.
 	if (!activeActor)
 	{
+#ifdef GKMOTION_ENABLE_SLEEVE_VOLUME_TRIAL
+		SleeveVolumeTrial::ReleaseAll();
+#endif
 		NativeAudio::Release(GakuMotion::bgm::ReleaseReason::SceneLost);
 		core.camera.Release(false);
 		core.PollImport();
@@ -95,6 +98,9 @@ static void MotionActorTickImpl(void* activeActor, float deltaTime, const char*&
 	const bool sceneChanged = sceneHandle != g_currentSceneHandle || !g_boundSceneOwner.SameOwner(g_sceneOwner);
 	if (sceneChanged)
 	{
+#ifdef GKMOTION_ENABLE_SLEEVE_VOLUME_TRIAL
+		if (!SleeveVolumeTrial::ReleaseAll()) return;
+#endif
 		NativeAudio::Release(GakuMotion::bgm::ReleaseReason::SceneLost);
 		ClearSecondaryPhysics(true);
 		core.stageManager.SetInjectionEnabled(false);
@@ -214,11 +220,16 @@ static void MotionActorTickImpl(void* activeActor, float deltaTime, const char*&
 	const auto* ensembleProbeTrack = core.PlayerForActor(activeActor);
 	const uint64_t ensembleProbePoseBefore = ensembleProbeTrack ? ensembleProbeTrack->controller.footPoseWriteStamp.serial : 0;
 	phase = "late-update";
+	auto auxProbeFrame = AuxPoseProbe::Begin(core, activeActor, unityFrame);
 	EyeGazeProbe::Before(activeActor);
 	if (player.controller.targetActor || core.formation.active)
 		GakuMotion::OnLateUpdate(activeActor, anim, nullptr, dtToPass, isNewPhysicalFrame,
 		                        s_cameraFrameDelta, s_cameraPhysicalFrame);
 	EyeGazeProbe::After(activeActor);
+#ifdef GKMOTION_ENABLE_SLEEVE_VOLUME_TRIAL
+	phase = "sleeve-volume";
+	SleeveVolumeTrial::Tick(core, activeActor, unityFrame);
+#endif
 	NativeAudio::Sync();
 	if (isNewPhysicalFrame)
 	{
@@ -281,6 +292,7 @@ static void MotionActorTickImpl(void* activeActor, float deltaTime, const char*&
 	RunActorPhysicsAndProbes(core, player, activeActor, sceneHandle, unityFrame, s_fallbackFrame,
 	                         s_unscaledFrameDelta, bodyBegin, poseSerialBefore,
 	                         ensembleProbeTrack, ensembleProbePoseBefore);
+	if (auxProbeFrame) AuxPoseProbe::Finish(core, activeActor, unityFrame, *auxProbeFrame);
 }
 
 void MotionActorTick(void*, void* activeActor, float deltaTime)

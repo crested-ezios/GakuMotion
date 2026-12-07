@@ -553,6 +553,8 @@ static void TestAuxQuaternionSignInvariance()
 	Check(QuatNear(halfTurn, rotations[14]), "exact half turns are also invariant to quaternion sign");
 }
 
+#include "test_forearm_aux_getcha.hpp"
+
 static void TestQuartzAuxiliaryBones()
 {
 	BeginTest("quartz_auxiliary_bones");
@@ -3234,6 +3236,8 @@ int main(int argc, char** argv)
  TestInitialPosition();
  TestOverrideInjection();
  TestAuxQuaternionSignInvariance();
+ TestForearmGetchaAuxRegression();
+ TestForearmAuxContinuityConfig();
  TestPlayerSeekSync();
  TestPlaybackSpeedAndClock();
  TestPlaybackTiming();

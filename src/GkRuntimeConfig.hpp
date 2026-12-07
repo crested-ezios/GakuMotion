@@ -98,6 +98,7 @@ namespace GakuMotion
 		bool sleeveMuscleDiagnostics{false}; // Bounded read-only native-reader samples.
 		int overridesEnabled{-1}; // 三态
 		int auxMode{-1}; // 三态：辅助骨驱动模式 0=normal 1=silence 2=identity 3=replay
+		bool forearmHContinuity{true};
 		int experimentalWaistSupport{1}; // Internalized always-on Waist_H geometry.
 		int muteNativeSoundEffects{-1}; // 三态：-1 未设置(默认开启), 0 关, 1 开
 		std::string overrideGlobalFile; // 可选自定义全局覆盖文件

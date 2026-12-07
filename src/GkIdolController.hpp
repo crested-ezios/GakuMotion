@@ -8,6 +8,7 @@
 #include "GkRootHeightCalibration.hpp"
 #include "GkBoneOverride.hpp"   // 全身骨骼旋转「自定义编辑」覆盖层
 #include "GkAuxChannelModel.hpp"  // 辅助骨驱动模型：全部系数由实机录制标定（Plan A）
+#include "idol/GkForearmAuxContinuity.hpp"
 #include "GkWaistSupport.hpp"
 #include "idol/GkAuxGroundTruth.hpp"
 #include "idol/GkIdolTypes.hpp"
@@ -38,6 +39,15 @@ namespace GakuMotion
 			unsigned mask{0};
 			std::array<void*, 2> transforms{};
 		} footPoseWriteStamp;
+
+#ifdef GKMOTION_ENABLE_WRIST_MESH_PROBE
+		struct BodySourceWriteStamp
+		{
+			void* actor{};
+			uint64_t poseSerial{};
+			MotionClip::BodySourceSample sample;
+		} bodySourceWriteStamp;
+#endif
 
 		struct EyePoseWriteStamp
 		{
@@ -211,6 +221,7 @@ namespace GakuMotion
 		const BoneOverrideSet* boneOverrides{nullptr};
 		int lastAppliedOverrideCount{0}; // 上一帧实际生效的覆盖条目数
 		int auxDriveMode{kAuxNormal};
+		bool forearmHContinuity{true};
 
 		static void* ResolveModelSourceTransform(const IdolBoneBinding& b, int hid) noexcept;
 		static void* ResolveModelAuxTransform(const IdolBoneBinding& b, const char* auxBone) noexcept;

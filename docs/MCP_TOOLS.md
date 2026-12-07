@@ -10,7 +10,7 @@
 
 ## 1. 发现、命名与调用约定
 
-GakuMotion 启动就绪后，会向 `GakuAutoTools` 的进程内注册表（`owner = "gakumotion"`）延迟注册 **16 个工具**。
+GakuMotion 启动就绪后，会向 `GakuAutoTools` 的进程内注册表（`owner = "gakumotion"`）延迟注册 **17 个工具**。
 
 - **MCP 动态工具名映射**：`GakuAutoTools` 的 `gaku_mcp_server.py` 会将注册名中的 `.` 替换为 `_` 并加上 `gaku_` 前缀，例如：
   - `motion.stage` → `gaku_motion_stage`
@@ -18,7 +18,7 @@ GakuMotion 启动就绪后，会向 `GakuAutoTools` 的进程内注册表（`own
   - `diag.face` → `gaku_diag_face`
 - **通用调用方式**：也可使用 `gaku_tools(owner="gakumotion")` 实时拉取完整 Schema，或通过 `gaku_call(name="motion.stage", arguments={...})` / HTTP `POST /call` 调用。
 - **线程模型（调用方透明）**：
-  - `motion.status`、`motion.scene_nodes`、`diag.physics`、`diag.face`、`diag.burst` 注册为 `GAKU_AUTOTOOLS_THREAD_MAIN`。
+  - `motion.status`、`motion.scene_nodes`、`diag.physics`、`diag.aux`、`diag.face`、`diag.burst` 注册为 `GAKU_AUTOTOOLS_THREAD_MAIN`。
   - 其余 11 个控制/变更工具均注册为 `GAKU_AUTOTOOLS_THREAD_ANY`，经 `gakumotion.control/v1` 异步提交到 Unity 主线程消费并等待完成（默认超时 5000 ms）。
 - **统一响应与错误语义**：
   - 所有工具返回 JSON 对象，包含 `"ok": true | false`。
@@ -26,7 +26,7 @@ GakuMotion 启动就绪后，会向 `GakuAutoTools` 的进程内注册表（`own
 
 ---
 
-## 2. 工具速查总览（16 个）
+## 2. 工具速查总览（17 个）
 
 | 注册名 | MCP 名称 | 线程 | 职责 |
 |---|---|---|---|
@@ -44,6 +44,7 @@ GakuMotion 启动就绪后，会向 `GakuAutoTools` 的进程内注册表（`own
 | `motion.studio` | `gaku_motion_studio` | `ANY` | 摄影棚三点布光与背景视频幕布配置/重置 |
 | `motion.experiment` | `gaku_motion_experiment` | `ANY` | 内存态实验开关（物理后端、BeforeQuartz、Miku 拟合等） |
 | `diag.physics` | `gaku_diag_physics` | `MAIN` | 单人或多人全槽位次级物理诊断快照 |
+| `diag.aux` | `gaku_diag_aux` | `MAIN` | 按需读取指定演员骨骼的运行时变换 |
 | `diag.face` | `gaku_diag_face` | `MAIN` | 选中/指定角色表情通道数值诊断（支持过滤与差异筛选） |
 | `diag.burst` | `gaku_diag_burst` | `MAIN` | `GakuBurstBridge` 物理桥摘要与可选 Trace 导出 |
 
@@ -197,6 +198,13 @@ GakuMotion 启动就绪后，会向 `GakuAutoTools` 的进程内注册表（`own
 #### `diag.physics`
 - **参数**：`slot_index`（可选，整数 `>= 0`）
 - **返回要点**：单人返回顶层 `requestedBackend` / `actualBackend` / `bridgeState` / `solvedBones` / `boundBones` 等计数器；多人阵型时额外返回全槽位 `slots[]`。
+
+#### `diag.aux`
+
+- 用 `gaku_diag_aux(action="arm", slot_index=2, filter="ForeArm_H")` 请求下一次指定演员的姿态采样。省略 `slot_index` 时使用当前选中演员。名称子串区分大小写，最多 64 个 UTF-8 字节。
+- 用 `gaku_diag_aux()` 或 `gaku_diag_aux(action="read")` 查询样本。选择参数只用于 `arm`。对比具体帧时，先暂停、定位，再请求采样，读取时核对 `probeId`、`actorToken`、`clipTime` 和 `unityFrame`。
+- `captured` 包含 `bones[]`。找到的骨骼返回 `beforeMotion` 和 `afterMotion`，包含 `localRotation` 的 XYZW 四元数及 `worldPosition` 的 XYZ 坐标。缺失或重名的骨骼分别返回 `missing` 或 `ambiguous`。
+- 两次读取安排在同一次演员回调内，分别位于 Motion 应用姿态前和次级物理派发后。Quartz 或 Swing 作业内的中间值仍需查看 `diag.burst` 的对应诊断。
 
 #### `diag.face`
 - **参数**：`only_active`（默认 `true`）、`only_diff`（默认 `false`）、`eps`（默认 `0.0001`）、`filter`（子串）、`limit`（`1..1024`，默认 `64`）、`slot_index`（可选）

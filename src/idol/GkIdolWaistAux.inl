@@ -267,7 +267,9 @@ namespace GakuMotion
 				srcValid[hid] = true;
 			}
 
-			float angleDeg = aux_model::EvaluateAuxAngleDeg(m, srcLocal[hid]);
+			float angleDeg = forearmHContinuity && aux_model::IsForearmBendSupport(m)
+				? aux_model::EvaluateForearmBendSupport(m, srcLocal[hid])
+				: aux_model::EvaluateAuxAngleDeg(m, srcLocal[hid]);
 			// 模型是在一支完整舞曲的旋转流形上标定的，超出范围时钳到训练域附近，
 			// 避免多项式在未见姿态上的自由外插。
 			if (angleDeg > 180.0f) angleDeg = 180.0f;

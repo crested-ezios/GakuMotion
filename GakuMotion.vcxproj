@@ -171,6 +171,11 @@
       <GenerateDebugInformation>true</GenerateDebugInformation>
     </Link>
   </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(GkWristMeshDiagnostic)'=='true'">
+    <ClCompile>
+      <PreprocessorDefinitions>GKMOTION_ENABLE_WRIST_MESH_PROBE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(GkCaptureDiagnostics)'=='true'">
     <ClCompile>
       <PreprocessorDefinitions>GKMOTION_CAPTURE_DIAGNOSTICS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
@@ -297,5 +302,10 @@
     <None Include="build.ps1" />
     <None Include="tests\run_tests.ps1" />
   </ItemGroup>
+  <ItemDefinitionGroup Condition="'$(GkSleeveVolumeTrial)'=='true'">
+    <ClCompile>
+      <PreprocessorDefinitions>GKMOTION_ENABLE_SLEEVE_VOLUME_TRIAL;GKMOTION_ENABLE_WRIST_MESH_PROBE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

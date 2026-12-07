@@ -121,6 +121,7 @@ namespace GakuMotion
 			applied.auxMode = config.auxMode;
 			player.controller.SetAuxDriveMode(config.auxMode);
 		}
+		player.controller.forearmHContinuity = config.forearmHContinuity;
 		config.experimentalWaistSupport = 1;
 		if (applied.experimentalWaistSupport != 1 || !player.controller.IsExperimentalWaistSupportEnabled())
 		{

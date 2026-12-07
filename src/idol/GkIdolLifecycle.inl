@@ -291,6 +291,7 @@ namespace GakuMotion
 		facialBaselineMultiplier = source.facialBaselineMultiplier; facialCharacterOverride = source.facialCharacterOverride;
 		SetExperimentalWaistSupportEnabled(source.experimentalWaistSupportEnabled);
 		auxDriveMode = source.auxDriveMode; rootHeightCalibrationEnabled = source.rootHeightCalibrationEnabled;
+		forearmHContinuity = source.forearmHContinuity;
 		eyePoseRelativeGain = source.eyePoseRelativeGain;
 	}
 } // namespace GakuMotion

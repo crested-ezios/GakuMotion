@@ -103,6 +103,14 @@ namespace GakuMotion::autotools
 		return std::to_string(static_cast<uint64_t>(value));
 	}
 
+	struct WristMeshRequest
+	{
+		bool right{}, surfaceProbe{};
+		std::string renderer, mesh;
+		int vertexCount{};
+		std::vector<int> indices;
+	};
+
 	struct AdapterHooks
 	{
 		std::function<GakuStatus(const char* name, uint32_t version, uint32_t size, void* out)> queryService;
@@ -111,6 +119,8 @@ namespace GakuMotion::autotools
 		std::function<void(const char*)> logWarn;
 		uint32_t pollIntervalMs{2};
 		uint32_t submitTimeoutMs{5000};
+		std::function<std::string(bool arm, int32_t slotIndex, const std::string& filter)> readAuxPose;
+		std::function<std::string(int32_t slotIndex, const std::string& filter, WristMeshRequest)> armWristMesh;
 	};
 
 	class Adapter
@@ -807,6 +817,10 @@ namespace GakuMotion::autotools
 		{
 			return InvokeTrampoline(ud, a, c, r, req, [](Adapter& s, const jsonlite::Value& args) { return s.HandleDiagPhysics(args); });
 		}
+		static GakuStatus InvokeDiagAux(void* ud, const char* a, uint32_t c, char* r, uint32_t* req)
+		{
+			return InvokeTrampoline(ud, a, c, r, req, [](Adapter& s, const jsonlite::Value& args) { return s.HandleDiagAux(args); });
+		}
 		static GakuStatus InvokeDiagFace(void* ud, const char* a, uint32_t c, char* r, uint32_t* req)
 		{
 			return InvokeTrampoline(ud, a, c, r, req, [](Adapter& s, const jsonlite::Value& args) { return s.HandleDiagFace(args); });
@@ -1259,6 +1273,19 @@ namespace GakuMotion::autotools
 					GAKU_AUTOTOOLS_REGISTRY_VERSION,
 					sizeof(GakuAutoToolsToolDescV1),
 					kOwnerPluginId,
+					"diag.aux",
+					"Arm an auxiliary pose sample for the next actor tick or read the sampled transforms.",
+					R"({"type":"object","properties":{"action":{"type":"string","enum":["arm","read"],"default":"read"},"slot_index":{"type":"integer","minimum":0,"maximum":2147483647,"description":"Actor slot for arm only."},"filter":{"type":"string","maxLength":64,"description":"Case-sensitive bone name substring for arm only, up to 64 UTF-8 bytes."},"wrist_mesh":{"type":"object","properties":{"side":{"type":"string","enum":["left","right"]},"renderer":{"type":"string","maxLength":128},"mesh":{"type":"string","maxLength":128},"vertex_count":{"type":"integer","minimum":1,"maximum":80000},"surface_probe":{"type":"boolean","default":false})"
+					R"(,"indices":{"type":"array","items":{"type":"integer","minimum":0},"maxItems":128}},"required":["side"],"additionalProperties":false}},"additionalProperties":false})",
+					GAKU_AUTOTOOLS_THREAD_MAIN,
+					0u,
+					&InvokeDiagAux,
+					this
+				},
+				{
+					GAKU_AUTOTOOLS_REGISTRY_VERSION,
+					sizeof(GakuAutoToolsToolDescV1),
+					kOwnerPluginId,
 					"diag.face",
 					"Read filtered GakuMotion facial channel diagnostics on the active or selected actor.",
 					R"({"type":"object","properties":{"only_active":{"type":"boolean","default":true},"only_diff":{"type":"boolean","default":false},"eps":{"type":"number","default":0.0001},"filter":{"type":"string","default":""},"limit":{"type":"integer","default":64},"slot_index":{"type":"integer"}}})",
@@ -1303,7 +1330,7 @@ namespace GakuMotion::autotools
 			connected_.store(true, std::memory_order_release);
 			if (hooks_.logInfo)
 			{
-				hooks_.logInfo("[GakuMotion][AutoTools] Registered 16 tools via gakuautotools.registry/v1");
+				hooks_.logInfo("[GakuMotion][AutoTools] Registered 17 tools via gakuautotools.registry/v1");
 			}
 			return true;
 		}
@@ -3735,6 +3762,95 @@ namespace GakuMotion::autotools
 			return "{\"ok\":true,\"available\":true,\"formationActive\":false"
 				",\"reason\":" + JStr(summary.reason) +
 				"," + PhysicsFieldsJson(summary.primary) + "}";
+		}
+
+		static bool ParseWristMeshRequest(const jsonlite::Value& value, WristMeshRequest& request)
+		{
+			if (!value.IsObject()) return false;
+			for (const auto& member : value.objectMembers)
+				if (member.first != "side" && member.first != "renderer" && member.first != "mesh" &&
+				    member.first != "vertex_count" && member.first != "indices" && member.first != "surface_probe"
+				)
+					return false;
+			const auto* side = value.Find("side");
+			if (!side || !side->IsString() || (side->stringValue != "left" && side->stringValue != "right")) return false;
+			request.right = side->stringValue == "right";
+			const auto* renderer = value.Find("renderer");
+			const auto* mesh = value.Find("mesh");
+			const auto* count = value.Find("vertex_count");
+			const auto* indices = value.Find("indices");
+			const auto* surface = value.Find("surface_probe");
+			if (surface && !surface->IsBool()) return false;
+			request.surfaceProbe = surface && surface->boolValue;
+			if (!renderer && !mesh && !count && !indices && !request.surfaceProbe) return true;
+			const auto validName = [](const jsonlite::Value* name) {
+				return name && name->IsString() && !name->stringValue.empty() && name->stringValue.size() <= 128;
+			};
+			double number = 0;
+			if (!validName(renderer) || !validName(mesh) || !IsFiniteNumber(count, number) ||
+			    number < 1 || number > 80000 || number != std::floor(number))
+				return false;
+			request.renderer = renderer->stringValue;
+			request.mesh = mesh->stringValue;
+			request.vertexCount = static_cast<int>(number);
+			if (!indices) return true;
+			if (!indices->IsArray() || indices->arrayItems.empty() || indices->arrayItems.size() > 128) return false;
+			for (const auto& index : indices->arrayItems)
+			{
+				if (!IsFiniteNumber(&index, number) || number < 0 || number >= request.vertexCount ||
+				    number != std::floor(number))
+					return false;
+				const int parsed = static_cast<int>(number);
+				if (std::find(request.indices.begin(), request.indices.end(), parsed) != request.indices.end()) return false;
+				request.indices.push_back(parsed);
+			}
+			return true;
+		}
+
+		std::string HandleDiagAux(const jsonlite::Value& args)
+		{
+			for (const auto& member : args.objectMembers)
+				if (member.first != "action" && member.first != "slot_index" && member.first != "filter" && member.first != "wrist_mesh")
+					return MakeErrorJson("Unrecognized auxiliary pose argument", "InvalidArgument");
+			bool arm = false;
+			if (const auto* action = args.Find("action"))
+			{
+				if (!action->IsString() || (action->stringValue != "arm" && action->stringValue != "read"))
+					return MakeErrorJson("action must be arm or read", "InvalidArgument");
+				arm = action->stringValue == "arm";
+			}
+			const auto* slot = args.Find("slot_index");
+			const auto* filter = args.Find("filter");
+			const auto* wristMesh = args.Find("wrist_mesh");
+			if (!arm && (slot || filter || wristMesh))
+				return MakeErrorJson("slot_index, filter and wrist_mesh are accepted only when arming", "InvalidArgument");
+
+			int32_t requestedSlot = -1;
+			if (slot)
+			{
+				double number = 0;
+				if (!IsFiniteNumber(slot, number) || number < 0 ||
+					number > (std::numeric_limits<int32_t>::max)() || number != std::floor(number))
+					return MakeErrorJson("slot_index must be a non-negative 32-bit integer", "InvalidArgument");
+				requestedSlot = static_cast<int32_t>(number);
+			}
+			if (filter && (!filter->IsString() || filter->stringValue.size() > 64))
+				return MakeErrorJson("filter must be a string of at most 64 UTF-8 bytes", "InvalidArgument");
+			const std::string filterValue = filter ? filter->stringValue : std::string{};
+			if (wristMesh)
+			{
+				if (!filterValue.empty())
+					return MakeErrorJson("Omit filter when arming wrist_mesh so all pose channels are captured", "InvalidArgument");
+				if (!hooks_.armWristMesh)
+					return MakeErrorJson("Wrist mesh diagnostic build required", "Unavailable");
+				WristMeshRequest request;
+				if (!ParseWristMeshRequest(*wristMesh, request))
+					return MakeErrorJson("Invalid wrist_mesh request. Specify side and optional exact renderer, mesh, vertex_count and indices. surface_probe requires the exact renderer, mesh and vertex_count.", "InvalidArgument");
+				return hooks_.armWristMesh(requestedSlot, filterValue, std::move(request));
+			}
+			if (!hooks_.readAuxPose)
+				return MakeErrorJson("Auxiliary pose probe unavailable", "Unavailable");
+			return hooks_.readAuxPose(arm, requestedSlot, filterValue);
 		}
 
 		std::string HandleDiagFace(const jsonlite::Value& args)

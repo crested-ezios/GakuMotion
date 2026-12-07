@@ -119,6 +119,9 @@
 		auto& core = GakuMotion::Core::Instance();
 		std::lock_guard<std::recursive_mutex> lock(core.stateMutex);
 		g_restoringNative = true;
+#ifdef GKMOTION_ENABLE_SLEEVE_VOLUME_TRIAL
+		SleeveVolumeTrial::ReleaseAll();
+#endif
 		const bool physicsClean = RestoreSecondaryPhysics();
 		g_capturePhysicsUnconfirmed |= !physicsClean;
 		ClearSecondaryPhysics();
