@@ -2151,6 +2151,7 @@ static void TestPerSlotTimingAndRootOriginProbe()
 	Check(probes && probes->Size() == 4, "4 probes returned");
 	if (probes && probes->Size() == 4)
 	{
+		constexpr double kExpectedMetersPerMmdUnit = 0.080;
 		const auto* p0 = probes->At(0);
 		Check(p0->Find("hasRootOrigin") && p0->Find("hasRootOrigin")->boolValue &&
 			p0->Find("morphFrames") && p0->Find("morphFrames")->numberValue == 3.0 &&
@@ -2158,18 +2159,18 @@ static void TestPerSlotTimingAndRootOriginProbe()
 			"large >4096-frame VMD scans all bones and reads trailing morphFrames");
 		const auto* r0 = p0->Find("rootOrigin");
 		Check(r0 &&
-			std::fabs(r0->Find("x")->numberValue - (-10.0 * 0.07795)) < 1e-4 &&
-			std::fabs(r0->Find("y")->numberValue - (3.0 * 0.07795)) < 1e-4 &&
-			std::fabs(r0->Find("z")->numberValue - (5.0 * 0.07795)) < 1e-4,
-			"frame-0 Center + Groove converts to Unity rootOrigin * 0.07795 (ignoring later frame 12)");
+			std::fabs(r0->Find("x")->numberValue - (-10.0 * kExpectedMetersPerMmdUnit)) < 1e-4 &&
+			std::fabs(r0->Find("y")->numberValue - (3.0 * kExpectedMetersPerMmdUnit)) < 1e-4 &&
+			std::fabs(r0->Find("z")->numberValue - (5.0 * kExpectedMetersPerMmdUnit)) < 1e-4,
+			"frame-0 Center + Groove converts to Unity rootOrigin at 0.080 m/unit (ignoring later frame 12)");
 
 		const auto* p1 = probes->At(1);
 		const auto* r1 = p1->Find("rootOrigin");
-		// 全ての親 MMD pos=(2,0,0) -> Unity (-2,0,0); +90Y rot rotates Center Unity (-10,2,5) -> (5,2,10); total=(3,3,10)*0.07795
+		// After the parent rotation, parent (-2,0,0) + Center (5,2,10) + Groove (0,1,0) = (3,3,10) before scaling.
 		Check(p1->Find("hasRootOrigin")->boolValue && r1 &&
-			std::fabs(r1->Find("x")->numberValue - (3.0 * 0.07795)) < 1e-3 &&
-			std::fabs(r1->Find("y")->numberValue - (3.0 * 0.07795)) < 1e-3 &&
-			std::fabs(r1->Find("z")->numberValue - (10.0 * 0.07795)) < 1e-3,
+			std::fabs(r1->Find("x")->numberValue - (3.0 * kExpectedMetersPerMmdUnit)) < 1e-3 &&
+			std::fabs(r1->Find("y")->numberValue - (3.0 * kExpectedMetersPerMmdUnit)) < 1e-3 &&
+			std::fabs(r1->Find("z")->numberValue - (10.0 * kExpectedMetersPerMmdUnit)) < 1e-3,
 			"rotated parent hierarchy composes Center translation into Unity rootOrigin");
 
 		const auto* p2 = probes->At(2);
