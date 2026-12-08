@@ -108,7 +108,7 @@
       <SubSystem>Windows</SubSystem>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
-      <AdditionalDependencies>winmm.lib;user32.lib;comdlg32.lib;windowscodecs.lib;ole32.lib;bcrypt.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>winmm.lib;user32.lib;comdlg32.lib;windowscodecs.lib;ole32.lib;bcrypt.lib;ws2_32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <!-- ======================================================================
@@ -126,7 +126,7 @@
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
-      <AdditionalDependencies>winmm.lib;user32.lib;comdlg32.lib;windowscodecs.lib;ole32.lib;bcrypt.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>winmm.lib;user32.lib;comdlg32.lib;windowscodecs.lib;ole32.lib;bcrypt.lib;ws2_32.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <GenerateDebugInformation>true</GenerateDebugInformation>
     </Link>
   </ItemDefinitionGroup>
@@ -149,7 +149,7 @@
       <SubSystem>Windows</SubSystem>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
-      <AdditionalDependencies>winmm.lib;user32.lib;comdlg32.lib;windowscodecs.lib;ole32.lib;bcrypt.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>winmm.lib;user32.lib;comdlg32.lib;windowscodecs.lib;ole32.lib;bcrypt.lib;ws2_32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <!-- ======================================================================
@@ -167,7 +167,7 @@
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
-      <AdditionalDependencies>winmm.lib;user32.lib;comdlg32.lib;windowscodecs.lib;ole32.lib;bcrypt.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>winmm.lib;user32.lib;comdlg32.lib;windowscodecs.lib;ole32.lib;bcrypt.lib;ws2_32.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <GenerateDebugInformation>true</GenerateDebugInformation>
     </Link>
   </ItemDefinitionGroup>
@@ -180,8 +180,9 @@
        Source files
        ====================================================================== -->
   <ItemGroup>
-    <!-- Primary translation unit (single .cpp, all headers included from it) -->
+    <!-- Plugin and Art-Net translation units -->
     <ClCompile Include="src\GakuMotionPlugin.cpp" />
+    <ClCompile Include="src\GkArtNet.cpp" />
     <!-- ImGui translation units: compiled only for the ImGui configurations -->
     <ClCompile Include="$(ImGuiIncludeDir)\imgui.cpp">
       <ExcludedFromBuild Condition="'$(Configuration)'=='Release' Or '$(Configuration)'=='Debug'">true</ExcludedFromBuild>
@@ -203,6 +204,11 @@
        ====================================================================== -->
   <ItemGroup>
     <ClInclude Include="src\GakuMotion.hpp" />
+    <ClInclude Include="src\GkArtNet.hpp" />
+    <ClInclude Include="src\GkArtNetProtocol.hpp" />
+    <ClInclude Include="src\GkLiveEquipment.hpp" />
+    <ClInclude Include="src\plugin\GkPluginLiveEquipment.inl" />
+    <ClInclude Include="include\GakuMotionLiveEquipment.h" />
     <ClInclude Include="include\GakuFileDrop.h" />
     <ClInclude Include="src\gui\GkGuiIcons.hpp" />
     <ClInclude Include="src\GkAuxChannelModel.hpp" />
@@ -242,6 +248,9 @@
     <ClInclude Include="src\GkJsonLite.hpp" />
     <ClInclude Include="src\GkLookAtManager.hpp" />
     <ClInclude Include="src\GkMotionData.hpp" />
+    <ClInclude Include="src\GkFootGrounding.hpp" />
+    <ClInclude Include="src\core\GkCoreFootGrounding.inl" />
+    <ClInclude Include="src\idol\GkIdolFootGrounding.inl" />
     <ClInclude Include="src\GkDataLayout.hpp" />
     <ClInclude Include="src\GkWindowsPaths.hpp" />
     <ClInclude Include="src\GkMotionPlayer.hpp" />
@@ -255,6 +264,39 @@
     <ClInclude Include="src\GkSoleProxyProfile.hpp" />
     <ClInclude Include="src\GkStageFormation.hpp" />
     <ClInclude Include="src\GkStageManager.hpp" />
+    <ClInclude Include="src\GkTempo.hpp" />
+    <ClInclude Include="src\GkTempoWav.hpp" />
+    <ClInclude Include="src\GkLibraryTempo.hpp" />
+    <ClInclude Include="src\GkNativeLiveLookupRuntime.hpp" />
+    <ClInclude Include="src\GkNativeLiveTempoRuntime.hpp" />
+    <ClInclude Include="src\GkNativeLive.hpp" />
+    <ClInclude Include="src\GkNativeLiveBindings.hpp" />
+    <ClInclude Include="src\GkNativeLiveCatalogRuntime.hpp" />
+    <ClInclude Include="src\GkNativeLiveClonerRuntime.hpp" />
+    <ClInclude Include="src\GkNativeLiveGraphRuntime.hpp" />
+    <ClInclude Include="src\GkNativeLivePlacementRuntime.hpp" />
+    <ClInclude Include="src\GkNativeLiveHooksRuntime.hpp" />
+    <ClInclude Include="src\GkNativeLiveMaterialsRuntime.hpp" />
+    <ClInclude Include="src\GkNativeLiveObjectsRuntime.hpp" />
+    <ClInclude Include="src\GkNativeLiveParticlesRuntime.hpp" />
+    <ClInclude Include="src\GkNativeLiveReflection.hpp" />
+    <ClInclude Include="src\GkNativeLiveRuntime.hpp" />
+    <ClInclude Include="src\GkNativeLiveSceneRuntime.hpp" />
+    <ClInclude Include="src\GkNativeLiveSnapshotRuntime.hpp" />
+    <ClInclude Include="src\GkNativeLiveTaskRuntime.hpp" />
+    <ClInclude Include="src\GkNativeLiveTextRuntime.hpp" />
+    <ClInclude Include="src\GkNativeLiveAuxiliaryBindings.hpp" />
+    <ClInclude Include="src\GkNativeLiveAuxiliaryClone.hpp" />
+    <ClInclude Include="src\GkNativeLiveAuxiliaryRuntime.hpp" />
+    <ClInclude Include="src\GkNativeLiveComposition.hpp" />
+    <ClInclude Include="src\GkNativeLiveCompositionRuntime.hpp" />
+    <ClInclude Include="src\GkNativeLiveMediaGate.hpp" />
+    <ClInclude Include="src\GkNativeLiveMediaPolicy.hpp" />
+    <ClInclude Include="src\gui\GuiNativeLive.hpp" />
+    <ClInclude Include="src\GkStageCatalog.hpp" />
+    <ClInclude Include="src\GkStageLighting.hpp" />
+    <ClInclude Include="src\GkStageLightingRuntime.hpp" />
+    <ClInclude Include="src\gui\GuiStageLighting.hpp" />
     <ClInclude Include="src\GkWaistSupport.hpp" />
     <ClInclude Include="src\GkControlRequests.hpp" />
     <ClInclude Include="src\GkControlCore.inl" />

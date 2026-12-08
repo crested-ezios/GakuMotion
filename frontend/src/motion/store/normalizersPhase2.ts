@@ -111,6 +111,7 @@ export function normalizeSoleState(raw: unknown): SoleState {
   const obj = asObj(raw)
   const s = asObj(obj.settings)
   const snap = asObj(obj.snapshot)
+  const grounding = asObj(obj.grounding)
   const rawPoints = Array.isArray(s.points) ? s.points : []
   const points: Vector3[][] = [0, 1].map((side) => {
     const sideArr = Array.isArray(rawPoints[side]) ? (rawPoints[side] as unknown[]) : []
@@ -133,6 +134,17 @@ export function normalizeSoleState(raw: unknown): SoleState {
       clipTime: asNum(snap.clipTime, 0),
       feet: Array.isArray(snap.feet) ? (snap.feet as SoleState['snapshot']['feet']) : [],
     },
+    ...(typeof grounding.enabled === 'boolean' && {
+      grounding: {
+        enabled: grounding.enabled,
+        diagnostics: asBool(grounding.diagnostics, false),
+        contactHeightM: asNum(grounding.contactHeightM, 0.035),
+        blendSeconds: asNum(grounding.blendSeconds, 0.1),
+        maxHipsDropM: asNum(grounding.maxHipsDropM, 0.08),
+        maxSoleAngleDeg: asNum(grounding.maxSoleAngleDeg, 35),
+      },
+      groundingNotice: asStr(obj.groundingNotice),
+    }),
     generation: asNum(obj.generation ?? obj.calibrationGeneration, 0),
     notice: asStr(obj.notice),
   }

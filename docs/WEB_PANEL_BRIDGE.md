@@ -11,7 +11,7 @@ is retired from default builds and kept only as an explicit compile-time fallbac
 - `frontend/` — GakuMotion React + Vite + Tailwind + Vitest frontend (`src/motion/`),
   independent preview mode (`?preview=1` / `dist-preview/`), offline asset build (`frontend/build.ps1`),
   and visual check (`frontend/scripts/visual-check.mjs`).
-- `src/GkWebPanelBridge.hpp` + `src/web/` (`GkBridgeTypes.hpp`, `GkBridgeDispatch.inl` 等) —
+- `src/GkWebPanelBridge.hpp` + `src/web/` (`GkBridgeGroupedLibrary.inl`, `GkBridgeFormationStudio.inl`, `GkBridgeClockAudio.inl`, `GkBridgeCaptureMedia.inl`) —
   wire protocol, method allow-list, revision/token guards, event sequencing,
   async polling. Windows-free and headless-testable.
 - `src/GakuMotionPlugin.cpp` — service publication (`PublishWebPanelApi`),
@@ -57,7 +57,7 @@ and [frontend/docs/motion-bridge-protocol.md](../frontend/docs/motion-bridge-pro
 ## Methods
 
 Advertised in `motion.hello.supportedMethods` (`kSupportedMethods` in
-`src/web/GkBridgeTypes.hpp`, `pluginVersion = "0.2.0-beta.1"`): `bridge.hello`,
+`src/GkWebPanelBridge.hpp`): `bridge.hello`,
 `bridge.ping`, `motion.hello`, `state.get`,
 `player.play/pause/resume/stop/cycle/seek/seekFrame/stepFrame/scrubBegin/scrubUpdate/scrubEnd/setSpeed/setVolume/saveVolume/reload`,
 `playlist.setMode`, `library.refresh/select/delete/openFolder/import/probeFiles/
@@ -73,7 +73,7 @@ setMaster/reload/saveToMotion/saveToGlobal`, `gaze.get/set/cycle`,
 `sole.get/set/save/load`, `solePitch.get/set`, `studio.get/set/reset`,
 `experiments.get/set`, `telemetry.get`.
 
-`Dispatch` (`src/web/GkBridgeDispatch.inl`) also accepts compatibility aliases
+`Dispatch` (`src/GkWebPanelBridge.hpp`) also accepts compatibility aliases
 (`bone.tree`, `bone.toggle`, `gaze.setMode/setDesktop/setWeights`,
 `sole.read/apply`, `studio.setLighting/setVideo`,
 `experiments.setMiku/setWaistSupport/setBeforeQuartz`).

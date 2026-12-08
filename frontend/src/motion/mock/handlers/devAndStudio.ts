@@ -181,6 +181,11 @@ export function createDevAndStudioHandlers(ctx: MockHandlerContext): MockHandler
     },
     'sole.set': (p) => {
       ctx.requireCapability('sole.set')
+      if (p.grounding) {
+        state.sole = { ...state.sole, grounding: p.grounding as SoleState['grounding'] }
+        ctx.emit('sole.changed', { ...state.sole })
+        return {}
+      }
       const nextSettings = p.settings as SoleState['settings']
       const err = validateSole(nextSettings)
       if (err) throw new BridgeError('invalid_params', err)

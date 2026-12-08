@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { getMotionBridge } from './bridge'
-import type { MotionAppearance } from './protocol'
+import type { MotionAppearance, UiLanguage } from './protocol'
 import { motionStore } from './store'
 import { validTimeline } from './time'
 
@@ -9,14 +9,20 @@ const DARK_THEMES = new Set([0, 1, 4])
 
 // Applies the host appearance (forwarded by the web-panel service) when
 // available. DPI scaling is handled by WebView2; uiScale is the CSS zoom.
-export function useMotionAppearanceEffect(appearance: MotionAppearance | null): void {
+export function useMotionAppearanceEffect(appearance: MotionAppearance | null, language: UiLanguage = 'zh-CN'): void {
   React.useEffect(() => {
     const theme = appearance?.theme ?? 0
+    const themeName = THEME_NAMES[theme] ?? 'dark'
     const root = document.documentElement
-    root.dataset.theme = THEME_NAMES[theme] ?? 'dark'
+    root.dataset.theme = themeName
+    root.dataset.gakuTheme = themeName
     root.classList.toggle('dark', DARK_THEMES.has(theme))
     root.style.zoom = String(appearance?.uiScale ?? 1)
   }, [appearance])
+
+  React.useEffect(() => {
+    document.documentElement.lang = language
+  }, [language])
 }
 
 function isEditable(target: EventTarget | null): boolean {
@@ -77,7 +83,14 @@ export function useMotionKeyboardShortcuts(enabled: boolean): void {
       if (event.defaultPrevented) return
       const state = motionStore.getState()
       if (!state.connected || !state.permission.injectionAllowed) return
-      if (state.pendingDelete !== null || state.importForm.open || state.importUi.visible || state.importUi.errorModalOpen) {
+      if (
+        state.pendingDelete !== null ||
+        state.importForm.open ||
+        state.importUi.visible ||
+        state.importUi.errorModalOpen ||
+        state.coverEditor.open ||
+        state.precisionJumpOpen
+      ) {
         return
       }
 
@@ -89,7 +102,7 @@ export function useMotionKeyboardShortcuts(enabled: boolean): void {
         event.preventDefault()
         if (state.page !== 'library') motionStore.setPage('library')
         requestAnimationFrame(() => {
-          const input = document.querySelector<HTMLInputElement>('input[aria-label="搜索曲目"]')
+          const input = document.querySelector<HTMLInputElement>('input[data-testid="library-search-input"]')
           input?.focus()
           input?.select()
         })
@@ -97,7 +110,7 @@ export function useMotionKeyboardShortcuts(enabled: boolean): void {
       }
       if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey && state.page === 'library') {
         event.preventDefault()
-        const input = document.querySelector<HTMLInputElement>('input[aria-label="搜索曲目"]')
+        const input = document.querySelector<HTMLInputElement>('input[data-testid="library-search-input"]')
         input?.focus()
         return
       }

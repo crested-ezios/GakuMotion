@@ -81,7 +81,7 @@ namespace StageLoadOverride
                 "[GakuMotion][StageLoad] key entry allowed=%d main=%d runtime=%d original=%s time=%d",
                 allowed, main, runtime, observed.c_str(), timeType);
         }
-        if (!allowed) return result;
+        if (!allowed || GakuMotion::externalStageEnabled.load()) return result;
         const std::string replacement = GakuMotion::Core::Instance().stageManager.GetLoadReplacementKey();
         if (!GakuMotion::stage_load::IsTarget(replacement)) return result;
         std::string key;

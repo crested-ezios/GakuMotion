@@ -1,6 +1,8 @@
 #pragma once
 #include "GakuBurstBridge.h"
+#include "GkNativeSwingRenderPose.hpp"
 #include "GkIdolController.hpp"
+#include "GkNativeQuartz.hpp"
 #include <deque>
 #include <chrono>
 #include <string>
@@ -19,6 +21,9 @@ public:
         int minimumFrame{-1};
         std::chrono::steady_clock::time_point matched{};
         GbbStatus status{}; GbbPerf perf{};
+        GbbFrame previousRenderInput{};
+        bool renderPoseAligned{};
+        NativeQuartzSubmission quartz{};
         std::string reason{"not_requested"};
     };
 private:
@@ -61,9 +66,10 @@ private:
     static int DumpApi(const GbbApiV3& api,const wchar_t* path) {
         __try { return api.dump_traces(path); } __except(EXCEPTION_EXECUTE_HANDLER) { return GBB_E_FAULT; }
     }
-    bool Fail(size_t index,std::string why) {
+    bool Fail(size_t index,const char* why) {
         auto& slot=slots_[index];
         if (slot.token && api_.clear_context) ClearApi(api_,slot.token,0);
+        slot.quartz = {};
         slot.faulted=true; slot.reason=std::move(why); slot.status.state=GBB_STATE_FAULTED;
         slot.status.injection_fault=1; return false;
     }
@@ -74,6 +80,15 @@ public:
     {
         static const Slot empty{};
         return index < slots_.size() ? slots_[index] : empty;
+    }
+    bool HasNativeQuartzOutput(size_t index, const IdolBoneBinding& binding, int frame) const {
+        const auto& slot = State(index);
+        if (!api_.get_context_status || !slot.token || slot.faulted ||
+            !slot.quartz.IsPreviousFrame(binding.actor, binding.cachedAnimator, binding.rootTransform, frame)) return false;
+        GbbStatus observed{};
+        observed.size = sizeof(observed);
+        observed.version = GBB_API_VERSION;
+        return Status(api_, slot.token, &observed) == GBB_OK && slot.quartz.Acknowledged(observed);
     }
     void Configure(const wchar_t* root,GbbLogFn log,void* context) {
         if (root && *root) path_=std::wstring(root)+L"/GakuBurstBridge.dll";
@@ -102,11 +117,11 @@ public:
             reinterpret_cast<LPCWSTR>(&Load),&pinned)) { reason="client_pin_failed"; return false; }
         if (ConfigureApi(next,&config_)!=GBB_OK) { reason="companion_configure_failed"; return false; }
         api_=next;
-        supportsSceneForceFilter_=GetProcAddress(module_,"GakuBurstBridge_SupportsSceneForceFilter")!=nullptr;
+        supportsSceneForceFilter_ = GetProcAddress(module_,"GakuBurstBridge_SupportsSceneForceFilter") != nullptr;
         reason="discovering"; return true;
     }
     bool Publish(size_t index,const IdolBoneBinding& binding,const IdolController& ctrl,float time,int frame,
-        bool quartz=false,bool diagnostics=false,bool filterSceneForces=false) {
+        bool quartz=false,bool diagnostics=false,bool alignRenderPose=false,bool noSceneForces=false) {
         if (!Ensure()) return false;
         if (slots_.size() <= index) slots_.resize(index + 1);
         auto& slot=slots_[index]; if (slot.faulted) return false;
@@ -122,14 +137,16 @@ public:
             slot.generation=initial.generation; slot.minimumFrame=frame;
         }
         if (!binding.cachedAnimator || !ctrl.fnGetLocalRotation || !ctrl.fnGetLocalPosition) {
+            slot.quartz.frame = -1;
             ClearApi(api_,slot.token,0); slot.reason="body_binding_pending"; return false;
         }
         GbbFrame packet{}; packet.size=sizeof(packet); packet.version=GBB_API_VERSION;
         packet.actor=binding.actor; packet.animator=binding.cachedAnimator;
         packet.clip_time=time; packet.unity_frame=frame; packet.flags=GBB_FRAME_INJECT;
-        if (quartz) packet.flags|=GBB_FRAME_BEFORE_QUARTZ;
+        if (quartz && !slot.quartz.unavailable) packet.flags|=GBB_FRAME_BEFORE_QUARTZ;
         if (diagnostics) packet.flags|=GBB_FRAME_SLEEVE_DIAGNOSTICS;
-        if (filterSceneForces && supportsSceneForceFilter_) packet.flags|=GBB_FRAME_NO_SCENE_FORCES;
+        if (noSceneForces && supportsSceneForceFilter_)
+            packet.flags|=GBB_FRAME_NO_SCENE_FORCES;
         for (size_t i=0;i<binding.boneTransforms.size() && packet.bone_count<GBB_MAX_BONES;++i) {
             if (!binding.boneTransforms[i] || i>=binding.boneHids.size()) continue;
             auto& pose=packet.bones[packet.bone_count++];
@@ -137,23 +154,26 @@ public:
             ctrl.fnGetLocalRotation(pose.transform,&pose.local_rotation.x);
             ctrl.fnGetLocalPosition(pose.transform,&pose.local_position.x);
         }
+        const auto previousRenderInput = slot.previousRenderInput;
+        slot.previousRenderInput = alignRenderPose ? packet : GbbFrame{};
+        slot.renderPoseAligned = false;
         slot.outstanding=true;
-        const auto result=PublishApi(api_,slot.token,&packet);
+        auto result=PublishApi(api_,slot.token,&packet);
+        if (result == GBB_E_UNAVAILABLE && (packet.flags & GBB_FRAME_BEFORE_QUARTZ)) {
+            slot.quartz.unavailable = true;
+            packet.flags &= ~GBB_FRAME_BEFORE_QUARTZ;
+            result = PublishApi(api_, slot.token, &packet);
+        }
         slot.status={}; slot.status.size=sizeof(slot.status); slot.status.version=GBB_API_VERSION;
         slot.perf={}; slot.perf.size=sizeof(slot.perf); slot.perf.version=GBB_API_VERSION;
         if (Status(api_,slot.token,&slot.status)!=GBB_OK || Perf(api_,slot.token,&slot.perf)!=GBB_OK ||
             slot.status.size!=sizeof(slot.status) || slot.status.version!=GBB_API_VERSION || slot.status.state>GBB_STATE_SHUTDOWN ||
             slot.status.writes>GBB_MAX_BONES || slot.perf.size!=sizeof(slot.perf) || slot.perf.version!=GBB_API_VERSION)
             return Fail(index,"context_observer_fault");
-        if (result!=GBB_OK && result!=GBB_PENDING) {
-            std::string why="context_publish_rejected result="+std::to_string(result);
-            const auto* detail=slot.status.detail;
-            const auto* end=std::find(detail,detail+sizeof(slot.status.detail),'\0');
-            if (end!=detail) why+=" detail="+std::string(detail,end);
-            return Fail(index,std::move(why));
-        }
+        if (result!=GBB_OK && result!=GBB_PENDING) return Fail(index,"context_publish_rejected");
         if (slot.status.injection_fault || slot.status.state==GBB_STATE_FAULTED) return Fail(index,"context_faulted");
         if (slot.status.generation<slot.generation) return Fail(index,"context_generation_regressed");
+        slot.quartz.Record(packet, slot.status, binding.rootTransform);
         if (slot.status.generation!=slot.generation) {
             slot.generation=slot.status.generation; slot.minimumFrame=frame;
             slot.sequence=0; slot.matched={};
@@ -167,14 +187,19 @@ public:
             if (static_cast<int64_t>(frame)-slot.status.source_frame>4 || now-slot.matched>std::chrono::milliseconds(100)) {
                 slot.reason="native_pending_stale"; return false;
             }
-            slot.reason="native"; return true;
+            slot.reason="native";
+            if (alignRenderPose) slot.renderPoseAligned = AlignNativeSwingRenderPose(previousRenderInput, packet, slot.status, ctrl);
+            return true;
         }
         slot.reason="native_pending"; return false;
     }
     bool HasCaptureInput() const { for (const auto& slot:slots_) if (slot.outstanding) return true; return false; }
     bool ClearForCapture(size_t index) {
         if (index>=slots_.size()) return true;
-        auto& slot=slots_[index]; if (!slot.outstanding) return true;
+        auto& slot=slots_[index];
+        slot.previousRenderInput = {};
+        slot.renderPoseAligned = false;
+        if (!slot.outstanding) return true;
         if (!slot.token || !api_.clear_context) return false;
         GbbStatus before{}; before.size=sizeof(before); before.version=GBB_API_VERSION;
         if (Status(api_,slot.token,&before)!=GBB_OK || before.size!=sizeof(before) || before.version!=GBB_API_VERSION ||
@@ -184,6 +209,7 @@ public:
             after.state>GBB_STATE_SHUTDOWN || after.generation<=before.generation || after.actor || after.injected ||
             after.writes || after.sequence || after.injection_fault || after.state==GBB_STATE_FAULTED || after.state==GBB_STATE_SHUTDOWN) return false;
         slot.outstanding=false; slot.sequence=0; slot.matched={}; slot.generation=after.generation;
+        slot.quartz = {};
         slot.minimumFrame=-1; slot.status=after; slot.reason="capture_cleared"; return true;
     }
     bool ClearForCapture() { bool clean=true; for (size_t i=0;i<slots_.size();++i) clean=ClearForCapture(i)&&clean; return clean; }

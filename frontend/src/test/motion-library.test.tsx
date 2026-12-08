@@ -65,10 +65,13 @@ describe('LibraryPage', () => {
     await waitFor(() => expect(motionStore.getState().player.state).toBe('playing'))
 
     const starlightRow = screen.getByTestId('library-row-starlight-step')
+    expect(within(starlightRow).getByText('Starlight Step').className).toContain('text-primary')
     await user.click(starlightRow)
     expect(starlightRow).toHaveAttribute('aria-selected', 'true')
+    expect(starlightRow.className).toContain('shadow-[0_2px_8px_rgba(0,0,0,0.06)]')
     await user.click(screen.getByTestId('library-table-scroll'))
     expect(starlightRow).toHaveAttribute('aria-selected', 'false')
+    expect(starlightRow.className).toContain('hover:shadow-[0_2px_8px_rgba(0,0,0,0.06)]')
 
     // Right-click context menu on a row opens single-track actions
     const row = screen.getByTestId('library-row-encore-demo')
@@ -127,7 +130,7 @@ describe('LibraryPage', () => {
     render(<LibraryPage />)
     await user.click(screen.getByRole('button', { name: '添加到曲库' }))
     const dialog = await screen.findByTestId('import-dialog')
-    expect(within(dialog).getByText('当前原生桥未提供导入管线（library.import），无法真正导入。')).toBeInTheDocument()
+    expect(within(dialog).getByText('当前原生桥未提供导入管线（library.import），无法导入。')).toBeInTheDocument()
     expect(within(dialog).getByText('动作')).toBeInTheDocument()
     expect(within(dialog).getByText('表情')).toBeInTheDocument()
     expect(within(dialog).getByText('镜头')).toBeInTheDocument()

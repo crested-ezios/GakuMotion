@@ -95,6 +95,7 @@ namespace GakuMotion
 		bool photographyNativeOnly{false};
 		int secondaryPhysicsBackend{2}; // 0=off, 1=fallback, 2=native
 		bool beforeQuartzExperiment{true}; // Internalized always-on for native injection.
+		bool nativeQuartzHelpers{false}; // Use confirmed native Quartz arm and waist results.
 		bool sleeveMuscleDiagnostics{false}; // Bounded read-only native-reader samples.
 		int overridesEnabled{-1}; // 三态
 		int auxMode{-1}; // 三态：辅助骨驱动模式 0=normal 1=silence 2=identity 3=replay
@@ -104,6 +105,7 @@ namespace GakuMotion
 		std::string overrideMotionFile; // 可选自定义曲目覆盖文件
 
 		// ---- 面部表情默认基线与动态让位 ----
+		bool facialNativePipeline{false}; // Opt-in until the native face ordering is verified in game.
 		int facialEnableBaseline{-1}; // 三态：-1 未设置(默认开启), 0 关, 1 开
 		int facialMikuMouthFit{-1}; // Missing preserves session; fresh controller/config default is on.
 		int facialMikuEyeFit{-1}; // Published eye/brow profile; missing preserves session, fresh default is on.

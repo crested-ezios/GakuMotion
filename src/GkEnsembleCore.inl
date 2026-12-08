@@ -214,7 +214,8 @@
 				if (!slotDir.empty())
 				{
 					const std::string overridePath = slotDir + "/bone_overrides.json";
-					if (std::filesystem::exists(MotionPathFromUtf8(overridePath)))
+					std::error_code ec;
+					if (std::filesystem::exists(MotionPathFromUtf8(overridePath), ec) && !ec)
 					{
 						cust.actorMotionOverrides.LoadFromFile(overridePath);
 					}
@@ -316,6 +317,18 @@
 			track->SyncClockState(player.currentTime);
 			track->state = player.state;
 			return true;
+		}
+
+		void SyncFormationTracksToPlayer(bool includeScrubbing = false)
+		{
+			for (auto& kv : formationTracks)
+			{
+				if (!kv.second) continue;
+				kv.second->SyncClockState(player.currentTime);
+				kv.second->state = player.state;
+				kv.second->SetPlaybackSpeed(player.playbackSpeedMultiplier);
+				if (includeScrubbing) kv.second->scrubbing = player.scrubbing;
+			}
 		}
 
 		std::vector<SceneActorEntry> CollectDrivableSceneActors() const
@@ -612,22 +625,19 @@
 			{
 				ensembleProbeMissStreak = 0;
 			}
-			else if (wasActive && drivable.size() >= 2 && ensembleEligible.empty())
+			else if (wasActive && drivable.size() >= 2 && ensembleEligible.size() < 2)
 			{
-				bool allOccupiedDrivable = true;
-				int occupiedCount = 0;
+				int survivingOccupiedCount = 0;
 				for (const auto& s : formation.slots)
 				{
 					if (!s.occupied) continue;
-					++occupiedCount;
 					const auto found = drivableByToken.find(s.actorToken);
-					if (found == drivableByToken.end() || found->second.instanceId != s.actorInstanceId)
+					if (found != drivableByToken.end() && found->second.instanceId == s.actorInstanceId)
 					{
-						allOccupiedDrivable = false;
-						break;
+						++survivingOccupiedCount;
 					}
 				}
-				if (allOccupiedDrivable && occupiedCount >= 2 && ensembleProbeMissStreak < 3)
+				if (survivingOccupiedCount >= 2 && ensembleProbeMissStreak < 5)
 				{
 					++ensembleProbeMissStreak;
 					keepActiveByHysteresis = true;
@@ -646,6 +656,25 @@
 				eligibleByToken[item.token] = item;
 			}
 
+			auto retireTrackSafely = [&](uint64_t token, int32_t expectedInstanceId, std::unique_ptr<MotionPlayer>& trackPtr)
+			{
+				if (!trackPtr) return;
+				const auto drivableIt = drivableByToken.find(token);
+				if (drivableIt != drivableByToken.end() &&
+					(expectedInstanceId == 0 || drivableIt->second.instanceId == expectedInstanceId))
+				{
+					// Actor is still alive and drivable: restore its Hips/bones to rest pose
+					// before discarding the track, so any later rebind never captures an offset pose.
+					trackPtr->Stop();
+					trackPtr->controller.DiscardBindings();
+					trackPtr->controller.SetTargetActor(nullptr);
+				}
+				else
+				{
+					trackPtr->AbandonScene();
+				}
+			};
+
 			// Step 1: Retire or abandon any actor no longer valid/eligible WITHOUT touching dead actors.
 			for (auto& slot : formation.slots)
 			{
@@ -657,7 +686,7 @@
 				{
 					if (auto trIt = formationTracks.find(slot.actorToken); trIt != formationTracks.end())
 					{
-						if (trIt->second) trIt->second->AbandonScene();
+						retireTrackSafely(slot.actorToken, slot.actorInstanceId, trIt->second);
 						formationTracks.erase(trIt);
 					}
 					actorCustomizations.erase(slot.actorToken);
@@ -675,13 +704,19 @@
 			{
 				const auto found = eligibleByToken.find(it->first);
 				bool inSlot = false;
+				int32_t slotInstanceId = 0;
 				for (const auto& s : formation.slots)
 				{
-					if (s.occupied && s.actorToken == it->first) { inSlot = true; break; }
+					if (s.occupied && s.actorToken == it->first)
+					{
+						inSlot = true;
+						slotInstanceId = s.actorInstanceId;
+						break;
+					}
 				}
 				if (found == eligibleByToken.end() || !inSlot)
 				{
-					if (it->second) it->second->AbandonScene();
+					retireTrackSafely(it->first, slotInstanceId, it->second);
 					it = formationTracks.erase(it);
 				}
 				else
@@ -1116,6 +1151,115 @@
 				lastSyncedPlayerFacialWeights = weights;
 				playerFacialWeightsBaselineInit = true;
 			}
+			++formation.revision;
+			return true;
+		}
+
+		// Releases a single actor by Unity instance ID before the caller
+		// destroys or rebuilds it. Releases secondary physics (via fnBeforeRelease)
+		// before restoring and discarding controller/track bindings so surviving
+		// actors and playback state remain intact.
+		template<class FnBeforeRelease>
+		bool ReleaseActorByInstanceId(int32_t actorInstanceId, bool restoreActor, FnBeforeRelease&& fnBeforeRelease)
+		{
+			if (actorInstanceId == 0) return false;
+			void* targetActor = nullptr;
+			uint64_t targetToken = 0;
+			for (const auto& entry : sceneActorRegistry.Entries())
+			{
+				if (entry.instanceId == actorInstanceId)
+				{
+					targetActor = entry.actor;
+					targetToken = entry.token;
+					break;
+				}
+			}
+			if (!targetActor && !targetToken)
+			{
+				for (const auto& slot : formation.slots)
+				{
+					if (slot.occupied && slot.actorInstanceId == actorInstanceId)
+					{
+						targetToken = slot.actorToken;
+						targetActor = sceneActorRegistry.Resolve(targetToken, formation.actorEpoch);
+						break;
+					}
+				}
+			}
+			if (!targetActor && !targetToken)
+			{
+				return fnBeforeRelease(nullptr, 0);
+			}
+
+			if (!fnBeforeRelease(targetActor, targetToken))
+			{
+				return false;
+			}
+
+			if (restoreActor && targetActor)
+			{
+				if (auto trIt = formationTracks.find(targetToken); trIt != formationTracks.end() && trIt->second)
+				{
+					auto& ctrl = trIt->second->controller;
+					if (!ctrl.bindings.empty() && (!ctrl.fnCanDriveActor || ctrl.fnCanDriveActor(targetActor)))
+					{
+						const auto res = ctrl.RestoreForCapture();
+						if (!res.bodyConfirmed || !res.faceConfirmed || !res.gazeConfirmed)
+						{
+							return false;
+						}
+					}
+					ctrl.RestoreMute();
+					ctrl.DiscardBindings();
+					ctrl.SetTargetActor(nullptr);
+				}
+				if (player.controller.targetActor == targetActor || player.controller.bindings.count(targetActor))
+				{
+					if (!player.controller.bindings.empty() &&
+						(!player.controller.fnCanDriveActor || player.controller.fnCanDriveActor(targetActor)))
+					{
+						const auto res = player.controller.RestoreForCapture();
+						if (!res.bodyConfirmed || !res.faceConfirmed || !res.gazeConfirmed)
+						{
+							return false;
+						}
+					}
+					player.controller.RestoreMute();
+					player.controller.DiscardBindings();
+					player.controller.SetTargetActor(nullptr);
+				}
+			}
+
+			if (auto trIt = formationTracks.find(targetToken); trIt != formationTracks.end())
+			{
+				if (trIt->second && !restoreActor) trIt->second->AbandonScene();
+				formationTracks.erase(trIt);
+			}
+			actorCustomizations.erase(targetToken);
+			if (targetActor) formationFrameWrittenActors.erase(targetActor);
+			if (formationAnchorActor == targetActor)
+			{
+				formationAnchorActor = nullptr;
+				formationAnchorCaptured = false;
+			}
+			if (currentActor == targetActor)
+			{
+				currentActor = nullptr;
+			}
+
+			std::vector<SceneActorObservation> remaining;
+			remaining.reserve(sceneActorRegistry.Entries().size());
+			for (const auto& entry : sceneActorRegistry.Entries())
+			{
+				if (entry.instanceId == actorInstanceId || (targetActor && entry.actor == targetActor)) continue;
+				remaining.push_back(entry);
+			}
+			PublishSceneActors(remaining);
+			if (remaining.empty() && player.state != PlaybackState::Stopped)
+			{
+				StopPerformance();
+			}
+			++injectionSession;
 			++formation.revision;
 			return true;
 		}

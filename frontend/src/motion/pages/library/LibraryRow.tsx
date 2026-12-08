@@ -3,17 +3,18 @@ import { RiDeleteBinLine, RiPauseFill, RiPencilLine, RiEyeLine, RiPlayFill } fro
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
-import type { LibraryEntry, PlaybackStatus } from '../../protocol'
-import { motionStore, useMotionStore } from '../../store'
+import { t } from '../../i18n'
+import type { LibraryEntry, PlaybackStatus, UiLanguage } from '../../protocol'
+import { motionStore, useMotionLanguage, useMotionStore } from '../../store'
 import { formatMmSs } from '../../time'
 import { AlbumCover } from '../../components/AlbumCover'
 
-export function trackTags(entry: LibraryEntry): string[] {
+export function trackTags(entry: LibraryEntry, lang: UiLanguage = 'zh-CN'): string[] {
   const tags: string[] = []
-  if (entry.hasMotion) tags.push('动作')
-  if (entry.hasFacial) tags.push('表情')
-  if (entry.hasCamera) tags.push('镜头')
-  if (entry.hasAudio) tags.push('音频')
+  if (entry.hasMotion) tags.push(t(lang, 'library.tag.motion'))
+  if (entry.hasFacial) tags.push(t(lang, 'library.tag.facial'))
+  if (entry.hasCamera) tags.push(t(lang, 'library.tag.camera'))
+  if (entry.hasAudio) tags.push(t(lang, 'library.tag.audio'))
   return tags
 }
 
@@ -68,6 +69,7 @@ function LibraryRowCover({
   hasCover: boolean
   hasAudio: boolean
 }) {
+  const lang = useMotionLanguage()
   const buttonRef = React.useRef<HTMLButtonElement>(null)
   const [visible, setVisible] = React.useState(
     () => typeof globalThis.IntersectionObserver === 'undefined',
@@ -106,8 +108,8 @@ function LibraryRowCover({
     <button
       ref={buttonRef}
       type="button"
-      title="点击编辑封面"
-      aria-label={`编辑 ${entryTitle} 封面`}
+      title={t(lang, 'transport.editCoverTitle')}
+      aria-label={t(lang, 'library.editCoverAria', { title: entryTitle })}
       onClick={(event) => {
         event.stopPropagation()
         motionStore.openCoverEditorForTrack(entryId, 'library')
@@ -152,7 +154,11 @@ export const LibraryRow = React.memo(function LibraryRow({
   onEdit,
   onDelete,
 }: LibraryRowProps) {
-  const tags = React.useMemo(() => trackTags(entry), [entry.hasMotion, entry.hasFacial, entry.hasCamera, entry.hasAudio])
+  const lang = useMotionLanguage()
+  const tags = React.useMemo(
+    () => trackTags(entry, lang),
+    [entry.hasMotion, entry.hasFacial, entry.hasCamera, entry.hasAudio, lang],
+  )
   const subtitleText = React.useMemo(() => formatSubtitle(entry.subtitle), [entry.subtitle])
   const isPlaying = loadedStatus === 'playing'
   const isPaused = loadedStatus === 'paused' || loadedStatus === 'preview'
@@ -205,8 +211,8 @@ export const LibraryRow = React.memo(function LibraryRow({
           <button
             type="button"
             disabled={busy || !canPause}
-            aria-label={`暂停 ${entry.title}`}
-            title="暂停"
+            aria-label={t(lang, 'library.pauseAria', { title: entry.title })}
+            title={t(lang, 'transport.pause')}
             onClick={(event) => {
               event.currentTarget.blur()
               onPause()
@@ -219,8 +225,8 @@ export const LibraryRow = React.memo(function LibraryRow({
           <button
             type="button"
             disabled={busy || !canSelect}
-            aria-label={`播放 ${entry.title}`}
-            title={isPaused ? '继续播放' : '播放'}
+            aria-label={t(lang, 'library.playAria', { title: entry.title })}
+            title={t(lang, 'transport.play')}
             onClick={(event) => {
               event.currentTarget.blur()
               onPlay(entry)
@@ -256,8 +262,8 @@ export const LibraryRow = React.memo(function LibraryRow({
             </div>
             <div className="flex min-w-0 items-center gap-1.5 text-xs tabular-nums">
               {entry.isGroup && (
-                <Badge variant="group" className="shrink-0 rounded px-1.5 py-0 text-[10px] leading-4">
-                  团曲
+                <Badge variant="group" className="shrink-0 rounded px-1.5 py-0 text-micro leading-4">
+                  {t(lang, 'library.tag.group')}
                 </Badge>
               )}
               <p
@@ -266,7 +272,7 @@ export const LibraryRow = React.memo(function LibraryRow({
                   isPlaying ? 'text-primary/85' : 'text-muted-foreground',
                 )}
               >
-                {subtitleText ? `${subtitleText} · ${entry.totalFrames} 帧` : `${entry.id} · ${entry.totalFrames} 帧`}
+                {`${subtitleText || entry.id} · ${t(lang, 'library.frames', { count: entry.totalFrames })}`}
               </p>
             </div>
           </div>
@@ -284,8 +290,8 @@ export const LibraryRow = React.memo(function LibraryRow({
             size="icon"
             className="size-8 text-muted-foreground hover:bg-accent/70 hover:text-foreground"
             disabled={busy || !canSelect}
-            aria-label={`预览 ${entry.title}`}
-            title="加载预览"
+            aria-label={t(lang, 'library.previewAria', { title: entry.title })}
+            title={t(lang, 'library.ctx.preview')}
             onClick={() => onPreview(entry.id)}
           >
             <RiEyeLine className="size-4" />
@@ -296,8 +302,8 @@ export const LibraryRow = React.memo(function LibraryRow({
             size="icon"
             className="size-8 text-muted-foreground hover:bg-accent/70 hover:text-foreground"
             disabled={busy || !canEdit}
-            aria-label={`编辑 ${entry.title}`}
-            title="管理轨道与同步"
+            aria-label={t(lang, 'library.editAria', { title: entry.title })}
+            title={t(lang, 'library.ctx.edit')}
             onClick={() => onEdit(entry.id)}
           >
             <RiPencilLine className="size-4" />
@@ -308,8 +314,8 @@ export const LibraryRow = React.memo(function LibraryRow({
             size="icon"
             className="size-8 text-muted-foreground hover:bg-destructive/12 hover:text-destructive"
             disabled={busy || !canDelete}
-            aria-label={`删除 ${entry.title}`}
-            title="删除"
+            aria-label={t(lang, 'library.deleteAria', { title: entry.title })}
+            title={t(lang, 'library.deleteConfirm')}
             onClick={() => onDelete(entry.id)}
           >
             <RiDeleteBinLine className="size-4" />
@@ -318,12 +324,12 @@ export const LibraryRow = React.memo(function LibraryRow({
       </div>
 
       {/* 包含内容 */}
-      <div role="cell" className="hidden w-[180px] shrink-0 items-center gap-1.5 sm:flex">
+      <div role="cell" className="hidden w-[220px] shrink-0 flex-wrap items-center gap-1 sm:flex">
         {tags.length > 0 ? (
           tags.map((tag) => (
             <span
               key={tag}
-              className="rounded-[4px] border border-border/75 bg-muted/45 px-1.5 py-0.5 text-micro font-medium leading-none text-muted-foreground"
+              className="whitespace-nowrap rounded-[4px] border border-border/75 bg-muted/45 px-1.5 py-0.5 text-micro font-medium leading-none text-muted-foreground"
             >
               {tag}
             </span>

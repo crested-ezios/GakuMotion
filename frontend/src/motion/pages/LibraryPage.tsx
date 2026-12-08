@@ -22,8 +22,9 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
+import { t } from '../i18n'
 import type { LibraryEntry } from '../protocol'
-import { motionStore, useMotionStore } from '../store'
+import { motionStore, useMotionLanguage, useMotionStore } from '../store'
 import { ContextMenu, type ContextMenuEntry } from '../components/ContextMenu'
 import { CoverEditorModal } from '../components/CoverEditorModal'
 import { ImportDialog } from './ImportDialog'
@@ -54,6 +55,7 @@ function computeVisibleRange(
 }
 
 export function LibraryPage() {
+  const lang = useMotionLanguage()
   const library = useMotionStore((state) => state.library)
   const loaded = useMotionStore((state) => state.loaded)
   const playerState = useMotionStore((state) => state.player.state)
@@ -226,35 +228,35 @@ export function LibraryPage() {
       isPlaying
         ? {
             id: 'pause',
-            label: '暂停播放',
+            label: t(lang, 'library.ctx.pause'),
             icon: <RiPauseFill className="size-4" />,
             disabled: busy || !supports('player.pause'),
             onSelect: () => void motionStore.pause(),
           }
         : {
             id: 'play',
-            label: '播放此曲目',
+            label: t(lang, 'library.ctx.play'),
             icon: <RiPlayFill className="size-4" />,
             disabled: busy || !supports('library.select'),
             onSelect: () => handlePlayEntry(entry),
           },
       {
         id: 'preview',
-        label: '加载预览',
+        label: t(lang, 'library.ctx.preview'),
         icon: <RiEyeFill className="size-4" />,
         disabled: busy || !supports('library.select'),
         onSelect: () => void motionStore.selectMotion(entry.id, false),
       },
       {
         id: 'edit',
-        label: '管理轨道与同步…',
+        label: t(lang, 'library.ctx.edit'),
         icon: <RiPencilFill className="size-4" />,
         disabled: busy || !supports('library.startEdit'),
         onSelect: () => void motionStore.openImportEdit(entry.id),
       },
       {
         id: 'cover',
-        label: '编辑封面…',
+        label: t(lang, 'library.ctx.cover'),
         icon: <RiImageEditFill className="size-4" />,
         disabled: busy,
         onSelect: () => motionStore.openCoverEditorForTrack(entry.id, 'library'),
@@ -262,14 +264,14 @@ export function LibraryPage() {
       { type: 'separator', id: 'sep-1' },
       {
         id: 'delete',
-        label: '从曲库删除…',
+        label: t(lang, 'library.ctx.delete'),
         icon: <RiDeleteBinFill className="size-4" />,
         destructive: true,
         disabled: busy || !supports('library.delete'),
         onSelect: () => motionStore.requestDelete(entry.id),
       },
     ]
-  }, [contextMenu.entry, loaded.motionKey, playerState, busy, capabilities])
+  }, [contextMenu.entry, loaded.motionKey, playerState, busy, capabilities, lang])
 
   return (
     <div
@@ -295,13 +297,10 @@ export function LibraryPage() {
           className="flex flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-dashed bg-card/40 p-8 text-center"
           onClick={(event) => event.stopPropagation()}
         >
-          <p className="text-sm font-medium text-foreground">曲库为空</p>
-          <p className="max-w-sm text-xs text-muted-foreground">
-            点击“添加到曲库”或直接将 VMD / GKCamera / 音频文件（.mp3/.flac/.wav 等）拖入窗口；也可将动作文件夹放入曲库后点击右上角菜单刷新。
-          </p>
+          <p className="text-sm font-medium text-foreground">{t(lang, 'library.emptyTitle')}</p>
           <Button size="sm" disabled={busy} onClick={() => void motionStore.openImportNew([])}>
             <RiAddFill className="size-4" />
-            导入首个演出
+            {t(lang, 'library.emptyAction')}
           </Button>
         </div>
       ) : visibleEntries.length === 0 ? (
@@ -309,7 +308,7 @@ export function LibraryPage() {
           className="flex flex-1 flex-col items-center justify-center gap-2 rounded-lg border border-dashed bg-card/40 p-8 text-center"
           onClick={(event) => event.stopPropagation()}
         >
-          <p className="text-sm text-muted-foreground">没有匹配的演出曲目</p>
+          <p className="text-sm text-muted-foreground">{t(lang, 'library.noMatches')}</p>
           <Button
             variant="outline"
             size="sm"
@@ -318,14 +317,14 @@ export function LibraryPage() {
               motionStore.setLibraryFilter('all')
             }}
           >
-            重置搜索与筛选
+            {t(lang, 'library.resetFilters')}
           </Button>
         </div>
       ) : (
         <div
           ref={scrollRef}
           role="table"
-          aria-label="演出曲库列表"
+          aria-label={t(lang, 'library.tableAria')}
           className="-mx-2 min-h-0 flex-1 overflow-y-auto px-2"
           onScroll={handleTableScroll}
           onClick={() => motionStore.selectLibrary(null)}
@@ -346,7 +345,7 @@ export function LibraryPage() {
                 onClick={cycleTitleSort}
                 className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
               >
-                <span>演出曲目</span>
+                <span>{t(lang, 'library.colTitle')}</span>
                 {sort === 'title' ? (
                   <RiArrowUpFill className="size-3.5 text-primary" />
                 ) : (
@@ -354,8 +353,8 @@ export function LibraryPage() {
                 )}
               </button>
             </div>
-            <div role="columnheader" className="hidden w-[180px] shrink-0 sm:block">
-              包含内容
+            <div role="columnheader" className="hidden w-[220px] shrink-0 sm:block">
+              {t(lang, 'library.colTracks')}
             </div>
             <div role="columnheader" className="w-16 shrink-0 text-right">
               <button
@@ -363,7 +362,7 @@ export function LibraryPage() {
                 onClick={cycleDurationSort}
                 className="inline-flex items-center justify-end gap-1 rounded px-1 py-0.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
               >
-                <span>时长</span>
+                <span>{t(lang, 'library.colDuration')}</span>
                 {sort === 'durationDesc' ? (
                   <RiArrowDownFill className="size-3.5 text-primary" />
                 ) : sort === 'durationAsc' ? (
@@ -431,25 +430,25 @@ export function LibraryPage() {
           data-testid="delete-dialog"
         >
           <AlertDialogHeader className="shrink-0 border-b border-border/60 px-5 pt-5 pb-3">
-            <AlertDialogTitle>删除选中确认</AlertDialogTitle>
+            <AlertDialogTitle>{t(lang, 'library.deleteTitle')}</AlertDialogTitle>
           </AlertDialogHeader>
           <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
             <AlertDialogDescription render={<div />} className="min-w-0 space-y-2.5 text-sm text-muted-foreground">
               <p className="min-w-0 break-all [overflow-wrap:anywhere]">
-                删除曲目：<span className="font-medium text-foreground">{pendingDelete?.key}</span>
+                {t(lang, 'library.deleteTarget')}<span className="font-medium text-foreground">{pendingDelete?.key}</span>
               </p>
               <div className="min-w-0 space-y-1">
-                <p>将永久删除整个曲目目录及其中全部文件：</p>
+                <p>{t(lang, 'library.deleteScope')}</p>
                 <p className="min-w-0 rounded-md border border-border/60 bg-muted/40 px-2.5 py-1.5 font-mono text-xs text-foreground break-all [overflow-wrap:anywhere]">
                   {pendingDelete?.directory}
                 </p>
               </div>
-              <p>此操作无法撤销，文件不会进入回收站。确定删除选中曲目？</p>
-              {deleteChanged && <p className="text-warning">曲库已变化，请取消后重新选择曲目。</p>}
+              <p>{t(lang, 'library.deleteIrreversible')}</p>
+              {deleteChanged && <p className="text-warning">{t(lang, 'library.deleteStale')}</p>}
             </AlertDialogDescription>
           </div>
           <AlertDialogFooter className="shrink-0 border-t border-border/60 bg-background px-5 py-3.5">
-            <AlertDialogCancel onClick={() => motionStore.cancelDelete()}>取消删除</AlertDialogCancel>
+            <AlertDialogCancel onClick={() => motionStore.cancelDelete()}>{t(lang, 'library.deleteCancel')}</AlertDialogCancel>
             <AlertDialogAction
               disabled={deleteChanged || busy}
               onClick={(event) => {
@@ -457,7 +456,7 @@ export function LibraryPage() {
                 void motionStore.confirmDelete()
               }}
             >
-              永久删除
+              {t(lang, 'library.deleteConfirm')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

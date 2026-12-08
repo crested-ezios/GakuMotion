@@ -27,12 +27,20 @@ afterEach(() => {
 })
 
 describe('CameraPage', () => {
+  it('renders a top-level h1 title without decorative icons on secondary section headers', () => {
+    const { container } = render(<CameraPage />)
+    expect(screen.getByRole('heading', { level: 1, name: '镜头设置' })).toBeInTheDocument()
+    const sectionTitles = container.querySelectorAll('section h3')
+    for (const heading of sectionTitles) {
+      expect(heading.querySelector('svg')).toBeNull()
+    }
+  })
+
   it('applies mode changes through the pending acknowledgement flow', async () => {
     const user = userEvent.setup()
     const spy = vi.spyOn(bridge, 'request')
     render(<CameraPage />)
-    await user.click(screen.getByRole('combobox', { name: '镜头模式' }))
-    await user.click(await screen.findByRole('option', { name: '跟随' }))
+    await user.click(screen.getByRole('button', { name: '跟随' }))
     await waitFor(() => expect(motionStore.getState().cameraPending).toBe(false))
     expect(motionStore.getState().camera.settings.mode).toBe(2)
     expect(motionStore.getState().camera.settings.followBehavior).toBe(1)
@@ -53,6 +61,14 @@ describe('CameraPage', () => {
 })
 
 describe('StagePage', () => {
+  it('renders a top-level h1 title without decorative icons on secondary section headers', () => {
+    const { container } = render(<StagePage />)
+    expect(screen.getByRole('heading', { level: 1, name: '舞台设置' })).toBeInTheDocument()
+    for (const heading of container.querySelectorAll('section h3')) {
+      expect(heading.querySelector('svg')).toBeNull()
+    }
+  })
+
   it('toggles lighting and keeps the native camera shadow linkage', async () => {
     const user = userEvent.setup()
     render(<StagePage />)
@@ -73,12 +89,17 @@ describe('StagePage', () => {
 })
 
 describe('DeveloperPage', () => {
+  it('renders a top-level h1 title', () => {
+    render(<DeveloperPage />)
+    expect(screen.getByRole('heading', { level: 1, name: '开发者选项' })).toBeInTheDocument()
+  })
+
   it('defaults muteNativeSoundEffects on and toggles it via experiments.set', async () => {
     const user = userEvent.setup()
     render(<DeveloperPage />)
     expect(screen.queryByRole('checkbox', { name: '腰部支撑' })).toBeNull()
     expect(screen.queryByRole('checkbox', { name: 'BeforeQuartz' })).toBeNull()
-    const checkbox = screen.getByRole('checkbox', { name: '播放 MMD 时屏蔽游戏音效（默认开启）' })
+    const checkbox = screen.getByRole('checkbox', { name: '播放 MMD 时屏蔽游戏音效' })
     expect(checkbox).toBeChecked()
     await user.click(checkbox)
     await waitFor(() => expect(motionStore.getState().experiments.settings.muteNativeSoundEffects).toBe(false))
@@ -86,6 +107,14 @@ describe('DeveloperPage', () => {
 })
 
 describe('SettingsPage', () => {
+  it('renders a top-level h1 title without decorative icons on secondary section headers', () => {
+    const { container } = render(<SettingsPage />)
+    expect(screen.getByRole('heading', { level: 1, name: '设置' })).toBeInTheDocument()
+    for (const heading of container.querySelectorAll('section h3')) {
+      expect(heading.querySelector('svg')).toBeNull()
+    }
+  })
+
   it('lists the static hotkey table and switches physics backend', async () => {
     const user = userEvent.setup()
     render(<SettingsPage />)
@@ -148,7 +177,12 @@ describe('MotionPage', () => {
     await motionStore.start()
 
     const user = userEvent.setup()
-    render(<MotionPage />)
+    const { container } = render(<MotionPage />)
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
+    expect(screen.getByRole('heading', { level: 1, name: '动作设置' })).toBeInTheDocument()
+    for (const heading of container.querySelectorAll('section h3')) {
+      expect(heading.querySelector('svg')).toBeNull()
+    }
     expect(screen.getByTestId('actor-slot-strip')).toBeInTheDocument()
     expect(screen.getByText('1号位')).toBeInTheDocument()
     await user.click(screen.getByText('高级动作设置'))

@@ -1,16 +1,16 @@
-import { RiArrowDownSLine, RiArrowUpSLine, RiLockFill, RiMapPin2Fill } from '@remixicon/react'
+import { RiArrowDownSLine, RiArrowUpSLine, RiCloseLine, RiLockFill, RiMapPin2Fill } from '@remixicon/react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { motionStore, type ImportFormState } from '../../store'
+import { t } from '../../i18n'
+import { motionStore, useMotionLanguage, type ImportFormState } from '../../store'
 import { ImportTrackRow } from './ImportTrackRow'
 
 export function ImportPositionCards({
@@ -24,10 +24,12 @@ export function ImportPositionCards({
   dialogSupported: boolean
   onOpenPlacementModal: (posIndex: number) => void
 }) {
+  const lang = useMotionLanguage()
   return (
     <div className="space-y-2.5">
       {form.positions.map((pos, posIndex) => {
         const slotNum = posIndex + 1
+        const slotLabel = t(lang, 'import.slotName', { slot: slotNum })
         const hasPlacement = pos.x !== 0 || pos.y !== 0 || pos.z !== 0 || pos.yawDegrees !== 0
         return (
           <div
@@ -37,11 +39,11 @@ export function ImportPositionCards({
           >
             <div className="flex items-center justify-between gap-2 border-b border-border/60 bg-muted/25 px-3 py-2">
               <div className="flex items-center gap-2">
-                <span className="text-sm font-semibold text-foreground">{slotNum}号位</span>
+                <span className="text-sm font-semibold text-foreground">{slotLabel}</span>
                 {posIndex === 0 ? (
                   <span
-                    aria-label="1号位已锁定"
-                    title="1号位为锚点基准位置"
+                    aria-label={t(lang, 'import.anchorLockedAria')}
+                    title={t(lang, 'import.anchorLockedTitle')}
                     className="inline-flex items-center text-muted-foreground"
                   >
                     <RiLockFill className="size-3.5" />
@@ -63,8 +65,8 @@ export function ImportPositionCards({
                         size="sm"
                         className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground disabled:opacity-35"
                         disabled={busy || posIndex === 0}
-                        aria-label={`${slotNum}号位上移`}
-                        title="与上一号位交换动作与表情"
+                        aria-label={t(lang, 'import.moveUpAria', { slot: slotNum })}
+                        title={t(lang, 'import.moveUpTitle')}
                         onClick={() => motionStore.moveImportPosition(posIndex, -1)}
                       >
                         <RiArrowUpSLine className="size-4" />
@@ -75,8 +77,8 @@ export function ImportPositionCards({
                         size="sm"
                         className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground disabled:opacity-35"
                         disabled={busy || posIndex === form.positions.length - 1}
-                        aria-label={`${slotNum}号位下移`}
-                        title="与下一号位交换动作与表情"
+                        aria-label={t(lang, 'import.moveDownAria', { slot: slotNum })}
+                        title={t(lang, 'import.moveDownTitle')}
                         onClick={() => motionStore.moveImportPosition(posIndex, 1)}
                       >
                         <RiArrowDownSLine className="size-4" />
@@ -93,18 +95,17 @@ export function ImportPositionCards({
                         onClick={() => onOpenPlacementModal(posIndex)}
                       >
                         <RiMapPin2Fill className="size-3.5" />
-                        编辑初始位置
+                        {t(lang, 'import.editPlacement')}
                       </Button>
                       <Button
                         type="button"
                         variant="ghost"
                         size="sm"
-                        className="h-7 w-7 p-0 text-base text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                        aria-label={`删除 ${slotNum}号位`}
-                        title={`删除 ${slotNum}号位`}
+                        className="h-7 w-7 p-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                        aria-label={t(lang, 'import.deleteSlotAria', { slot: slotNum })}
                         onClick={() => motionStore.removeImportPosition(posIndex)}
                       >
-                        ×
+                        <RiCloseLine className="size-4" />
                       </Button>
                     </>
                   )}
@@ -116,9 +117,9 @@ export function ImportPositionCards({
               <ImportTrackRow
                 slotKey="motion"
                 slotState={pos.motion}
-                slotAriaLabel={posIndex === 0 ? '动作槽位' : `${slotNum}号位动作槽位`}
+                slotAriaLabel={posIndex === 0 ? t(lang, 'import.motionSlotAria') : t(lang, 'import.posMotionSlotAria', { slot: slotNum })}
                 timing={pos.timing.motion}
-                timingAriaPrefix={posIndex === 0 ? undefined : `${slotNum}号位动作`}
+                timingAriaPrefix={posIndex === 0 ? undefined : `${slotLabel}${t(lang, 'import.track.motion')}`}
                 showTiming
                 busy={busy}
                 dialogSupported={dialogSupported}
@@ -129,9 +130,9 @@ export function ImportPositionCards({
               <ImportTrackRow
                 slotKey="facial"
                 slotState={pos.facial}
-                slotAriaLabel={posIndex === 0 ? '表情槽位' : `${slotNum}号位表情槽位`}
+                slotAriaLabel={posIndex === 0 ? t(lang, 'import.facialSlotAria') : t(lang, 'import.posFacialSlotAria', { slot: slotNum })}
                 timing={pos.timing.facial}
-                timingAriaPrefix={posIndex === 0 ? undefined : `${slotNum}号位表情`}
+                timingAriaPrefix={posIndex === 0 ? undefined : `${slotLabel}${t(lang, 'import.track.facial')}`}
                 showTiming
                 busy={busy}
                 dialogSupported={dialogSupported}
@@ -167,6 +168,7 @@ export function ImportPlacementModal({
   onCancel: () => void
   onCommit: () => void
 }) {
+  const lang = useMotionLanguage()
   return (
     <Dialog
       open={posIndex !== null}
@@ -177,15 +179,12 @@ export function ImportPlacementModal({
       <DialogContent className="sm:max-w-md" data-testid="placement-modal">
         <DialogHeader>
           <DialogTitle>
-            编辑初始位置（{posIndex !== null ? `${posIndex + 1}号位` : ''}）
+            {t(lang, 'import.placementTitle', { slot: posIndex !== null ? posIndex + 1 : '' })}
           </DialogTitle>
-          <DialogDescription>
-            填写相对 1 号位的世界坐标偏移（米）与朝向旋转角度（度，默认 0）。
-          </DialogDescription>
         </DialogHeader>
         <div className="grid grid-cols-2 gap-3 py-2">
           <div className="space-y-1">
-            <Label htmlFor="pos-modal-x" className="text-xs">X 轴位置 (米)</Label>
+            <Label htmlFor="pos-modal-x" className="text-xs">{t(lang, 'import.posX')}</Label>
             <Input
               id="pos-modal-x"
               type="number"
@@ -195,7 +194,7 @@ export function ImportPlacementModal({
             />
           </div>
           <div className="space-y-1">
-            <Label htmlFor="pos-modal-y" className="text-xs">Y 轴位置 (米)</Label>
+            <Label htmlFor="pos-modal-y" className="text-xs">{t(lang, 'import.posY')}</Label>
             <Input
               id="pos-modal-y"
               type="number"
@@ -205,7 +204,7 @@ export function ImportPlacementModal({
             />
           </div>
           <div className="space-y-1">
-            <Label htmlFor="pos-modal-z" className="text-xs">Z 轴位置 (米)</Label>
+            <Label htmlFor="pos-modal-z" className="text-xs">{t(lang, 'import.posZ')}</Label>
             <Input
               id="pos-modal-z"
               type="number"
@@ -215,7 +214,7 @@ export function ImportPlacementModal({
             />
           </div>
           <div className="space-y-1">
-            <Label htmlFor="pos-modal-yaw" className="text-xs">旋转角度 Yaw (°)</Label>
+            <Label htmlFor="pos-modal-yaw" className="text-xs">{t(lang, 'import.posYaw')}</Label>
             <Input
               id="pos-modal-yaw"
               type="number"
@@ -227,10 +226,10 @@ export function ImportPlacementModal({
         </div>
         <DialogFooter>
           <Button type="button" variant="outline" onClick={onCancel}>
-            取消
+            {t(lang, 'app.cancel')}
           </Button>
           <Button type="button" onClick={onCommit}>
-            确定
+            {t(lang, 'app.confirm')}
           </Button>
         </DialogFooter>
       </DialogContent>

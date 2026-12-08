@@ -493,7 +493,7 @@ static void TestActorsToken()
 	Check(actors->Find("epoch")->numberValue == static_cast<double>(epoch), "actors epoch exposed");
 	Check(actors->Find("actors")->Size() == 1, "actor roster exposed");
 
-	observation.presetName = "自定义演出";
+	observation.displayName = "自定义演出";
 	f.core.sceneActorRegistry.Publish({observation});
 	const auto presetSnapshot = f.ReqJson("state.get");
 	const auto* presetActors = presetSnapshot.Find("result")->Find("actors")->Find("actors");
@@ -1042,8 +1042,10 @@ static void TestSoleStudio()
 	Check(f.Ok(f.Req("studio.setLighting", "{\"lighting\":{\"enabled\":false}}")), "studio.setLighting accepted");
 	const auto* lighting = f.FindCommand(Core::GuiAction::StudioSettings);
 	Check(lighting && !lighting->studioSettings.lighting.enabled, "lighting-only update queued");
+	f.ClearCommands();
 	Check(f.Ok(f.Req("studio.reset")), "studio.reset accepted");
-	Check(f.FindCommand(Core::GuiAction::StudioReset) != nullptr, "studio reset queued");
+	const auto* reset = f.FindCommand(Core::GuiAction::StudioSettings);
+	Check(reset && !reset->studioSettings.lighting.enabled && !reset->studioSettings.video.enabled, "studio reset queues defaults");
 	const auto snapshot = f.ReqJson("studio.get");
 	Check(snapshot.Find("result")->Find("revision")->numberValue >= 1, "studio revision exposed");
 }
@@ -1057,7 +1059,7 @@ static void TestExperimentsTelemetry()
 	Check(f.core.config.facialMikuMouthFit == 0 && f.core.config.facialMikuEyeFit == 1 &&
 		f.core.config.facialMikuFitAllowUnverified == 1, "Miku switches written");
 	const auto* waist = f.FindCommand(Core::GuiAction::ExperimentalWaistSupport);
-	Check(waist && waist->flag && f.core.guiExperimentalWaistSupport.load(), "internalized waist support stays enabled");
+	Check(waist && !waist->flag && !f.core.guiExperimentalWaistSupport.load(), "waist support toggle reaches the existing solver");
 	Check(f.Ok(f.Req("experiments.set", "{\"patch\":{\"beforeQuartz\":true}}")), "BeforeQuartz accepted on native");
 	const auto* bq = f.FindCommand(Core::GuiAction::BeforeQuartzExperiment);
 	Check(bq && bq->flag && f.core.guiBeforeQuartzExperiment.load(), "internalized BeforeQuartz stays enabled on native");
@@ -1078,9 +1080,8 @@ static void TestExperimentsTelemetry()
 	f.ClearCommands();
 	Check(f.Ok(f.Req("experiments.set", "{\"patch\":{\"muteNativeSoundEffects\":false}}")),
 		"muteNativeSoundEffects false accepted");
-	const auto* muteSeCmd = f.FindCommand(Core::GuiAction::MuteNativeSoundEffects);
-	Check(muteSeCmd && !muteSeCmd->flag && !f.core.guiMuteNativeSoundEffects.load(),
-		"muteNativeSoundEffects false queued and reflected");
+	Check(!f.core.stageManager.settings.muteNativeSoundEffects &&
+		f.core.config.muteNativeSoundEffects == 0, "muteNativeSoundEffects false updates the saved preference");
 	const auto updatedExperiments = f.ReqJson("experiments.get");
 	Check(!updatedExperiments.Find("result")->Find("settings")->Find("muteNativeSoundEffects")->boolValue,
 		"experiments.get reflects updated muteNativeSoundEffects");
@@ -1223,7 +1224,36 @@ static void TestClockAudioEffectsAndCovers()
 	const auto snap = ParseJson(bridge.HandleMessageForTest(
 		"{\"v\":1,\"id\":1,\"type\":\"request\",\"method\":\"state.get\",\"params\":{}}"));
 	Check(snap.Find("ok")->boolValue, "state.get succeeds");
-	Check(snap.Find("result")->Find("clock")->Find("runMode")->stringValue == "realtime", "default runMode realtime");
+	Check(snap.Find("result")->Find("clock")->Find("autoMode")->boolValue &&
+		snap.Find("result")->Find("clock")->Find("runMode")->stringValue == "realtime" &&
+		snap.Find("result")->Find("clock")->Find("effectiveSource")->stringValue == "engine_delta",
+		"default autoMode realtime with engine_delta fallback when no audio");
+
+	core.player.currentMotionDir = "C:\\motions\\with_audio";
+	core.player.audioSourceDuration = 123.5f;
+	const auto withAudioSnap = ParseJson(bridge.HandleMessageForTest(
+		"{\"v\":1,\"id\":10,\"type\":\"request\",\"method\":\"state.get\",\"params\":{}}"));
+	Check(withAudioSnap.Find("result")->Find("clock")->Find("effectiveSource")->stringValue == "audio",
+		"autoMode switches effectiveSource to audio when track has audio");
+
+	uint64_t leaseId = 0;
+	Check(core.AcquireRecordingLease("VideoExporter", 60, 1, &leaseId) == GAKU_OK && leaseId > 0,
+		"AcquireRecordingLease succeeds in autoMode");
+	const auto leasedSnap = ParseJson(bridge.HandleMessageForTest(
+		"{\"v\":1,\"id\":11,\"type\":\"request\",\"method\":\"state.get\",\"params\":{}}"));
+	Check(leasedSnap.Find("result")->Find("clock")->Find("autoMode")->boolValue &&
+		leasedSnap.Find("result")->Find("clock")->Find("runMode")->stringValue == "recording" &&
+		leasedSnap.Find("result")->Find("clock")->Find("effectiveSource")->stringValue == "external",
+		"autoMode switches to external clock while VideoExporter holds lease");
+	Check(core.ReleaseRecordingLease(leaseId) == GAKU_OK, "ReleaseRecordingLease succeeds");
+	const auto releasedSnap = ParseJson(bridge.HandleMessageForTest(
+		"{\"v\":1,\"id\":12,\"type\":\"request\",\"method\":\"state.get\",\"params\":{}}"));
+	Check(releasedSnap.Find("result")->Find("clock")->Find("autoMode")->boolValue &&
+		releasedSnap.Find("result")->Find("clock")->Find("runMode")->stringValue == "realtime" &&
+		releasedSnap.Find("result")->Find("clock")->Find("effectiveSource")->stringValue == "audio",
+		"autoMode restores realtime audio clock after lease release");
+	core.player.currentMotionDir.clear();
+	core.player.audioSourceDuration = 0.0f;
 	Check(snap.Find("result")->Find("audioEffect")->Find("available")->boolValue &&
 		snap.Find("result")->Find("audioEffect")->Find("presets")->Size() == 3,
 		"state.get exposes audioEffect presets");
@@ -1234,17 +1264,27 @@ static void TestClockAudioEffectsAndCovers()
 	const auto setRec = ParseJson(bridge.HandleMessageForTest(
 		"{\"v\":1,\"id\":2,\"type\":\"request\",\"method\":\"clock.setRunMode\",\"params\":{\"runMode\":\"recording\"}}"));
 	Check(setRec.Find("ok")->boolValue &&
+		!setRec.Find("result")->Find("autoMode")->boolValue &&
 		setRec.Find("result")->Find("runMode")->stringValue == "recording" &&
 		setRec.Find("result")->Find("effectiveSource")->stringValue == "fixed_step",
-		"clock.setRunMode switches to recording with fixed_step");
+		"clock.setRunMode switches to manual recording with fixed_step");
 
 	const auto cfgClock = ParseJson(bridge.HandleMessageForTest(
 		"{\"v\":1,\"id\":3,\"type\":\"request\",\"method\":\"clock.configure\",\"params\":{\"source\":\"engine_delta\",\"fpsNumerator\":120,\"fpsDenominator\":1}}"));
 	Check(cfgClock.Find("ok")->boolValue &&
+		!cfgClock.Find("result")->Find("autoMode")->boolValue &&
 		cfgClock.Find("result")->Find("configuredSource")->stringValue == "engine_delta" &&
 		cfgClock.Find("result")->Find("fpsNumerator")->numberValue == 120,
 		"clock.configure updates source and fps");
 	Check(fs::exists(root / "clock.json"), "clock.json persisted");
+
+	const auto setAuto = ParseJson(bridge.HandleMessageForTest(
+		"{\"v\":1,\"id\":13,\"type\":\"request\",\"method\":\"clock.setRunMode\",\"params\":{\"runMode\":\"auto\"}}"));
+	Check(setAuto.Find("ok")->boolValue &&
+		setAuto.Find("result")->Find("autoMode")->boolValue &&
+		setAuto.Find("result")->Find("runMode")->stringValue == "realtime" &&
+		setAuto.Find("result")->Find("effectiveSource")->stringValue == "engine_delta",
+		"clock.setRunMode auto restores autoMode");
 
 	const auto setFx = ParseJson(bridge.HandleMessageForTest(
 		"{\"v\":1,\"id\":4,\"type\":\"request\",\"method\":\"audioEffect.set\",\"params\":{\"presetId\":\"concert_arena\"}}"));
@@ -1310,6 +1350,8 @@ static void TestAudioPluginClientQueryCopiesStruct()
 	};
 	fake.svc.setPlaybackRate = [](void*, float) -> GakuStatus { return GAKU_OK; };
 	fake.svc.setActivePreset = [](void* c, const char* id) -> GakuStatus {
+		if (id && (std::strcmp(id, "surround_3d") == 0 || std::strcmp(id, "acg") == 0))
+			return GAKU_E_INVALID_ARGUMENT;
 		static_cast<FakeHost*>(c)->lastPreset = id ? id : "";
 		return GAKU_OK;
 	};
@@ -1333,6 +1375,38 @@ static void TestAudioPluginClientQueryCopiesStruct()
 	Check(client.SetVolume(0.5f) && fake.volumeCalled, "SetVolume invokes queried service");
 	Check(client.SetActivePreset("concert_arena") && fake.lastPreset == "concert_arena",
 		"SetActivePreset forwards to copied service table");
+
+	fake.svc.getPresetCount = [](void*) -> uint32_t { return 2; };
+	fake.svc.getPreset = [](void*, uint32_t idx, GakuAudioEffectPresetV1* out) -> GakuStatus {
+		if (!out || idx >= 2) return GAKU_E_INVALID_ARGUMENT;
+		*out = GakuAudioEffectPresetV1{};
+		out->abiVersion = GAKU_AUDIO_VERSION;
+		out->structSize = sizeof(*out);
+		std::snprintf(out->id, sizeof(out->id), "%s", idx == 0 ? "off" : "livehouse");
+		return GAKU_OK;
+	};
+	GakuMotion::audio::AudioPluginClient normalizedClient;
+	normalizedClient.BindHost(&host);
+	Check(normalizedClient.SetActivePreset("flat") && fake.lastPreset == "off",
+		"SetActivePreset normalizes legacy flat alias to GakuAudio off");
+	Check(!normalizedClient.SetActivePreset("surround_3d") && !normalizedClient.SetActivePreset("acg"),
+		"SetActivePreset rejects removed surround_3d and acg presets");
+
+	const auto fxStamp = std::chrono::steady_clock::now().time_since_epoch().count();
+	const std::filesystem::path fxRoot = std::filesystem::temp_directory_path() / ("gaku_audio_fx_fallback_" + std::to_string(fxStamp));
+	std::filesystem::create_directories(fxRoot);
+	{
+		std::ofstream out(fxRoot / "audio_effects.json", std::ios::binary | std::ios::trunc);
+		out << "{\n  \"activeEffectId\": \"surround_3d\"\n}\n";
+	}
+	fake.lastPreset.clear();
+	GakuMotion::audio::AudioPluginClient persistedClient;
+	persistedClient.SetConfigRoot(fxRoot);
+	persistedClient.BindHost(&host);
+	Check(persistedClient.Available() && fake.lastPreset == "off",
+		"Persisted deprecated preset falls back to GakuAudio off on load");
+	std::error_code fxEc;
+	std::filesystem::remove_all(fxRoot, fxEc);
 }
 
 static void TestPlayingTickThrottlingAndClockEvents()
@@ -1427,7 +1501,7 @@ namespace Bug5TestFixture
 	{
 		if (!importReady) return 0;
 		message = "导入完成";
-		if (progress) { progress->progress = 1.0f; progress->statusText = "导入完成"; }
+		if (progress) { progress->progress = 1.0f; progress->statusText = "导入完成"; progress->importedDirectory = MotionPathToUtf8(motionsRoot / "Gimme_Gimme-70f876a6"); }
 		return 1;
 	}
 }
@@ -1533,7 +1607,7 @@ static void TestCoverEditingScreenshotAndDuplicateTitleImport()
 	bridge.OnUiTick();
 
 	Check(Bug5TestFixture::importStarted && core.motions.size() == 2, "new duplicate-title track added alongside existing entry");
-	Check(core.lastImportedKey == "Gimme_Gimme-70f876a6", "lastImportedKey resolves exact new folder id");
+	Check(core.importProgress.importedKey == "Gimme_Gimme-70f876a6", "lastImportedKey resolves exact new folder id");
 	Check(core.loadedMotionKey == "Gimme_Gimme-70f876a6",
 		"PollImport auto-selects newly imported folder id instead of duplicate-title old entry");
 	const int newIdx = FindPlaylistIndex(core.motions, "Gimme_Gimme-70f876a6");
@@ -1585,8 +1659,8 @@ static void TestM4PortraitsAndFormation()
 	Fixture f;
 	int a1 = 1, a2 = 2;
 	f.core.PublishSceneActors({
-		{&a1, 101, "hski", "花海咲季", "chr_hski_face", ""},
-		{&a2, 102, "ttmr", "月村手毬", "chr_ttmr_face", ""},
+		{&a1, 101, "hski", "花海咲季", "chr_hski_face"},
+		{&a2, 102, "ttmr", "月村手毬", "chr_ttmr_face"},
 	});
 	MotionEntry group;
 	group.name = "grp";
@@ -1601,6 +1675,13 @@ static void TestM4PortraitsAndFormation()
 		{2, 0.5f, 0.0f, -0.25f, 15.0f, true, false},
 	};
 	f.core.motions = {group};
+	f.core.loadedMotionEntry = group;
+	f.core.loadedMotionKey = group.name;
+	f.core.currentMotionIndex = 0;
+	f.core.initialized = true;
+	f.core.SetControlActive(true);
+	f.core.currentActor = &a1;
+	f.core.player.controller.SetTargetActor(&a1);
 
 	const auto snap = f.ReqJson("state.get");
 	Check(f.Ok(f.Req("state.get")), "m4 state.get ok");
@@ -2018,6 +2099,92 @@ static void TestPerSlotTimingAndRootOriginProbe()
 	fs::remove_all(root, ec);
 }
 
+static void TestLanguageSynchronization()
+{
+	BeginTest("language_synchronization");
+	Core core;
+	core.enforceInjectionPolicy = true;
+	core.injectionPolicy.SetSceneAllowed(true);
+	core.injectionPolicy.SetCaptureHooksReady(true);
+	core.motionsRoot = "synthetic/motions";
+	std::string currentLang = "ja";
+	HostHooks hooks;
+	hooks.releaseFileDialog = [] {};
+	hooks.language = [&]() -> std::string { return currentLang; };
+	hooks.appearance = [&]() {
+		AppearanceInfo info;
+		info.ok = true;
+		info.theme = 2;
+		info.uiScale = 1.0f;
+		return info;
+	};
+	std::vector<std::string> events;
+	Bridge bridge(core, hooks);
+	bridge.SetEventSink(
+		[](void* userData, const char* json) {
+			static_cast<std::vector<std::string>*>(userData)->push_back(json);
+		},
+		&events);
+	bridge.OnShow();
+
+	const auto hello = ParseJson(bridge.HandleMessageForTest(
+		"{\"v\":1,\"id\":1,\"type\":\"request\",\"method\":\"motion.hello\",\"params\":{}}"));
+	const auto* supportedEvents = hello.Find("result")->Find("supportedEvents");
+	bool hasLangEvent = false;
+	if (supportedEvents)
+	{
+		for (size_t i = 0; i < supportedEvents->Size(); ++i)
+			if (supportedEvents->At(i)->stringValue == "language.changed") hasLangEvent = true;
+	}
+	Check(hasLangEvent, "motion.hello advertises language.changed");
+
+	const auto appRes = ParseJson(bridge.HandleMessageForTest(
+		"{\"v\":1,\"id\":2,\"type\":\"request\",\"method\":\"appearance.get\",\"params\":{}}"));
+	Check(appRes.Find("result")->Find("language")->stringValue == "ja",
+		"appearance.get exposes host language");
+
+	const auto stateRes = ParseJson(bridge.HandleMessageForTest(
+		"{\"v\":1,\"id\":3,\"type\":\"request\",\"method\":\"state.get\",\"params\":{}}"));
+	Check(stateRes.Find("result")->Find("language")->stringValue == "ja",
+		"state.get snapshot exposes host language");
+
+	bridge.OnUiTick();
+	bool sawBaselineLang = false;
+	for (const auto& raw : events)
+	{
+		const auto evt = ParseJson(raw);
+		if (evt.Find("name") && evt.Find("name")->stringValue == "language.changed" &&
+			evt.Find("payload")->Find("language")->stringValue == "ja")
+		{
+			sawBaselineLang = true;
+		}
+	}
+	Check(sawBaselineLang, "baseline tick emits language.changed");
+
+	events.clear();
+	currentLang = "en";
+	std::this_thread::sleep_for(std::chrono::milliseconds(260));
+	bridge.OnUiTick();
+	bool sawUpdatedLang = false;
+	bool sawUpdatedAppearance = false;
+	for (const auto& raw : events)
+	{
+		const auto evt = ParseJson(raw);
+		if (evt.Find("name") && evt.Find("name")->stringValue == "language.changed" &&
+			evt.Find("payload")->Find("language")->stringValue == "en")
+		{
+			sawUpdatedLang = true;
+		}
+		if (evt.Find("name") && evt.Find("name")->stringValue == "appearance.changed" &&
+			evt.Find("payload")->Find("language")->stringValue == "en")
+		{
+			sawUpdatedAppearance = true;
+		}
+	}
+	Check(sawUpdatedLang, "host language switch emits language.changed");
+	Check(sawUpdatedAppearance, "host language switch emits updated appearance.changed");
+}
+
 int main()
 {
 	std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -2050,6 +2217,7 @@ int main()
 	TestM4PortraitsAndFormation();
 	TestAsyncTrackCoverCache();
 	TestPerSlotTimingAndRootOriginProbe();
+	TestLanguageSynchronization();
 	std::printf("\nweb-panel bridge contracts: %d passed, %d failed\n", g_pass, g_fail);
 	return g_fail == 0 ? 0 : 1;
 }

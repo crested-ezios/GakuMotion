@@ -2,11 +2,13 @@ import * as React from 'react'
 import { RiDeleteBinLine, RiImageEditFill } from '@remixicon/react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
-import { motionStore, type ImportFormState } from '../../store'
+import { t } from '../../i18n'
+import { motionStore, useMotionLanguage, type ImportFormState } from '../../store'
 import { isSupportedImageExtension } from '../../validation'
 import { AlbumCover } from '../../components/AlbumCover'
 
 export function ImportCoverSlot({ form }: { form: ImportFormState }) {
+  const lang = useMotionLanguage()
   const [coverDragOver, setCoverDragOver] = React.useState(false)
 
   const resolvedCoverPreview =
@@ -52,7 +54,7 @@ export function ImportCoverSlot({ form }: { form: ImportFormState }) {
         type="button"
         onClick={() => motionStore.openCoverEditorForImport()}
         className="relative size-14 shrink-0 overflow-hidden rounded-md border border-border/70 bg-muted/40 transition-opacity hover:opacity-90"
-        title="点击裁剪或更换 1:1 封面"
+        title={t(lang, 'transport.editCoverTitle')}
       >
         <AlbumCover
           src={resolvedCoverPreview}
@@ -61,15 +63,15 @@ export function ImportCoverSlot({ form }: { form: ImportFormState }) {
         />
       </button>
       <div className="min-w-0 flex-1 space-y-0.5">
-        <div className="text-base font-medium text-foreground">曲目封面 (1:1)</div>
+        <div className="text-base font-medium text-foreground">{t(lang, 'import.coverSlotTitle')}</div>
         <p className="text-xs text-muted-foreground">
           {form.coverMode === 'custom'
-            ? '已配置自定义裁切封面；导入时将写入 cover.png。'
+            ? t(lang, 'import.coverCustom')
             : form.coverMode === 'clear'
-              ? '已选择清除封面（将使用默认封面）。'
+              ? t(lang, 'import.coverClear')
               : resolvedCoverPreview
-                ? '已自动读取曲目/音频内嵌封面，可点击右侧按钮进入 1:1 裁切或重拍。'
-                : '可选：拖入图片（.png/.jpg/.webp/.bmp）、选择文件，或从 ScreenshotManager 拍照。'}
+                ? t(lang, 'import.coverEmbedded')
+                : t(lang, 'import.coverOptional')}
         </p>
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
@@ -82,7 +84,7 @@ export function ImportCoverSlot({ form }: { form: ImportFormState }) {
           data-testid="import-edit-cover-btn"
         >
           <RiImageEditFill className="size-3.5" />
-          编辑封面 / 拍照…
+          {t(lang, 'import.coverEditBtn')}
         </Button>
         {(resolvedCoverPreview || form.coverMode === 'custom') && (
           <Button
@@ -91,10 +93,9 @@ export function ImportCoverSlot({ form }: { form: ImportFormState }) {
             size="sm"
             className="h-8 px-2 text-xs text-muted-foreground hover:text-destructive"
             onClick={() => motionStore.setImportCover('clear', '')}
-            title="移除封面"
           >
             <RiDeleteBinLine className="size-3.5" />
-            清除
+            {t(lang, 'import.coverClearBtn')}
           </Button>
         )}
       </div>

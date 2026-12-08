@@ -19,6 +19,7 @@ import {
   type RequestOptions,
   type SceneActor,
   type StageFormation,
+  type UiLanguage,
 } from './protocol'
 import { PHASE1_METHODS, PHASE2_METHODS, type MockCapabilityProfile } from './mock/capabilities'
 import { createInitialMockState, type MockHandlerContext, type MockHandlerMap, type MockRuntimeState } from './mock/context'
@@ -234,6 +235,14 @@ export class MotionMockBridgeClient implements MotionBridgeClient {
       this.state.formation.revision + 1,
       this.state.formation.selectedSlotIndex,
     )
+    if (this.state.clock.autoMode) {
+      const nextEffective =
+        this.state.clock.leaseId > 0 ? 'external' : entry.hasAudio ? 'audio' : 'engine_delta'
+      if (this.state.clock.effectiveSource !== nextEffective) {
+        this.state.clock = { ...this.state.clock, effectiveSource: nextEffective }
+        this.emit('clock.changed', { ...this.state.clock })
+      }
+    }
     this.emit('loaded.changed', { ...this.state.loaded })
     this.emit('formation.changed', this.cloneFormation())
     this.emit('camera.changed', { ...this.state.camera, settings: { ...this.state.camera.settings } })
@@ -311,6 +320,7 @@ export class MotionMockBridgeClient implements MotionBridgeClient {
         ...this.state.audioEffect,
         presets: this.state.audioEffect.presets.map((item) => ({ ...item })),
       },
+      language: this.state.language,
     }
   }
 
@@ -321,8 +331,15 @@ export class MotionMockBridgeClient implements MotionBridgeClient {
   }
 
   setAppearance(theme: number, uiScale: number): void {
-    this.state.appearanceState = { ...this.state.appearanceState, theme, uiScale }
+    this.state.appearanceState = { ...this.state.appearanceState, theme, uiScale, language: this.state.language }
     this.emit('appearance.changed', { ...this.state.appearanceState })
+  }
+
+  setLanguage(language: UiLanguage): void {
+    this.state.language = language
+    this.state.appearanceState = { ...this.state.appearanceState, language }
+    this.emit('appearance.changed', { ...this.state.appearanceState })
+    this.emit('language.changed', { language })
   }
 
   simulateImportProgress(outcome: 'success' | 'error'): void {

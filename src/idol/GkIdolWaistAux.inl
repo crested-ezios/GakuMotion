@@ -105,10 +105,10 @@ namespace GakuMotion
 		saved = live;
 	}
 
-	inline void IdolController::ApplyWaistSupport(IdolBoneBinding& b)
+	inline void IdolController::ApplyWaistSupport(IdolBoneBinding& b, bool nativeQuartzOutput)
 	{
 		if (!experimentalWaistSupportEnabled) return;
-		unsigned applied = 0;
+		unsigned applied = 0, nativeApplied = 0;
 		for (int side = 0; side < 2; ++side)
 		{
 			auto& saved = b.waistSupport[side];
@@ -116,6 +116,11 @@ namespace GakuMotion
 			if (!ResolveWaistSupportTarget(b, side, live))
 			{
 				saved = WaistSupportChain{}; // Never touch the former rig.
+				continue;
+			}
+			if (nativeQuartzOutput && fnHasQuartzDriver && fnHasQuartzDriver(live.helper))
+			{
+				// Preserve the original capture snapshot for Stop or capture release.
 				continue;
 			}
 			if (!ResolveWaistSupportReferences(b, side, live))
@@ -148,8 +153,12 @@ namespace GakuMotion
 			fnGetWorldPosition(live.thighOffset, pT);
 			fnGetWorldRotation(live.waistOffset, qW);
 			waist_support::Result result;
-			if (!waist_support::Solve({pW[0], pW[1], pW[2]}, {qW[0], qW[1], qW[2], qW[3]},
-			                          {pT[0], pT[1], pT[2]}, result))
+			const Vector3 waistPosition{pW[0], pW[1], pW[2]}, thighPosition{pT[0], pT[1], pT[2]};
+			const Quaternion waistRotation{qW[0], qW[1], qW[2], qW[3]};
+			Vector3 nativeWorldPosition;
+			const bool nativeSolve = fnSetWorldPosition && fnSolveNativeWaist && fnSolveNativeWaist(live, waistPosition,
+				waistRotation, thighPosition, result.localRotation, nativeWorldPosition);
+			if (!nativeSolve && !waist_support::Solve(waistPosition, waistRotation, thighPosition, result))
 			{
 				RestoreWaistSupportSide(saved, live);
 				continue;
@@ -168,15 +177,25 @@ namespace GakuMotion
 			}
 			const auto& p = result.localPosition;
 			const auto& q = result.localRotation;
-			fnSetLocalPosition(live.helper, p.x, p.y, p.z);
-			fnSetLocalRotation(live.helper, q.x, q.y, q.z, q.w);
+			if (nativeSolve)
+			{
+				// DMM 2026-11-08 dump, ActorAnimationQuartzDriverWaistJobBone.Execute.
+				fnSetLocalRotation(live.helper, q.x, q.y, q.z, q.w);
+				fnSetWorldPosition(live.helper, nativeWorldPosition.x, nativeWorldPosition.y, nativeWorldPosition.z);
+				nativeApplied |= 1u << side;
+			}
+			else
+			{
+				fnSetLocalPosition(live.helper, p.x, p.y, p.z);
+				fnSetLocalRotation(live.helper, q.x, q.y, q.z, q.w);
+			}
 			applied |= 1u << side;
 		}
 		if (!b.waistSupportDiagnosticLogged)
 		{
 			GM_DEBUG(
-				"[GakuMotion][WaistSupport][Experimental] actor=%p appliedMask=%u (Waist_H only; scoped acceptance passed, broader scope unverified)",
-				b.actor, applied);
+				"[GakuMotion][WaistSupport] actor=%p appliedMask=%u nativeCalcMask=%u",
+				b.actor, applied, nativeApplied);
 			b.waistSupportDiagnosticLogged = true;
 		}
 	}
@@ -229,7 +248,7 @@ namespace GakuMotion
 		return nullptr;
 	}
 
-	inline void IdolController::ApplyAuxModelToBinding(const IdolBoneBinding& b) const
+	inline void IdolController::ApplyAuxModelToBinding(const IdolBoneBinding& b, bool nativeQuartzOutput) const
 	{
 		if (!fnSetLocalRotation || !fnGetLocalRotation) return;
 
@@ -243,7 +262,7 @@ namespace GakuMotion
 		{
 			const aux_model::AuxChannelModel& m = channels[i];
 			void* auxTrans = ResolveModelAuxTransform(b, m.auxBone);
-			if (!auxTrans) continue;
+			if (!auxTrans || (nativeQuartzOutput && fnHasQuartzDriver && fnHasQuartzDriver(auxTrans))) continue;
 
 			const int hid = m.sourceHid;
 			if (hid < 0 || hid >= 19) continue;

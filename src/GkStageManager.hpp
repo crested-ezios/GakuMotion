@@ -24,6 +24,7 @@
 #include "GkStageCleanup.hpp"
 #include "GkStageLoadPolicy.hpp"
 #include "GakuMotionSceneNodes.h"
+#include "GkStageLighting.hpp"
 
 namespace GakuMotion
 {
@@ -61,6 +62,8 @@ namespace GakuMotion
 	// -----------------------------------------------------------------------------
 	struct StageSettings
 	{
+		bool muteNativeBgm{false};
+		bool muteNativeSoundEffects{true};
 		bool hideBackground{false};
 		bool greenScreenActive{false};
 		float greenScreenColor[4]{0.0f, 1.0f, 0.0f, 1.0f}; // RGBA
@@ -81,10 +84,13 @@ namespace GakuMotion
 		// 光影与场景节点控制
 		bool lightingEffectsEnabled{true}; // 合并后的“光影效果”开关
 		bool customNodeControl{false};     // “自定义场景节点”手动控制模式
+		stage_light::Settings liveLighting;
 
 		bool operator==(const StageSettings& rhs) const noexcept
 		{
-			return hideBackground == rhs.hideBackground &&
+			return muteNativeBgm == rhs.muteNativeBgm &&
+				muteNativeSoundEffects == rhs.muteNativeSoundEffects &&
+			       hideBackground == rhs.hideBackground &&
 			       greenScreenActive == rhs.greenScreenActive &&
 			       greenScreenColor[0] == rhs.greenScreenColor[0] &&
 			       greenScreenColor[1] == rhs.greenScreenColor[1] &&
@@ -102,7 +108,7 @@ namespace GakuMotion
 			       std::fabs(stagePosXOffset - rhs.stagePosXOffset) < 1e-4f &&
 			       std::fabs(stagePosZOffset - rhs.stagePosZOffset) < 1e-4f &&
 			       lightingEffectsEnabled == rhs.lightingEffectsEnabled &&
-			       customNodeControl == rhs.customNodeControl;
+			       customNodeControl == rhs.customNodeControl && liveLighting == rhs.liveLighting;
 		}
 
 		bool operator!=(const StageSettings& rhs) const noexcept { return !(*this == rhs); }
@@ -204,6 +210,8 @@ namespace GakuMotion
 		// unfinished asynchronous load must report false when hiding is requested.
 		bool (*fnSetMountedStageActive)(bool){nullptr};
 		bool (*fnIsMountedStageObject)(void*){nullptr};
+		bool (*fnUpdateStageLighting)(const stage_light::Settings&, double, std::string&){nullptr};
+		bool (*fnRestoreStageLighting)(){nullptr};
 	};
 
 	struct StageAccessScope
@@ -224,6 +232,7 @@ namespace GakuMotion
 		std::vector<StageCandidate> candidates;
 		std::string currentSceneName;
 		std::string statusNotice;
+		std::string lightingStatusNotice;
 
 		// 依赖的 Unity API 桥接
 		StageUnityApi api;
@@ -268,13 +277,67 @@ namespace GakuMotion
 		std::string GetLoadReplacementKey() const
 		{
 			std::lock_guard<std::mutex> lock(stageMutex);
+			if (settings.liveLighting.mode == stage_light::Mode::SongTimeline)
+				if (auto song = native_live::catalog.Find(settings.liveLighting.songKey)) return song->stage;
 			return settings.loadReplacementKey;
+		}
+
+		struct CameraRangeRequest
+		{
+			bool active{false};
+			float targetDistance{0.0f};
+			bool disableOcclusion{false};
+		};
+
+		static CameraRangeRequest EvaluateCameraRangeRequest(
+			bool hasMountedStage, bool hideBackgroundOrNodes, bool cameraOwned, float anchorDist) noexcept
+		{
+			if (!hasMountedStage && !hideBackgroundOrNodes && !cameraOwned) return {};
+			float targetDistance = 0.0f;
+			if ((hasMountedStage || cameraOwned) && std::isfinite(anchorDist) && anchorDist >= 0.0f)
+			{
+				targetDistance = (hasMountedStage ? 120.0f : 0.0f) + anchorDist + 10.0f;
+			}
+			// Unity's baked Umbra occlusion culling still culls actors/sub-meshes
+			// when background GameObjects are deactivated or when a VMD/Follow
+			// camera moves behind baked room boundaries at close range (<25m).
+			return {true, targetDistance, true};
+		}
+
+		void ReadCameraRangeInputs(bool& hasMountedStage, bool& hideBackgroundOrNodes,
+			float& stagePosX, float& stageFloorY, float& stagePosZ) const
+		{
+			std::lock_guard<std::mutex> lock(stageMutex);
+			hasMountedStage = !mountedStageKey.empty();
+			hideBackgroundOrNodes = hasMountedStage || sceneNodesLease_ != 0 || sceneNodesRestorePending_ ||
+				settings.hideBackground || backgroundCurrentlyHidden;
+			if (!hideBackgroundOrNodes)
+			{
+				for (const auto& c : candidates)
+				{
+					if (c.userMuted || (c.injectionTouched && !c.currentlyActive))
+					{
+						hideBackgroundOrNodes = true;
+						break;
+					}
+				}
+			}
+			stagePosX = settings.stagePosXOffset;
+			stageFloorY = settings.stageFloorYOffset;
+			stagePosZ = settings.stagePosZOffset;
+		}
+
+		float ReadFloorYOffset() const
+		{
+			std::lock_guard<std::mutex> lock(stageMutex);
+			return settings.stageFloorYOffset;
 		}
 
 		bool HasCustomizations() const
 		{
 			std::lock_guard<std::mutex> lock(stageMutex);
 			if (sceneNodesLease_ || sceneNodesRestorePending_ || settings.hideBackground || settings.greenScreenActive || settings.overrideCameraClear ||
+				settings.liveLighting.mode != stage_light::Mode::Native ||
 				!settings.lightingEffectsEnabled || settings.customNodeControl ||
 				!settings.customStageKey.empty() || !mountedStageKey.empty() || stageLoadRequested ||
 				stageUnloadRequested || backgroundCurrentlyHidden || !lightingCurrentlyEnabled || cameraStateSaved ||
@@ -311,11 +374,13 @@ namespace GakuMotion
 		{
 			std::lock_guard<std::mutex> lock(stageMutex);
 			injectionEnabled = false;
+			// Invalidate discovery now, but retain the old restoration ledger until
+			// asynchronous lighting cleanup completes. SetInjectionEnabled retries it.
+			candidatesDiscovered = false;
+			visibilityRefreshRequested = true;
 			suspensionRestored = RestoreForSuspension(nullptr);
 			if (!suspensionRestored) return false;
-			candidatesDiscovered = false;
 			DiscoverCandidates(activeActor, currentSceneName);
-			visibilityRefreshRequested = true;
 			return true;
 		}
 
@@ -324,8 +389,9 @@ namespace GakuMotion
 			std::lock_guard<std::mutex> lock(stageMutex);
 			if (newSettings != settings && SceneNodesWriterBusy()) return;
 			StageSettings sanitized = newSettings;
+			sanitized.liveLighting = stage_light::Sanitize(sanitized.liveLighting);
 			const bool invalidReplacement = !sanitized.loadReplacementKey.empty() &&
-				!stage_load::IsTarget(sanitized.loadReplacementKey);
+				!stage_load::IsSavedTarget(sanitized.loadReplacementKey);
 			if (invalidReplacement) sanitized.loadReplacementKey.clear();
 			const bool replacementChanged = settings.loadReplacementKey != sanitized.loadReplacementKey;
 			if (settings.customStageKey != newSettings.customStageKey) stageMountFailed = false;
@@ -555,6 +621,7 @@ namespace GakuMotion
 		{
 			std::lock_guard<std::mutex> lock(stageMutex);
 			if (SceneNodesWriterBusy()) return;
+			if (!suspensionRestored) return;
 			candidatesDiscovered = false;
 			DiscoverCandidates(activeActor, currentSceneName);
 		}
@@ -564,6 +631,10 @@ namespace GakuMotion
 			std::lock_guard<std::mutex> lock(stageMutex);
 			InvalidateSceneNodesLocked();
 			sceneNodesAllowed_ = false;
+			// The bridge restores only fresh matching component identities, including
+			// an old additive scene that remains loaded after its presenter changes.
+			if (api.fnRestoreStageLighting && !api.fnRestoreStageLighting())
+				lightingStatusNotice = "灯光恢复待重试";
 			if (api.fnAbandonScene) api.fnAbandonScene();
 			candidates.clear();
 			candidatesDiscovered = false;
@@ -601,6 +672,7 @@ namespace GakuMotion
 			std::lock_guard<std::mutex> lock(stageMutex);
 			const auto nodeRestore = RestoreSceneNodesLeaseLocked();
 			if (nodeRestore != SceneNodesStatus::Ok && nodeRestore != SceneNodesStatus::StaleCatalog) return;
+			if (api.fnRestoreStageLighting) api.fnRestoreStageLighting();
 			StageAccessScope access(api);
 			if (!access.ready || !api.fnSetActive) return;
 			for (const auto& c : candidates)
@@ -707,6 +779,17 @@ namespace GakuMotion
 					}
 				}
 			}
+			else if (!disableOcclusion && occlusionModified)
+			{
+				bool actual = !savedOcclusion;
+				if (api.fnCameraTryGetOcclusion && api.fnCameraSetOcclusion &&
+					api.fnCameraSetOcclusion(camera, savedOcclusion) &&
+					api.fnCameraTryGetOcclusion(camera, actual) && actual == savedOcclusion)
+				{
+					savedOcclusion = false;
+					occlusionModified = false;
+				}
+			}
 			if (!farClipModified && !occlusionModified)
 			{
 				cameraRangeSaved = false;
@@ -804,6 +887,15 @@ namespace GakuMotion
 				if (!go) return;
 				std::string shortName = api.fnGetObjectName(go);
 				if (shortName.empty()) return;
+				// Placement is a coordinate frame, not a background/lighting group.
+				// Keep the original roots' depth and visibility rules unchanged.
+				if (depth == 0 && shortName == native_live::kStageOriginRoot && !api.fnGetParent(tr))
+				{
+					const int count = std::min(api.fnGetChildCount(tr), kMaxChildrenPerNode);
+					for (int i = 0; i < count; ++i)
+						self(self, api.fnGetChild(tr, i), parentPath, parentIdx, depth, underLighting);
+					return;
+				}
 				if (IsActorOrProtectedNode(shortName)) return;
 
 				const bool isBg = IsBackgroundName(shortName);
@@ -905,7 +997,8 @@ namespace GakuMotion
 		// -------------------------------------------------------------------------
 		// 每帧更新与应用（在 Unity 主线程 LateUpdate 执行）
 		// -------------------------------------------------------------------------
-		void OnLateUpdate(void* activeActor, float /*deltaTime*/, const std::string& sceneName, void* mainCamera)
+		void OnLateUpdate(void* activeActor, float /*deltaTime*/, const std::string& sceneName, void* mainCamera,
+			double performanceTime = 0)
 		{
 			std::lock_guard<std::mutex> lock(stageMutex);
 			currentSceneName = sceneName;
@@ -1001,6 +1094,13 @@ namespace GakuMotion
 			}
 			if (!mountedStageKey.empty() && api.fnSetMountedStageActive)
 				api.fnSetMountedStageActive(true);
+			if (api.fnUpdateStageLighting)
+			{
+				auto lighting = settings.liveLighting;
+				if (!settings.lightingEffectsEnabled || settings.customNodeControl)
+					lighting.mode = stage_light::Mode::Native;
+				api.fnUpdateStageLighting(lighting, performanceTime, lightingStatusNotice);
+			}
 
 			// 5. 相机底色与清除控制 (Chroma Key / SolidColor Clear)
 			const bool shouldChroma = settings.greenScreenActive && settings.overrideCameraClear;
@@ -1199,7 +1299,8 @@ namespace GakuMotion
 		{
 			const auto nodeRestore = RestoreSceneNodesLeaseLocked();
 			if (nodeRestore != SceneNodesStatus::Ok && nodeRestore != SceneNodesStatus::StaleCatalog) return false;
-			bool complete = true;
+			bool complete = !api.fnRestoreStageLighting || api.fnRestoreStageLighting();
+			lightingStatusNotice = complete ? "灯光已释放，保持原生状态" : "灯光恢复待重试";
 			bool hasChangedCandidates = false;
 			for (const auto& c : candidates)
 				if (c.injectionTouched || c.currentlyActive != c.originalActive) { hasChangedCandidates = true; break; }

@@ -1,3 +1,4 @@
+import { t } from '../../i18n'
 import type { SliceBundle, StoreContext } from '../context'
 import { emptyCoverEditor } from '../types'
 
@@ -56,7 +57,7 @@ export function createCoverEditorSlice(
             owner: 'import',
             mode: 'import',
             trackKey: form.editKey,
-            trackTitle: form.title || '新导入曲目',
+            trackTitle: form.title || t(ctx.getState().language, 'err.coverDefaultTitle'),
             sourceImageUri: initial,
           },
         })
@@ -101,7 +102,7 @@ export function createCoverEditorSlice(
                 cameraAvailable: false,
                 windowWidth: 0,
                 windowHeight: 0,
-                notice: '当前桥接不支持 ScreenshotManager 拍照联动',
+                notice: t(ctx.getState().language, 'err.studioCapMissing'),
               },
             },
           })
@@ -122,7 +123,7 @@ export function createCoverEditorSlice(
                 cameraAvailable: false,
                 windowWidth: 0,
                 windowHeight: 0,
-                notice: 'ScreenshotManager 联动服务暂不可用',
+                notice: t(ctx.getState().language, 'err.studioServiceMissing'),
               },
             },
           })
@@ -164,7 +165,7 @@ export function createCoverEditorSlice(
           return
         }
         if (!ctx.supports('library.setCover')) {
-          ctx.set({ coverEditor: { ...editor, error: '当前原生桥接不支持保存封面（library.setCover）' } })
+          ctx.set({ coverEditor: { ...editor, error: t(ctx.getState().language, 'err.coverSetUnsupported') } })
           return
         }
         ctx.set({ coverEditor: { ...editor, saving: true, error: '' } })
@@ -200,7 +201,7 @@ export function createCoverEditorSlice(
           return
         }
         if (!ctx.supports('library.setCover')) {
-          ctx.set({ coverEditor: { ...editor, error: '当前原生桥接不支持清除封面（library.setCover）' } })
+          ctx.set({ coverEditor: { ...editor, error: t(ctx.getState().language, 'err.coverClearUnsupported') } })
           return
         }
         ctx.set({ coverEditor: { ...editor, saving: true, error: '' } })
@@ -226,7 +227,7 @@ export function createCoverEditorSlice(
       loadCoverPreviewFromPath: async (path: string): Promise<void> => {
         if (!path) return
         if (!ctx.supports('library.readImagePreview')) {
-          actions.setCoverEditorError('当前原生桥接不支持读取本地图片预览（library.readImagePreview）')
+          actions.setCoverEditorError(t(ctx.getState().language, 'err.coverPreviewUnsupported'))
           return
         }
         try {

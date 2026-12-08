@@ -88,10 +88,13 @@ namespace GakuMotion
 		// expressed in slot-1 local coordinates and rotated by curActorRot.
 		if (b.rootTransform)
 		{
+			// Existing recorded calibrations are relative to the joint-marker anchor.
+			const float groundLift = rootHeightCalibrationEnabled && b.calibratedRootHeight
+				? b.markerGroundLift + *b.calibratedRootHeight
+				: b.groundLift;
 			Vector3 localTarget(
 				b.restRootPos.x + vmdRootPos.x,
-				(b.clipGroundAnchored ? 0.0f : b.restRootPos.y) + vmdRootPos.y + b.groundLift +
-				(rootHeightCalibrationEnabled ? b.calibratedRootHeight : 0.0f),
+				(b.clipGroundAnchored ? 0.0f : b.restRootPos.y) + vmdRootPos.y + groundLift,
 				b.restRootPos.z + vmdRootPos.z
 			);
 			Vector3 worldTarget = curActorPos + curActorRot.Rotate(localTarget) + worldOffset;
@@ -119,6 +122,7 @@ namespace GakuMotion
 		const bool overridesActive =
 			(boneOverrides != nullptr) && boneOverrides->enabled && !boneOverrides->Empty();
 		int appliedOverrides = 0;
+		std::array<unsigned, 2> groundingWrites{};
 
 		// 缓存本帧已写入骨骼的世界旋转，供下游子关节与半角支撑骨实时引用
 		std::array<Quaternion, 64> writtenWorldRots;
@@ -203,6 +207,12 @@ namespace GakuMotion
 				fnSetLocalRotation(trans, rTarget.x, rTarget.y, rTarget.z, rTarget.w);
 				mainRotationWritten = true;
 			}
+			if (mainRotationWritten && ((hid >= 1 && hid <= 6) || hid == 19 || hid == 20))
+			{
+				const int side = (hid - 1) % 2;
+				const int joint = hid <= 6 ? (hid - 1) / 2 : 3;
+				if (trans == b.footGrounding.bones[side][joint]) groundingWrites[side] |= 1u << joint;
+			}
 			if (mainRotationWritten && (hid == 5 || hid == 6))
 			{
 				const unsigned side = static_cast<unsigned>(hid - 5);
@@ -246,22 +256,34 @@ namespace GakuMotion
 				ApplyArmAuxiliaryForBone(b, hid, rRestRel, curActorRot, rTarget, writtenWorldRots, writtenWorldRotValid, currentTimeSeconds);
 			}
 
-		if (auxDriveMode == kAuxNormal)
+		// GroundAnchor and the authored main pose are complete here. Placement
+		// yaw is about world Y, so it leaves the layout floor heights invariant.
+		ApplyFootGrounding(b, clip, currentTimeSeconds,
+			(curActorPos + worldOffset).y + footGroundingFloorOffset, groundingWrites);
+
+		const bool nativeQuartzOutput = auxDriveMode == kAuxNormal && fnHasNativeQuartzOutput &&
+			fnHasNativeQuartzOutput(b);
+		if (nativeQuartzOutput != b.nativeQuartzOutput)
 		{
-			ApplyAuxModelToBinding(b);
+			b.nativeQuartzOutput = nativeQuartzOutput;
+			GM_DEBUG("[GakuMotion][Quartz] actor=%p paired stream output=%d", b.actor, nativeQuartzOutput);
 		}
-		// This opt-in geometric support sees the completed main pose and arm
-		// auxiliary postpass. It writes only exact Waist_H local transforms.
-		ApplyWaistSupport(b);
+		if (auxDriveMode == kAuxNormal) ApplyAuxModelToBinding(b, nativeQuartzOutput);
+		ApplyWaistSupport(b, nativeQuartzOutput);
 		// Placement is one rigid world-Y rotation of the completed Hips subtree.
 		// Child locals, auxiliary output and face pose remain mutually coherent.
 		// Rotate around the original actor pivot, then retain the world-axis XYZ
 		// translation. Never rotate the official actor/layout transform itself.
 			ApplyPlacementYawToBinding(b, curActorPos, worldOffset, clipWritesRoot);
+		// Both inputs must be fresh. The native method corrects both eyes, so a
+		// single keyed eye would also apply pitch twice to its untouched sibling.
+		if (eyePoseWriteStamp.mask == 3u && faceApi.correctNativeEyePitch)
+			faceApi.correctNativeEyePitch(b.actor);
 
 #if GAKUMOTION_ENABLE_GEOMETRY_PROBE
 			ProbeMotionPostApplyGeometry(b, clip, vmdRootPos, curActorRot, currentTimeSeconds, probeA3Pending);
 #endif
+		b.poseApplied = true;
 		lastAppliedOverrideCount = appliedOverrides;
 		probeFirstFrameDone = true; // PROBE A3/A6 are strictly one-shot
 	}

@@ -61,7 +61,7 @@ namespace GakuMotion
 		{
 			ImGui::Checkbox("录制高度校准", &controller.rootHeightCalibrationEnabled);
 			ImGui::SameLine();
-			ImGui::Text("匹配骨架: %+.2f mm", controller.currentBinding.calibratedRootHeight * 1000.0f);
+			ImGui::Text("匹配骨架: %+.2f mm", controller.currentBinding.calibratedRootHeight.value_or(0.0f) * 1000.0f);
 		}
 		ImGui::TextWrapped("X / Z 调整水平位置，Y 调整高度。拖动 X 或 Z 可调整与镜头的距离；Ctrl+单击可输入数值。");
 		if (!initialPositionEditing)

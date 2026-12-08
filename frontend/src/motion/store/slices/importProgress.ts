@@ -1,4 +1,5 @@
 import { MotionMockBridgeClient } from '../../bridge'
+import { t } from '../../i18n'
 import type { ImportProgress, LibraryState } from '../../protocol'
 import type { SliceBundle, StoreContext } from '../context'
 import { emptyImportUi, type DropUiState, type ImportCoverMode, type MotionAppState } from '../types'
@@ -68,7 +69,7 @@ export function createImportProgressSlice(
           ...ui,
           indeterminate: true,
           displayProgress: 0.5,
-          displayStatus: ui.displayStatus !== '' ? ui.displayStatus : '正在导入演出曲目...',
+          displayStatus: ui.displayStatus !== '' ? ui.displayStatus : t(state.language, 'err.importInProgress'),
         },
       })
     }
@@ -141,7 +142,7 @@ export function createImportProgressSlice(
           next.visible = false
         } else {
           next.displayProgress = 1
-          next.displayStatus = importProgress.statusText !== '' ? importProgress.statusText : '导入完成'
+          next.displayStatus = importProgress.statusText !== '' ? importProgress.statusText : t(state.language, 'err.importDone')
           next.indeterminate = false
         }
       } else {
@@ -152,7 +153,7 @@ export function createImportProgressSlice(
             ? importProgress.errorDetail
             : state.playlist.notice !== ''
               ? state.playlist.notice
-              : '原生导入遇到未知错误，请查看导入日志'
+              : t(state.language, 'err.importUnknownError')
       }
     } else if (!staleSuccess) {
       next.displayProgress = importProgress.progress
@@ -161,7 +162,7 @@ export function createImportProgressSlice(
           ? importProgress.statusText
           : importProgress.stage !== ''
             ? importProgress.stage
-            : '正在处理演出数据...'
+            : t(state.language, 'err.importProcessing')
       next.indeterminate = false
     }
     ctx.set({ importUi: next })

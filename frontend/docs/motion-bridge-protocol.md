@@ -143,7 +143,7 @@ result（完整形状见 protocol.ts `MotionStateSnapshot`）：
   "solePitch": { /* SolePitchState */ },
   "studio": { /* StudioState */ },
   "experiments": { /* ExperimentsState */ },
-  "clock": { "runMode": "realtime", "configuredSource": "audio", "effectiveSource": "audio",
+  "clock": { "autoMode": true, "runMode": "realtime", "configuredSource": "audio", "effectiveSource": "engine_delta",
              "fpsNumerator": 60, "fpsDenominator": 1, "waitingForRenderComplete": false,
              "leaseId": 0, "leaseOwner": "", "evaluatedFrameSerial": 0 },
   "audioEffect": { "available": false, "activeId": "flat", "presets": [] }
@@ -355,8 +355,8 @@ result（完整形状见 protocol.ts `MotionStateSnapshot`）：
 |---|---|---|
 | `screenshot.capabilities` | `{}` | `{ available, runtimeReady, cameraAvailable, windowWidth, windowHeight, notice }` |
 | `screenshot.capture` | `{}` | `{ dataUri, width, height }` |
-| `clock.setRunMode` | `{ runMode }` | `ClockState`（`'realtime' | 'recording'` 或 `0 | 1`） |
-| `clock.configure` | `{ source?, fpsNumerator?, fpsDenominator? }` | `ClockState`（`source`: `'audio' | 'engine_delta' | 'fixed_step' | 'external'`） |
+| `clock.setRunMode` | `{ runMode }` | `ClockState`（`'auto' | 'realtime' | 'recording'` 或 `0 | 1`） |
+| `clock.configure` | `{ auto?, source?, fpsNumerator?, fpsDenominator? }` | `ClockState`（`source`: `'audio' | 'engine_delta' | 'fixed_step' | 'external'`） |
 | `audioEffect.set` | `{ presetId }` | `AudioEffectState` |
 
 **骨骼微调 bone.***

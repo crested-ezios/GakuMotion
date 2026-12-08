@@ -4,7 +4,10 @@
 #include "../GkBlendshapePlayer.hpp"
 #include "../GkEyePose.hpp"
 #include "../GkWaistSupport.hpp"
+#include "../GkFootGrounding.hpp"
+#include <chrono>
 #include <array>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -86,6 +89,18 @@ namespace GakuMotion
 		}
 	};
 
+	struct FootGroundingBinding
+	{
+		static constexpr int Hids[2][4] = {{1, 3, 5, 19}, {2, 4, 6, 20}};
+		std::array<std::array<void*, 4>, 2> bones{}, parents{};
+		std::array<foot_grounding::Geometry, 2> geometry{};
+		foot_grounding::Settings appliedSettings;
+		foot_grounding::State state;
+		foot_grounding::Frame sample;
+		int seek{-1};
+		std::chrono::steady_clock::time_point lastLog{};
+	};
+
 	// Structure caching bone transforms and bind poses for a specific actor
 	struct IdolBoneBinding
 	{
@@ -103,7 +118,9 @@ namespace GakuMotion
 		// otherwise. bindGroundLift preserves the original fallback across songs.
 		float groundLift{0.0f};
 		float bindGroundLift{0.0f};
-		float calibratedRootHeight{0.0f};
+		float markerGroundLift{0.0f};
+		std::optional<float> calibratedRootHeight;
+		FootGroundingBinding footGrounding;
 		bool clipGroundAnchored{false};
 		bool clipBindingDirty{false};
 		float lastGeometryProbeTime{-99.0f};
@@ -124,6 +141,7 @@ namespace GakuMotion
 		bool bindPoseCaptured{false};
 		bool defensivelyMuted{false};
 		bool eyePoseModified{false};
+		bool poseApplied{false};
 		std::array<NativeTalkBinding, 2> talks{};
 		size_t boundBoneCount{0}; // 成功绑定的骨骼数（日志/面板状态展示）
 
@@ -141,6 +159,7 @@ namespace GakuMotion
 		ArmAuxiliaryChain rightArmAux;
 		std::array<WaistSupportChain, 2> waistSupport;
 		bool waistSupportDiagnosticLogged{false};
+		bool nativeQuartzOutput{false};
 
 		// UpperChest (Spine2, hid=54) 防破坑保护
 		void* upperChestTransform{nullptr};
@@ -160,7 +179,9 @@ namespace GakuMotion
 			placementRestRootCaptured = placementYawApplied = false;
 			groundLift = 0.0f;
 			bindGroundLift = 0.0f;
-			calibratedRootHeight = 0.0f;
+			markerGroundLift = 0.0f;
+			calibratedRootHeight.reset();
+			footGrounding = {};
 			clipGroundAnchored = false;
 			clipBindingDirty = false;
 			lastGeometryProbeTime = -99.0f;
@@ -173,6 +194,7 @@ namespace GakuMotion
 			bindPoseCaptured = false;
 			defensivelyMuted = false;
 			eyePoseModified = false;
+			poseApplied = false;
 			talks = {};
 			boundBoneCount = 0;
 			cachedAnimator = nullptr;
@@ -187,6 +209,7 @@ namespace GakuMotion
 			rightArmAux.Reset();
 			waistSupport = {};
 			waistSupportDiagnosticLogged = false;
+			nativeQuartzOutput = false;
 			upperChestTransform = nullptr;
 			upperChestRestRel = Quaternion::Identity();
 			upperChestInClip = false;

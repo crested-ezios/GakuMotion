@@ -8,54 +8,60 @@ export interface BoneDef {
 }
 
 export interface BoneGroup {
+  key: 'torso' | 'headNeck' | 'arms' | 'legs' | 'leftFingers' | 'rightFingers'
   title: string
   bones: BoneDef[]
 }
 
 export const BONE_GROUPS: BoneGroup[] = [
   {
-    title: '躯干 (Torso)',
+    key: 'torso',
+    title: '躯干',
     bones: [
-      { hid: 0, name: 'Hips', labelZh: '骨盆 (Hips)' },
-      { hid: 7, name: 'Spine', labelZh: '脊柱 (Spine)' },
-      { hid: 8, name: 'Chest', labelZh: '胸腔 (Chest)' },
+      { hid: 0, name: 'Hips', labelZh: '骨盆' },
+      { hid: 7, name: 'Spine', labelZh: '脊柱' },
+      { hid: 8, name: 'Chest', labelZh: '胸腔' },
     ],
   },
   {
-    title: '头颈 (Head & Neck)',
+    key: 'headNeck',
+    title: '头颈',
     bones: [
-      { hid: 9, name: 'Neck', labelZh: '颈部 (Neck)' },
-      { hid: 10, name: 'Head', labelZh: '头部 (Head)' },
+      { hid: 9, name: 'Neck', labelZh: '颈部' },
+      { hid: 10, name: 'Head', labelZh: '头部' },
     ],
   },
   {
-    title: '上肢双臂 (Arms)',
+    key: 'arms',
+    title: '上肢双臂',
     bones: [
-      { hid: 11, name: 'LeftShoulder', labelZh: '左肩 (L Shoulder)' },
-      { hid: 12, name: 'RightShoulder', labelZh: '右肩 (R Shoulder)' },
-      { hid: 13, name: 'LeftUpperArm', labelZh: '左上臂 (L UpperArm)' },
-      { hid: 14, name: 'RightUpperArm', labelZh: '右上臂 (R UpperArm)' },
-      { hid: 15, name: 'LeftLowerArm', labelZh: '左小臂/手肘 (L Forearm)' },
-      { hid: 16, name: 'RightLowerArm', labelZh: '右小臂/手肘 (R Forearm)' },
-      { hid: 17, name: 'LeftHand', labelZh: '左手 (L Hand)' },
-      { hid: 18, name: 'RightHand', labelZh: '右手 (R Hand)' },
+      { hid: 11, name: 'LeftShoulder', labelZh: '左肩' },
+      { hid: 12, name: 'RightShoulder', labelZh: '右肩' },
+      { hid: 13, name: 'LeftUpperArm', labelZh: '左上臂' },
+      { hid: 14, name: 'RightUpperArm', labelZh: '右上臂' },
+      { hid: 15, name: 'LeftLowerArm', labelZh: '左小臂' },
+      { hid: 16, name: 'RightLowerArm', labelZh: '右小臂' },
+      { hid: 17, name: 'LeftHand', labelZh: '左手' },
+      { hid: 18, name: 'RightHand', labelZh: '右手' },
     ],
   },
   {
-    title: '下肢双腿 (Legs)',
+    key: 'legs',
+    title: '下肢双腿',
     bones: [
-      { hid: 1, name: 'LeftUpperLeg', labelZh: '左大腿 (L Thigh)' },
-      { hid: 2, name: 'RightUpperLeg', labelZh: '右大腿 (R Thigh)' },
-      { hid: 3, name: 'LeftLowerLeg', labelZh: '左小腿/膝盖 (L Calf)' },
-      { hid: 4, name: 'RightLowerLeg', labelZh: '右小腿/膝盖 (R Calf)' },
-      { hid: 5, name: 'LeftFoot', labelZh: '左足踝 (L Foot)' },
-      { hid: 6, name: 'RightFoot', labelZh: '右足踝 (R Foot)' },
-      { hid: 19, name: 'LeftToes', labelZh: '左脚趾 (L Toes)' },
-      { hid: 20, name: 'RightToes', labelZh: '右脚趾 (R Toes)' },
+      { hid: 1, name: 'LeftUpperLeg', labelZh: '左大腿' },
+      { hid: 2, name: 'RightUpperLeg', labelZh: '右大腿' },
+      { hid: 3, name: 'LeftLowerLeg', labelZh: '左小腿' },
+      { hid: 4, name: 'RightLowerLeg', labelZh: '右小腿' },
+      { hid: 5, name: 'LeftFoot', labelZh: '左足踝' },
+      { hid: 6, name: 'RightFoot', labelZh: '右足踝' },
+      { hid: 19, name: 'LeftToes', labelZh: '左脚趾' },
+      { hid: 20, name: 'RightToes', labelZh: '右脚趾' },
     ],
   },
   {
-    title: '左手手指 (L Fingers)',
+    key: 'leftFingers',
+    title: '左手手指',
     bones: [
       { hid: 24, name: 'LeftThumbProximal', labelZh: '左拇指根' },
       { hid: 25, name: 'LeftThumbIntermediate', labelZh: '左拇指中' },
@@ -75,7 +81,8 @@ export const BONE_GROUPS: BoneGroup[] = [
     ],
   },
   {
-    title: '右手手指 (R Fingers)',
+    key: 'rightFingers',
+    title: '右手手指',
     bones: [
       { hid: 39, name: 'RightThumbProximal', labelZh: '右拇指根' },
       { hid: 40, name: 'RightThumbIntermediate', labelZh: '右拇指中' },

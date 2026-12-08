@@ -1,6 +1,7 @@
 # Third-party notices for GakuMotion
 
 GakuMotion's first-party software is covered by the root MIT `LICENSE`.
+The source and static-parameter provenance is recorded in `SOURCE_REVIEW.md`.
 Original models, textures, motions, audio, recordings and training inputs are not bundled.
 
 ## Dear ImGui and embedded stb components
@@ -51,15 +52,19 @@ The compiled WebView2 frontend (`GakuMotion.UI/assets/*.js`) bundles open-source
 JavaScript UI dependencies locked in `frontend/package-lock.json`:
 
 - `react` (`^19.3.1`, MIT) and `react-dom` (`^19.3.1`, MIT)
-- `@base-ui/react` (`^1.9.0`, MIT)
-- `@remixicon/react` (`^4.9.0`, Remix Icon License 1.0)
+- `@radix-ui/react-alert-dialog`, `@radix-ui/react-checkbox`,
+  `@radix-ui/react-collapsible`, `@radix-ui/react-dialog`,
+  `@radix-ui/react-label`, `@radix-ui/react-select`,
+  `@radix-ui/react-separator`, `@radix-ui/react-slider`,
+  `@radix-ui/react-slot`, `@radix-ui/react-switch`,
+  `@radix-ui/react-tabs`, `@radix-ui/react-tooltip` (MIT, plus transitive
+  MIT primitives recorded in `frontend/package-lock.json`)
+- @remixicon/react (Remix Icon License 1.0)
 - `lucide-react` (`^1.73.0`, ISC)
 - `clsx` (`^2.1.1`, MIT) and `tailwind-merge` (`^3.7.0`, MIT)
 - `class-variance-authority` (`^0.7.1`, Apache-2.0)
 
-Build-time CSS/tooling and test dependencies (`tailwindcss`, `tailwindcss-animate`,
-`postcss`, `autoprefixer`, `vite`, `@vitejs/plugin-react`, `vitest`,
-`playwright`, `typescript`, `jsdom`, `@testing-library/react`,
-`@testing-library/jest-dom`, `@testing-library/user-event`, `@types/*`) are
-listed in `frontend/package.json` / `frontend/package-lock.json`; `node_modules`
-and source maps are excluded from `GakuMotion.UI` and release packages.
+Build-time CSS/tooling (`tailwindcss`, `tailwindcss-animate`, `postcss`,
+`autoprefixer`, `vite`, `vitest`, `playwright`, `typescript`) are listed in
+`frontend/package.json` / `frontend/package-lock.json`; `node_modules` and source
+maps are excluded from `GakuMotion.UI` and release packages.

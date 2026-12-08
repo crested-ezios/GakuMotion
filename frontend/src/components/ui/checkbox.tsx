@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { Checkbox as BaseCheckbox } from '@base-ui/react/checkbox'
-import { Check } from 'lucide-react'
+import { RiCheckLine } from '@remixicon/react'
 import { cn } from '@/lib/utils'
 
 export interface CheckboxProps
@@ -22,7 +22,7 @@ const Checkbox = React.forwardRef<HTMLElement, CheckboxProps>(
       {...props}
     >
       <BaseCheckbox.Indicator className={cn('flex items-center justify-center text-current')}>
-        <Check className="size-3.5" strokeWidth={3} />
+        <RiCheckLine className="size-3.5" />
       </BaseCheckbox.Indicator>
     </BaseCheckbox.Root>
   ),

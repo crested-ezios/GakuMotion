@@ -138,24 +138,61 @@ export function createPlaybackHandlers(ctx: MockHandlerContext): MockHandlerMap 
     },
     'clock.setRunMode': (p) => {
       ctx.requireCapability('clock.setRunMode')
-      const runMode: ClockRunMode = p.runMode === 'recording' ? 'recording' : 'realtime'
-      state.clock = {
-        ...state.clock,
-        runMode,
-        effectiveSource: runMode === 'recording' ? 'fixed_step' : state.clock.configuredSource,
+      const loadedEntry = state.entries.find((candidate) => candidate.id === state.loaded.motionKey)
+      const hasAudio = Boolean(loadedEntry?.hasAudio)
+      if (p.runMode === 'auto') {
+        state.clock = {
+          ...state.clock,
+          autoMode: true,
+          runMode: 'realtime',
+          configuredSource: 'audio',
+          effectiveSource: state.clock.leaseId > 0 ? 'external' : hasAudio ? 'audio' : 'engine_delta',
+        }
+      } else {
+        const runMode: ClockRunMode = p.runMode === 'recording' ? 'recording' : 'realtime'
+        state.clock = {
+          ...state.clock,
+          autoMode: false,
+          runMode,
+          effectiveSource:
+            state.clock.leaseId > 0 || (runMode === 'recording' && state.clock.configuredSource === 'external')
+              ? 'external'
+              : runMode === 'recording'
+                ? 'fixed_step'
+                : state.clock.configuredSource,
+        }
       }
       ctx.emit('clock.changed', { ...state.clock })
       return { ...state.clock }
     },
     'clock.configure': (p) => {
       ctx.requireCapability('clock.configure')
+      if (p.auto === true) {
+        const loadedEntry = state.entries.find((candidate) => candidate.id === state.loaded.motionKey)
+        const hasAudio = Boolean(loadedEntry?.hasAudio)
+        state.clock = {
+          ...state.clock,
+          autoMode: true,
+          runMode: 'realtime',
+          configuredSource: 'audio',
+          effectiveSource: state.clock.leaseId > 0 ? 'external' : hasAudio ? 'audio' : 'engine_delta',
+        }
+        ctx.emit('clock.changed', { ...state.clock })
+        return { ...state.clock }
+      }
       const source = (p.source as ClockSource | undefined) ?? state.clock.configuredSource
       const fpsNumerator = Number(p.fpsNumerator ?? state.clock.fpsNumerator) || 60
       const fpsDenominator = Number(p.fpsDenominator ?? state.clock.fpsDenominator) || 1
       state.clock = {
         ...state.clock,
+        autoMode: false,
         configuredSource: source,
-        effectiveSource: state.clock.runMode === 'recording' ? 'fixed_step' : source,
+        effectiveSource:
+          state.clock.leaseId > 0 || (state.clock.runMode === 'recording' && source === 'external')
+            ? 'external'
+            : state.clock.runMode === 'recording'
+              ? 'fixed_step'
+              : source,
         fpsNumerator,
         fpsDenominator,
       }

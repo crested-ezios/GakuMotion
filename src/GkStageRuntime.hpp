@@ -26,7 +26,8 @@ namespace StageLoader
 	inline std::atomic<bool> pendingTypeObjects{false};
 	inline bool ownerTypeWanted[2]{}, actorTypeWanted[2]{};
 	inline const void *ownerBackground[2]{}, *loadMethod = nullptr, *unloadMethod = nullptr;
-	inline const void *findAll = nullptr, *goScene = nullptr, *sceneName = nullptr, *sceneLoaded = nullptr;
+	inline const void *findAll = nullptr, *findAllUnsorted = nullptr, *goScene = nullptr, *sceneName = nullptr, *sceneLoaded = nullptr;
+	inline void (*formatException)(void*, char*, int) = nullptr;
 	inline const void *instanceId = nullptr, *goTransform = nullptr, *componentGo = nullptr;
 	inline const void *parent = nullptr, *childCount = nullptr, *child = nullptr, *objectName = nullptr;
 	inline const void *setActive = nullptr, *activeSelf = nullptr;
@@ -89,12 +90,28 @@ namespace StageLoader
 		handles.push_back(h);
 		return true;
 	}
-	inline void* Invoke(const void* method, void* target = nullptr, void** args = nullptr)
+	inline void* Invoke(const void* method, void* target = nullptr, void** args = nullptr,
+		const char* diagnostic = nullptr)
 	{
 		if (!method || !g_faceRuntime.invoke) return nullptr;
 		void* exception = nullptr;
 		void* result = g_faceRuntime.invoke(method, target, args, &exception);
+		if (exception && diagnostic && g_hostContext.logError)
+		{
+			char message[1024]{};
+			if (formatException) formatException(exception, message, sizeof(message) - 1);
+			g_hostContext.logError("[GakuMotion][IL2CPP] %s threw: %s", diagnostic,
+				message[0] ? message : "managed exception (details unavailable)");
+		}
 		return exception ? nullptr : result;
+	}
+	// Successful managed void calls also return null.
+	inline bool TryInvokeStaticVoid(const void* method, void** args)
+	{
+		if (!method || !g_faceRuntime.invoke) return false;
+		void* exception = nullptr;
+		g_faceRuntime.invoke(method, nullptr, args, &exception);
+		return !exception;
 	}
 	inline int ReadInt(const void* method, void* target, int fallback = 0, void** args = nullptr)
 	{
@@ -448,6 +465,7 @@ namespace StageLoader
 		STAGE_EXPORT(metadata.result, "il2cpp_method_get_return_type");
 		STAGE_EXPORT(metadata.typeCode, "il2cpp_type_get_type");
 		STAGE_EXPORT(metadata.byRef, "il2cpp_type_is_byref");
+		STAGE_EXPORT(formatException, "il2cpp_format_exception");
 		STAGE_EXPORT(metadata.classFromType, "il2cpp_class_from_type");
 		STAGE_EXPORT(newHandle, "il2cpp_gchandle_new");
 		STAGE_EXPORT(freeHandle, "il2cpp_gchandle_free");
@@ -475,8 +493,14 @@ namespace StageLoader
 			return metadata.Find(klass, name, stat, ret, args);
 		};
 		findAll = find(object, "FindObjectsOfType", true, {0x1d, array}, {{0x12, type}, {0x02}});
+        uint32_t alignment = 0;
+        void* inactive = unity("FindObjectsInactive");
+        void* sortMode = unity("FindObjectsSortMode");
+        if (inactive && sortMode && valueSize && valueSize(inactive,&alignment) == sizeof(int) &&
+            valueSize(sortMode,&alignment) == sizeof(int))
+            findAllUnsorted = find(object,"FindObjectsByType",true,{0x1d,array},
+                {{0x12,type},{0x11,inactive},{0x11,sortMode}});
 		goScene = find(goClass, "get_scene", false, {0x11, scene}, {});
-		uint32_t alignment = 0;
 		if (!scene || !valueSize || valueSize(scene, &alignment) != sizeof(int)) goScene = nullptr;
 		sceneName = find(scene, "GetNameInternal", true, {0x0e}, {{0x08}});
 		sceneLoaded = find(scene, "GetIsLoadedInternal", true, {0x02}, {{0x08}});
@@ -494,12 +518,12 @@ namespace StageLoader
 		cameraMain = find(camera, "get_main", true, {0x12, camera}, {});
 		cameraSetFlags = find(camera, "set_clearFlags", false, {0x01}, {{0x11, clearFlags}});
 		cameraGetFlags = find(camera, "get_clearFlags", false, {0x11, clearFlags}, {});
-		cameraSetColor = find(camera, "set_backgroundColor", false, {0x01}, {{0x11, color}});
-		cameraGetColor = find(camera, "get_backgroundColor", false, {0x11, color}, {});
 		cameraGetFarClip = find(camera, "get_farClipPlane", false, {0x0c}, {});
 		cameraSetFarClip = find(camera, "set_farClipPlane", false, {0x01}, {{0x0c}});
 		cameraGetOcclusion = find(camera, "get_useOcclusionCulling", false, {0x02}, {});
 		cameraSetOcclusion = find(camera, "set_useOcclusionCulling", false, {0x01}, {{0x02}});
+		cameraSetColor = find(camera, "set_backgroundColor", false, {0x01}, {{0x11, color}});
+		cameraGetColor = find(camera, "get_backgroundColor", false, {0x11, color}, {});
 
 		managerClass = FindClass("Assembly-CSharp.dll", "Campus.Common", "CampusBackgroundSceneManager");
 		taskClass = FindClass("UniTask.dll", "Cysharp.Threading.Tasks", "UniTask");
@@ -566,15 +590,17 @@ namespace StageLoader
 
 bool HelperGameObjectSetActive(void* go, bool value)
 {
-	if (!StageLoader::ObjectId(go) || !StageLoader::setActive) return false;
+	const int id = StageLoader::ObjectId(go);
+	if (!id || !StageLoader::setActive) return false;
+	if (StageLoader::ReadBool(StageLoader::activeSelf, go, !value) == value) return true;
 	void* args[1]{&value};
 	void* exception = nullptr;
 	g_faceRuntime.invoke(StageLoader::setActive, go, args, &exception);
 	if (exception) return false;
 	const bool readback = StageLoader::ReadBool(StageLoader::activeSelf, go, !value);
-	if (g_hostContext.logInfo) g_hostContext.logInfo(
+	if (g_developerDiagnostics && g_hostContext.logInfo) g_hostContext.logInfo(
 		"[GakuMotion][Stage] background id=%d generation=%llu requested=%d readback=%d",
-		StageLoader::ObjectId(go), static_cast<unsigned long long>(StageLoader::generation), value,
+		id, static_cast<unsigned long long>(StageLoader::generation), value,
 		readback);
 	return readback == value;
 }

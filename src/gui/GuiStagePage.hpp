@@ -7,6 +7,7 @@
 #include "GuiOverlayCommon.hpp"
 #include "../GkGuiOverlay.hpp"
 #include "../GkStageManager.hpp"
+#include "GuiStageLighting.hpp"
 
 #ifdef GKMOTION_GUI_ACTIVE
 namespace GakuMotion
@@ -15,6 +16,9 @@ namespace GakuMotion
 	{
 		if (idx < 0 || idx >= static_cast<int>(list.size())) return;
 		const auto& cand = list[idx];
+		if (std::any_of(ctx.actorProps.begin(), ctx.actorProps.end(), [&](const auto& prop) {
+			return cand.instanceId && (cand.instanceId == prop.instanceId || cand.instanceId == prop.modelId);
+		})) return;
 
 		const char* badgeText = "[节点]";
 		ImVec4 badgeColor = ImVec4(0.7f, 0.7f, 0.7f, 1.0f);
@@ -101,6 +105,11 @@ namespace GakuMotion
 	{
 		StageSettings settings = ctx.stageSettings;
 		bool stageChanged = false;
+		if (ImGui::Checkbox("屏蔽场景音乐", &settings.muteNativeBgm)) stageChanged = true;
+		if (ImGui::IsItemHovered()) ImGui::SetTooltip("无需开始播放即可屏蔽场景 BGM。动作播放或预览期间仍会自动屏蔽场景 BGM。");
+		if (ImGui::Checkbox("屏蔽游戏音效", &settings.muteNativeSoundEffects)) stageChanged = true;
+		if (ImGui::IsItemHovered()) ImGui::SetTooltip("屏蔽支持的预览场景中的游戏音效（含界面音效），不影响动作歌曲；关闭或离开支持场景后恢复。");
+		ImGui::Spacing();
 		if (!ctx.stageStatusNotice.empty())
 		{
 			const bool failed = ctx.stageStatusNotice.find("失败") != std::string::npos ||
@@ -209,6 +218,9 @@ namespace GakuMotion
 		ImGui::EndDisabled();
 
 		ImGui::EndDisabled(); // !customNodeActive
+		stageChanged |= DrawStageLightingControl(settings, ctx);
+
+		if (ctx.liveViewingConfirmed || ctx.actorPropsEditable || !ctx.actorProps.empty()) DrawTimelineProps(ctx);
 
 		ImGui::Spacing();
 		ImGui::Separator();
@@ -220,7 +232,6 @@ namespace GakuMotion
 		if (ImGui::CollapsingHeader("高级场景编辑"))
 		{
 			ImGui::Indent(10.0f);
-
 			bool customControl = settings.customNodeControl;
 			if (ImGui::Checkbox("自定义场景节点 [开关]", &customControl))
 			{

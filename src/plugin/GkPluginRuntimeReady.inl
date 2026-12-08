@@ -1,5 +1,3 @@
-// IL2CPP became resolvable. The loader may dispatch this on a worker thread:
-// resolve exports and metadata only; managed object access is deferred to the
 // Unity-main-thread callbacks.
 void MotionRuntimeReady(void*)
 {
@@ -11,7 +9,213 @@ void MotionRuntimeReady(void*)
 		if (!g_gameAssembly) return;
 	}
 
-	ResolveUnityIl2CppBindings();
+	il2cpp_domain_get = reinterpret_cast<Il2CppDomainGetFn>(GetProcAddress(g_gameAssembly, "il2cpp_domain_get"));
+	il2cpp_domain_assembly_open = reinterpret_cast<Il2CppDomainAssemblyOpenFn>(GetProcAddress(
+		g_gameAssembly, "il2cpp_domain_assembly_open"));
+	il2cpp_assembly_get_image = reinterpret_cast<Il2CppAssemblyGetImageFn>(GetProcAddress(
+		g_gameAssembly, "il2cpp_assembly_get_image"));
+	il2cpp_class_from_name = reinterpret_cast<Il2CppClassFromNameFn>(GetProcAddress(
+		g_gameAssembly, "il2cpp_class_from_name"));
+	il2cpp_class_get_parent = reinterpret_cast<Il2CppClassGetParentFn>(GetProcAddress(
+		g_gameAssembly, "il2cpp_class_get_parent"));
+	il2cpp_class_get_method_from_name = reinterpret_cast<Il2CppClassGetMethodFromNameFn>(GetProcAddress(
+		g_gameAssembly, "il2cpp_class_get_method_from_name"));
+	il2cpp_class_get_type = reinterpret_cast<Il2CppClassGetTypeFn>(GetProcAddress(
+		g_gameAssembly, "il2cpp_class_get_type"));
+	il2cpp_type_get_object = reinterpret_cast<Il2CppTypeGetObjectFn>(GetProcAddress(
+		g_gameAssembly, "il2cpp_type_get_object"));
+	il2cpp_class_get_fields = reinterpret_cast<Il2CppClassGetFieldsFn>(GetProcAddress(
+		g_gameAssembly, "il2cpp_class_get_fields"));
+	il2cpp_field_get_name = reinterpret_cast<Il2CppFieldGetNameFn>(GetProcAddress(
+		g_gameAssembly, "il2cpp_field_get_name"));
+	il2cpp_field_get_offset = reinterpret_cast<Il2CppFieldGetOffsetFn>(GetProcAddress(
+		g_gameAssembly, "il2cpp_field_get_offset"));
+	g_safeBones.invoke = reinterpret_cast<GakuRuntime::SafeBoneLookup::RuntimeInvoke>(
+		GetProcAddress(g_gameAssembly, "il2cpp_runtime_invoke"));
+	g_safeBones.unbox = reinterpret_cast<GakuRuntime::SafeBoneLookup::ObjectUnbox>(
+		GetProcAddress(g_gameAssembly, "il2cpp_object_unbox"));
+	g_faceRuntime.objectClass = reinterpret_cast<decltype(g_faceRuntime.objectClass)>(
+		GetProcAddress(g_gameAssembly, "il2cpp_object_get_class"));
+	g_faceRuntime.parentClass = il2cpp_class_get_parent;
+	g_faceRuntime.findField = reinterpret_cast<decltype(g_faceRuntime.findField)>(
+		GetProcAddress(g_gameAssembly, "il2cpp_class_get_field_from_name"));
+	g_faceRuntime.fieldType = reinterpret_cast<decltype(g_faceRuntime.fieldType)>(
+		GetProcAddress(g_gameAssembly, "il2cpp_field_get_type"));
+	g_faceRuntime.fieldFlags = reinterpret_cast<decltype(g_faceRuntime.fieldFlags)>(
+		GetProcAddress(g_gameAssembly, "il2cpp_field_get_flags"));
+	g_faceRuntime.typeCode = reinterpret_cast<decltype(g_faceRuntime.typeCode)>(
+		GetProcAddress(g_gameAssembly, "il2cpp_type_get_type"));
+	g_faceRuntime.readField = reinterpret_cast<decltype(g_faceRuntime.readField)>(
+		GetProcAddress(g_gameAssembly, "il2cpp_field_get_value"));
+	g_faceRuntime.writeField = reinterpret_cast<decltype(g_faceRuntime.writeField)>(
+		GetProcAddress(g_gameAssembly, "il2cpp_field_set_value"));
+	g_faceRuntime.findMethod = reinterpret_cast<decltype(g_faceRuntime.findMethod)>(il2cpp_class_get_method_from_name);
+	g_faceRuntime.returnType = reinterpret_cast<decltype(g_faceRuntime.returnType)>(
+		GetProcAddress(g_gameAssembly, "il2cpp_method_get_return_type"));
+	g_faceRuntime.methodFlags = reinterpret_cast<decltype(g_faceRuntime.methodFlags)>(
+		GetProcAddress(g_gameAssembly, "il2cpp_method_get_flags"));
+	g_faceRuntime.invoke = g_safeBones.invoke;
+	g_blinkUnavailableClasses.clear();
+	g_highlightUnavailableClasses.clear();
+
+	// 1. Resolve CampusActorController & GetHumanBodyBoneTransform
+	const char* campusAsms[] = {
+		"campus-submodule.Runtime.dll", "campus-submodule.Runtime", "campus-submodule", nullptr
+	};
+	for (int i = 0; campusAsms[i] && !g_campusActorControllerKlass; ++i)
+	{
+		g_campusActorControllerKlass = FindClass(campusAsms[i], "Campus.Common", "CampusActorController");
+	}
+	if (g_campusActorControllerKlass && il2cpp_class_get_parent)
+	{
+		g_campusVirtualActorControllerKlass = il2cpp_class_get_parent(g_campusActorControllerKlass);
+		if (g_campusVirtualActorControllerKlass)
+		{
+			g_getBoneTransform = reinterpret_cast<GetBoneTransformFn>(
+				FindMethodPointer(g_campusVirtualActorControllerKlass, "GetHumanBodyBoneTransform", 1)
+			);
+		}
+	}
+	if (!g_getBoneTransform && g_campusActorControllerKlass)
+	{
+		g_getBoneTransform = reinterpret_cast<GetBoneTransformFn>(
+			FindMethodPointer(g_campusActorControllerKlass, "GetHumanBodyBoneTransform", 1)
+		);
+	}
+
+	// 2. Resolve Animator methods & type
+	g_animatorKlass = FindClass("UnityEngine.AnimationModule.dll", "UnityEngine", "Animator");
+	if (g_animatorKlass)
+	{
+		g_setAnimatorEnabledNative = reinterpret_cast<SetComponentEnabledNativeFn>(FindMethodPointer(
+			g_animatorKlass, "set_enabled", 1));
+		g_getAnimatorEnabledNative = reinterpret_cast<GetComponentEnabledNativeFn>(FindMethodPointer(
+			g_animatorKlass, "get_enabled", 0));
+		g_animatorRebindNative = reinterpret_cast<AnimatorRebindNativeFn>(FindMethodPointer(
+			g_animatorKlass, "Rebind", 0));
+		g_getAnimatorControllerNative = reinterpret_cast<GetAnimatorControllerNativeFn>(FindMethodPointer(
+			g_animatorKlass, "get_runtimeAnimatorController", 0));
+		g_setAnimatorControllerNative = reinterpret_cast<SetAnimatorControllerNativeFn>(FindMethodPointer(
+			g_animatorKlass, "set_runtimeAnimatorController", 1));
+		g_animatorGetBoneTransform = reinterpret_cast<AnimatorGetBoneTransformFn>(FindMethodPointer(
+			g_animatorKlass, "GetBoneTransform", 1));
+		if (il2cpp_class_get_type && il2cpp_type_get_object)
+		{
+			g_pendingAnimatorTypeObj.store(true, std::memory_order_release);
+		}
+	}
+
+	// 3. Resolve Component GetComponent methods
+	if (il2cpp_class_get_method_from_name)
+	{
+		g_safeBones.actorBone = g_campusVirtualActorControllerKlass
+			                        ? il2cpp_class_get_method_from_name(g_campusVirtualActorControllerKlass,
+			                                                            "GetHumanBodyBoneTransform", 1)
+			                        : nullptr;
+		if (!g_safeBones.actorBone && g_campusActorControllerKlass)
+			g_safeBones.actorBone = il2cpp_class_get_method_from_name(g_campusActorControllerKlass,
+			                                                          "GetHumanBodyBoneTransform", 1);
+		if (g_animatorKlass)
+		{
+			g_safeBones.animatorBone = il2cpp_class_get_method_from_name(g_animatorKlass, "GetBoneTransform", 1);
+			g_safeBones.animatorIsHuman = il2cpp_class_get_method_from_name(g_animatorKlass, "get_isHuman", 0);
+			g_safeBones.animatorIsInitialized = il2cpp_class_get_method_from_name(
+				g_animatorKlass, "get_isInitialized", 0);
+		}
+	}
+	if (g_hostContext.logInfo)
+		g_hostContext.logInfo(
+			"[GakuMotion] Guarded bone lookup: invoke=%p actor=%p animator=%p initialized=%p human=%p",
+			g_safeBones.invoke, g_safeBones.actorBone, g_safeBones.animatorBone,
+			g_safeBones.animatorIsInitialized, g_safeBones.animatorIsHuman);
+	g_componentKlass = FindClass("UnityEngine.CoreModule.dll", "UnityEngine", "Component");
+	if (g_componentKlass)
+	{
+		g_getComponentNative = reinterpret_cast<GetComponentFn>(FindMethodPointer(g_componentKlass, "GetComponent", 1));
+		g_getComponentInChildrenNative = reinterpret_cast<GetComponentFn>(FindMethodPointer(
+			g_componentKlass, "GetComponentInChildren", 1));
+		g_getComponentInParentNative = reinterpret_cast<GetComponentFn>(FindMethodPointer(
+			g_componentKlass, "GetComponentInParent", 1));
+		g_getComponentTransformNative = reinterpret_cast<GetComponentTransformNativeFn>(FindMethodPointer(
+			g_componentKlass, "get_transform", 0));
+		g_getGameObjectNative = reinterpret_cast<decltype(g_getGameObjectNative)>(FindMethodPointer(
+			g_componentKlass, "get_gameObject", 0));
+	}
+
+	// 4. Scan actor fields (and parent classes) for Animator caching
+	void* curKlass = g_campusActorControllerKlass;
+	while (curKlass && g_actorAnimatorFieldOffset < 0)
+	{
+		if (il2cpp_class_get_fields && il2cpp_field_get_name && il2cpp_field_get_offset)
+		{
+			void* iter = nullptr;
+			while (void* f = il2cpp_class_get_fields(curKlass, &iter))
+			{
+				const char* fname = il2cpp_field_get_name(f);
+				if (fname && (strcmp(fname, "_animator") == 0 || strcmp(fname, "animator") == 0 ||
+					strstr(fname, "_animator") || strstr(fname, "Animator")))
+				{
+					g_actorAnimatorFieldOffset = il2cpp_field_get_offset(f);
+					break;
+				}
+			}
+		}
+		curKlass = il2cpp_class_get_parent ? il2cpp_class_get_parent(curKlass) : nullptr;
+	}
+
+	// 5. Resolve Transform methods (Local & World & Hierarchy)
+	g_transformKlass = FindClass("UnityEngine.CoreModule.dll", "UnityEngine", "Transform");
+	if (g_transformKlass)
+	{
+		if (il2cpp_class_get_type && il2cpp_type_get_object)
+		{
+			// Managed System.Type creation is deferred to the Unity main thread.
+			g_pendingTransformTypeObj.store(true, std::memory_order_release);
+		}
+		g_getPosNative = reinterpret_cast<GetLocalPositionNativeFn>(FindMethodPointer(
+			g_transformKlass, "get_localPosition", 0));
+		g_setPosNative = reinterpret_cast<SetLocalPositionNativeFn>(FindMethodPointer(
+			g_transformKlass, "set_localPosition", 1));
+		g_getRotNative = reinterpret_cast<GetLocalRotationNativeFn>(FindMethodPointer(
+			g_transformKlass, "get_localRotation", 0));
+		g_setRotNative = reinterpret_cast<SetLocalRotationNativeFn>(FindMethodPointer(
+			g_transformKlass, "set_localRotation", 1));
+		g_getWorldPosNative = reinterpret_cast<GetPositionNativeFn>(FindMethodPointer(
+			g_transformKlass, "get_position", 0));
+		g_getLossyScaleNative = reinterpret_cast<GetPositionNativeFn>(FindMethodPointer(
+			g_transformKlass, "get_lossyScale", 0));
+		g_setWorldPosNative = reinterpret_cast<SetPositionNativeFn>(FindMethodPointer(
+			g_transformKlass, "set_position", 1));
+		g_getWorldRotNative = reinterpret_cast<GetRotationNativeFn>(FindMethodPointer(
+			g_transformKlass, "get_rotation", 0));
+		g_setWorldRotNative = reinterpret_cast<SetRotationNativeFn>(FindMethodPointer(
+			g_transformKlass, "set_rotation", 1));
+		g_getChildCountNative = reinterpret_cast<GetChildCountNativeFn>(FindMethodPointer(
+			g_transformKlass, "get_childCount", 0));
+		g_getChildNative = reinterpret_cast<GetChildNativeFn>(FindMethodPointer(g_transformKlass, "GetChild", 1));
+		g_getParentNative = reinterpret_cast<GetParentNativeFn>(FindMethodPointer(g_transformKlass, "get_parent", 0));
+	}
+
+	void* objKlass = FindClass("UnityEngine.CoreModule.dll", "UnityEngine", "Object");
+	if (objKlass)
+	{
+		g_getNameNative = reinterpret_cast<GetNameNativeFn>(FindMethodPointer(objKlass, "get_name", 0));
+	}
+
+	g_gameObjectKlass = FindClass("UnityEngine.CoreModule.dll", "UnityEngine", "GameObject");
+	if (g_gameObjectKlass)
+	{
+		g_getGameObjectTransformNative = reinterpret_cast<decltype(g_getGameObjectTransformNative)>(
+			FindMethodPointer(g_gameObjectKlass, "get_transform", 0));
+	}
+
+	// 6. Resolve PlayableDirector methods
+	g_playableDirectorKlass = FindClass("UnityEngine.DirectorModule.dll", "UnityEngine.Playables", "PlayableDirector");
+	if (g_playableDirectorKlass)
+	{
+		g_pauseDirectorNative = reinterpret_cast<PlayableDirectorPauseNativeFn>(FindMethodPointer(
+			g_playableDirectorKlass, "Pause", 0));
+	}
 
 	// 7. Bind function pointers into GakuMotion Core
 	auto& ctrl = GakuMotion::Core::Instance().player.controller;
@@ -21,15 +225,18 @@ void MotionRuntimeReady(void*)
 		FindClass("UnityEngine.CoreModule.dll", "UnityEngine", "GameObject"), "get_scene", 0));
 	g_getSceneNameNative = reinterpret_cast<decltype(g_getSceneNameNative)>(FindMethodPointer(
 		FindClass("UnityEngine.CoreModule.dll", "UnityEngine.SceneManagement", "Scene"), "GetNameInternal", 1));
+	StageLoader::ResolveReflection(g_gameAssembly);
+	g_captureAnimatorUpdateMethod = StageLoader::metadata.Find(g_animatorKlass, "Update", false, {0x01}, {{0x0c}});
+	void* sceneClass = FindClass("UnityEngine.CoreModule.dll", "UnityEngine.SceneManagement", "Scene");
+	g_activeSceneMethod = StageLoader::metadata.Find(
+		FindClass("UnityEngine.CoreModule.dll", "UnityEngine.SceneManagement", "SceneManager"),
+		"GetActiveScene_Injected", true, {0x01}, {{0x11, sceneClass, true}});
+	uint32_t sceneAlignment = 0;
+	if (!StageLoader::valueSize || StageLoader::valueSize(sceneClass, &sceneAlignment) != sizeof(int))
+		g_activeSceneMethod = nullptr;
 	ctrl.fnCanDriveActor = HelperCanDriveActor;
-	void* timeClass = FindClass("UnityEngine.CoreModule.dll", "UnityEngine", "Time");
-	g_faceUnityFrame = reinterpret_cast<int (*)()>(FindMethodPointer(timeClass, "get_frameCount", 0));
-	g_unityUnscaledDeltaTime = reinterpret_cast<float (*)()>(FindMethodPointer(timeClass, "get_unscaledDeltaTime", 0));
-	g_unityRenderedFrameCount = reinterpret_cast<int (*)()>(FindMethodPointer(timeClass, "get_renderedFrameCount", 0));
-	CameraBridge::onFrameRenderCompleted = []()
-	{
-		GakuMotion::Core::Instance().OnMainCameraRendered(true);
-	};
+	g_faceUnityFrame = reinterpret_cast<int (*)()>(FindMethodPointer(
+		FindClass("UnityEngine.CoreModule.dll", "UnityEngine", "Time"), "get_frameCount", 0));
 	if (g_hostContext.logInfo)
 		g_hostContext.logInfo(
 			"[GakuMotion][Scene] API gameObject=%d injected=%d value=%d name=%d",
@@ -64,10 +271,10 @@ void MotionRuntimeReady(void*)
 			HelperGetFacial, HelperReadBlink, HelperWriteBlink, HelperRefreshHighlight,
 			HelperBeginFaceBinding, HelperGetActorName
 		};
-		ctrl.faceApi.getModelName = [](void* model) { return HelperGetFaceModelName(model, true); };
+		ctrl.faceApi.getModelName = HelperGetFaceModelName;
 		ctrl.faceApi.reportFacialFit = [](const char* component, const char* decision, const char* faceName)
 		{
-			GM_INFO("[GakuMotion][FacialFit] component=%s decision=%s actual_face=%s",
+			GM_INFO("[GakuMotion][FacialFit] component=%s decision=%s actual_face=%s (prefab identity; asset bytes not runtime-verified)",
 				component, decision, faceName);
 		};
 		ctrl.faceApi.reportMouthFit = [](const char* decision, const char* faceName, const char* tableSha256, uint32_t qualityGrade)
@@ -125,8 +332,11 @@ void MotionRuntimeReady(void*)
 	ctrl.fnGetTransformName = HelperGetTransformName;
 	GakuMotion::Core::Instance().fnBeforeTargetChange = []
 	{
-		const bool physicsClean = RestoreSecondaryPhysics();
-		if (g_capturePhysicsUnconfirmed || !physicsClean)
+		auto& controller = GakuMotion::Core::Instance().player.controller;
+		const bool followersClean = RestoreFollowerPhysics();
+		const bool fallbackClean = g_fallbackPhysics.RestoreForCapture(controller);
+		const bool bridgeClean = g_burstBridge.ClearForCapture();
+		if (g_capturePhysicsUnconfirmed || !followersClean || !fallbackClean || !bridgeClean)
 		{
 			g_capturePhysicsUnconfirmed = true;
 			return false; // Preserve failed ownership snapshots for the capture gate.
@@ -134,9 +344,18 @@ void MotionRuntimeReady(void*)
 		ClearSecondaryPhysics();
 		return true;
 	};
+	GakuMotion::Core::Instance().ensemble.fnReleaseDetached = [](size_t slot)
+	{
+		if (!ClearFollowerPhysics(slot, nullptr, true)) return false;
+		if (slot < g_followerClocks.size()) g_followerClocks[slot] = {};
+		return true;
+	};
+	GakuMotion::Core::Instance().ensemble.fnBeforeRestore = [](size_t index, GakuMotion::MotionPlayer& player)
+	{
+		return RestoreFollowerClock(index) && ClearFollowerPhysics(index, &player);
+	};
 	ctrl.fnLogInfo = g_hostContext.logInfo;
 	ctrl.fnLogWarn = g_hostContext.logWarn;
-	GakuMotion::Core::Instance().fnEnsembleActorEligible = PhotographyEnsembleProbe::ActorEligible;
 
 	auto& stageApi = GakuMotion::Core::Instance().stageManager.api;
 	stageApi.fnSetActive = HelperGameObjectSetActive;
@@ -173,19 +392,50 @@ void MotionRuntimeReady(void*)
 	stageApi.fnAbandonScene = StageLoader::Abandon;
 	stageApi.fnSetMountedStageActive = StageLoader::SetMountedStageActive;
 	stageApi.fnIsMountedStageObject = StageLoader::IsMountedStageObject;
+	stageApi.fnUpdateStageLighting = [](const GakuMotion::stage_light::Settings& configured,
+		double time, std::string& notice)
+	{
+		auto settings = configured;
+		if (!CanApplyMotionStageLighting()) settings.mode = GakuMotion::stage_light::Mode::Native;
+		return NativeLiveRuntime::Update(settings, time, notice);
+	};
+	stageApi.fnRestoreStageLighting = NativeLiveRuntime::Restore;
 
-	StageLoader::ResolveReflection(g_gameAssembly);
-	g_captureAnimatorUpdateMethod = StageLoader::metadata.Find(g_animatorKlass, "Update", false, {0x01}, {{0x0c}});
-	void* sceneClass = FindClass("UnityEngine.CoreModule.dll", "UnityEngine.SceneManagement", "Scene");
-	g_activeSceneMethod = StageLoader::metadata.Find(
-		FindClass("UnityEngine.CoreModule.dll", "UnityEngine.SceneManagement", "SceneManager"),
-		"GetActiveScene_Injected", true, {0x01}, {{0x11, sceneClass, true}});
-	uint32_t sceneAlignment = 0;
-	if (!StageLoader::valueSize || StageLoader::valueSize(sceneClass, &sceneAlignment) != sizeof(int))
-		g_activeSceneMethod = nullptr;
+	NativeFace::Resolve();
+	if (ctrl.faceApi.Ready())
+	{
+		ctrl.faceApi.getNativeModel = NativeFace::GetModel;
+		ctrl.faceApi.isCurrentNativeModel = NativeFace::IsCurrentModel;
+		ctrl.faceApi.refreshHighlight = NativeFace::RefreshHighlight;
+		ctrl.faceApi.nativeCorrectionSlots = NativeFace::CorrectionSlots;
+		ctrl.faceApi.finishNativeWeights = NativeFace::FinishWeights;
+		ctrl.faceApi.correctNativeEyePitch = NativeFace::CorrectEyePitch;
+	}
+	ctrl.fnHasNativeQuartzOutput = [](const GakuMotion::IdolBoneBinding& binding) {
+		return g_faceUnityFrame && CurrentNativeQuartzOutput(binding, g_faceUnityFrame());
+	};
+	ctrl.fnHasQuartzDriver = HasActiveQuartzDriver;
+	ctrl.fnSolveNativeWaist = SolveNativeWaist;
+	// Metadata inspection only. Live remains denied by the existing policy;
+	// resolving these signatures does not discover or modify a game object.
+	g_liveApi = GakuMotion::live_takeover::Api::Resolve(FindClass, StageLoader::metadata);
+	g_liveAudioApi = GakuMotion::live_audio::Api::Resolve(FindClass, StageLoader::metadata);
+	auto readStaticField = reinterpret_cast<void (*)(void*, void*)>(
+		GetProcAddress(g_gameAssembly, "il2cpp_field_static_get_value"));
+	g_liveViewingGate = GakuMotion::live_takeover::ViewingGate::Resolve(FindClass, StageLoader::metadata,
+		g_faceRuntime.findField, g_faceRuntime.fieldType, g_faceRuntime.fieldFlags,
+		readStaticField, StageLoader::valueSize);
+	g_liveDriver.SetAdapter({nullptr, ObserveLiveTakeover, PauseLiveForTakeover,
+		RestoreLiveActors, ResumeLiveAfterTakeover});
+	if (g_hostContext.logInfo) g_hostContext.logInfo(
+		"[GakuMotion][Live] exact playback metadata %s; viewing gate %s; takeover remains disabled",
+		g_liveApi.Ready() ? "resolved" : "unavailable", g_liveViewingGate.ready ? "resolved" : "unavailable");
+	StageLightingRuntime::Resolve(g_gameAssembly);
+	NativeLiveRuntime::Initialize(g_gameAssembly);
 	const GakuMotion::capture::Callbacks protection{
-		CustomCaptureActive, nullptr, nullptr, ManualCaptureFault, ProtectedPageChanged,
-		ObserveCapture, nullptr};
+		CustomCaptureActive, BeginProtectedCapture, EndProtectedCapture, ManualCaptureFault, ProtectedPageChanged,
+		ObserveCapture, ContinueProtectedCapture,
+		[]() { return g_liveTakeoverEnabled.load(std::memory_order_acquire); }, ProtectionOnUnityThread};
 	const bool captureReady = GakuMotion::capture::Install(g_gameAssembly, FindClass, protection);
 	const bool ownerSceneReady = SceneOwnerRuntime::Resolve();
 	StageLoadOverride::nestedTypes = reinterpret_cast<decltype(StageLoadOverride::nestedTypes)>(
@@ -223,28 +473,28 @@ void MotionRuntimeReady(void*)
 		struct
 		{
 			const char* name;
-			const void* p;
+			bool bound;
 		} binds[] = {
-			{"get_localRotation", g_getRotNative},
-			{"set_localRotation", g_setRotNative},
-			{"get_rotation", g_getWorldRotNative},
-			{"set_rotation", g_setWorldRotNative},
-			{"get_localPosition", g_getPosNative},
-			{"set_localPosition", g_setPosNative},
-			{"get_position", g_getWorldPosNative},
-			{"set_position", g_setWorldPosNative},
-			{"get_childCount", g_getChildCountNative},
-			{"GetChild", g_getChildNative},
-			{"get_parent", g_getParentNative},
-			{"get_boneTransform", g_getBoneTransform},
-			{"Animator.Rebind", g_animatorRebindNative},
-			{"get_animatorController", g_getAnimatorControllerNative},
-			{"set_animatorController", g_setAnimatorControllerNative},
+			{"get_localRotation", g_getRotNative != nullptr},
+			{"set_localRotation", g_setRotNative != nullptr},
+			{"get_rotation", g_getWorldRotNative != nullptr},
+			{"set_rotation", g_setWorldRotNative != nullptr},
+			{"get_localPosition", g_getPosNative != nullptr},
+			{"set_localPosition", g_setPosNative != nullptr},
+			{"get_position", g_getWorldPosNative != nullptr},
+			{"set_position", g_setWorldPosNative != nullptr},
+			{"get_childCount", g_getChildCountNative != nullptr},
+			{"GetChild", g_getChildNative != nullptr},
+			{"get_parent", g_getParentNative != nullptr},
+			{"get_boneTransform", g_getBoneTransform != nullptr},
+			{"Animator.Rebind", g_animatorRebindNative != nullptr},
+			{"get_animatorController", g_getAnimatorControllerNative != nullptr},
+			{"set_animatorController", g_setAnimatorControllerNative != nullptr},
 		};
 		int missing = 0;
 		for (const auto& b : binds)
 		{
-			if (!b.p)
+			if (!b.bound)
 			{
 				++missing;
 				g_hostContext.logInfo("[PROBE A4] *** MISSING BINDING: %s -> writes/reads are SILENT NO-OP", b.name);
@@ -266,17 +516,5 @@ void MotionRuntimeReady(void*)
 				                         ? "setWorldRotation (DEGRADED -- will back-subtract parent chain)"
 				                         : "NEITHER -- gkclip will not write bone rotations at all"));
 	}
-	{
-		GakuMotion::audio::AudioPluginClient::PluginAvailability audioAvail{};
-		if (g_audioPlugin.TryClaimUnavailableNotice(audioAvail, true) && g_hostContext.logInfo)
-		{
-			g_hostContext.logInfo(
-				"[GakuMotion][Audio] GakuAudio plugin unavailable via %s (state=%s); skipping %s probes and keeping MCI/offline fallback",
-				GAKU_SERVICE_PLUGINS,
-				GakuMotion::audio::AudioPluginClient::PluginStateName(audioAvail.state),
-				GAKU_SERVICE_AUDIO_CORE);
-		}
-	}
 	g_runtimeReady.store(true, std::memory_order_release);
-	if (auto adapter = EnsureAutoToolsAdapter()) adapter->OnRuntimeReady();
 }

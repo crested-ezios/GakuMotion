@@ -1,87 +1,23 @@
-	namespace
+	bool ResolveScreenshotService(GakuScreenshotServiceV1& out)
 	{
-		struct GkScreenshotCapabilitiesV1
-		{
-			uint32_t abiVersion;
-			uint32_t structSize;
-			uint32_t runtimeReady;
-			uint32_t cameraAvailable;
-			uint32_t greenScreenDetected;
-			uint32_t maxDimension;
-			uint32_t windowWidth;
-			uint32_t windowHeight;
-		};
-		struct GkScreenshotFrameRequestV1
-		{
-			uint32_t abiVersion;
-			uint32_t structSize;
-			uint32_t width;
-			uint32_t height;
-			uint32_t pixelFormat;
-			uint32_t alphaMode;
-		};
-		struct GkScreenshotFrameInfoV1
-		{
-			uint32_t abiVersion;
-			uint32_t structSize;
-			uint32_t width;
-			uint32_t height;
-			uint32_t rowPitch;
-			uint32_t hasAlpha;
-			uint64_t unityFrame;
-		};
-		struct GkScreenshotServiceV1
-		{
-			uint32_t abiVersion;
-			uint32_t structSize;
-			void* context;
-			GakuStatus (*getCapabilities)(void* context, GkScreenshotCapabilitiesV1* output);
-			GakuStatus (*requestFileCapture)(void* context, const void* request, uint64_t* outTicket);
-			GakuStatus (*pollCapture)(void* context, uint64_t ticket, void* output);
-			GakuStatus (*releaseTicket)(void* context, uint64_t ticket);
-			GakuStatus (*captureFrameImmediate)(void* context, const GkScreenshotFrameRequestV1* request,
-				void* outPixels, size_t capacity, GkScreenshotFrameInfoV1* outInfo,
-				char* errorBuffer, uint32_t errorCapacity);
-			GakuStatus (*armPresentCapture)(void* context, uint64_t token, uint32_t width, uint32_t height,
-				uint32_t pixelFormat);
-			GakuStatus (*consumePresentCapture)(void* context, uint64_t* outToken, void* outPixels, size_t capacity,
-				GkScreenshotFrameInfoV1* outInfo, char* errorBuffer, uint32_t errorCapacity);
-			GakuStatus (*cancelPresentCapture)(void* context);
-		};
+		return GakuMotion::host::active && GakuMotion::host::Query(GAKU_SERVICE_SCREENSHOT_CAPTURE, out) == GAKU_OK &&
+			out.abiVersion == GAKU_SCREENSHOT_VERSION && out.structSize >= sizeof(out) &&
+			out.getCapabilities && out.captureFrameImmediate;
+	}
 
-		std::mutex g_screenshotSvcMutex;
-		GkScreenshotServiceV1 g_screenshotSvc{};
-		bool g_screenshotSvcResolved{false};
-
-		bool ResolveScreenshotService(GkScreenshotServiceV1& out)
-		{
-			std::lock_guard<std::mutex> lock(g_screenshotSvcMutex);
-			if (!g_screenshotSvcResolved)
-			{
-				if (!GakuMotion::host::active || !GakuMotion::host::api.queryService) return false;
-				GkScreenshotServiceV1 candidate{};
-				if (GakuMotion::host::Query("screenshotmanager.capture/v1", candidate) != GAKU_OK) return false;
-				if (!candidate.getCapabilities || !candidate.captureFrameImmediate) return false;
-				g_screenshotSvc = candidate;
-				g_screenshotSvcResolved = true;
-			}
-			out = g_screenshotSvc;
-			return true;
-		}
-	} // namespace
 
 	GakuMotion::webpanel::ScreenshotCapabilitiesView WebPanelGetScreenshotCapabilities()
 	{
 		GakuMotion::webpanel::ScreenshotCapabilitiesView view;
-		GkScreenshotServiceV1 svc{};
+		GakuScreenshotServiceV1 svc{};
 		if (!ResolveScreenshotService(svc))
 		{
 			view.available = false;
 			view.notice = "未检测到 ScreenshotManager 联动服务";
 			return view;
 		}
-		GkScreenshotCapabilitiesV1 caps{};
-		caps.abiVersion = 1u;
+		GakuScreenshotCapabilitiesV1 caps{};
+		caps.abiVersion = GAKU_SCREENSHOT_VERSION;
 		caps.structSize = sizeof(caps);
 		if (svc.getCapabilities(svc.context, &caps) != GAKU_OK)
 		{
@@ -122,7 +58,7 @@
 		};
 
 		auto executeOnMainThread = [](CaptureJob& job) {
-			GkScreenshotServiceV1 svc{};
+			GakuScreenshotServiceV1 svc{};
 			if (!ResolveScreenshotService(svc))
 			{
 				std::lock_guard<std::mutex> lock(job.mtx);
@@ -131,8 +67,8 @@
 				job.cv.notify_one();
 				return;
 			}
-			GkScreenshotCapabilitiesV1 caps{};
-			caps.abiVersion = 1u;
+			GakuScreenshotCapabilitiesV1 caps{};
+			caps.abiVersion = GAKU_SCREENSHOT_VERSION;
 			caps.structSize = sizeof(caps);
 			if (svc.getCapabilities(svc.context, &caps) != GAKU_OK)
 			{
@@ -176,20 +112,20 @@
 				}
 			}
 
-			GkScreenshotFrameRequestV1 req{};
-			req.abiVersion = 1u;
+			GakuScreenshotFrameRequestV1 req{};
+			req.abiVersion = GAKU_SCREENSHOT_VERSION;
 			req.structSize = sizeof(req);
 			req.width = reqW;
 			req.height = reqH;
-			req.pixelFormat = 1u; // GAKU_PIXEL_BGRA8_SRGB_TOPDOWN
-			req.alphaMode = 2u;   // GAKU_SCREENSHOT_ALPHA_OPAQUE
+			req.pixelFormat = GAKU_PIXEL_BGRA8_SRGB_TOPDOWN;
+			req.alphaMode = GAKU_SCREENSHOT_ALPHA_OPAQUE;
 
 			const size_t initialBytes = (reqW > 0 && reqH > 0)
 				? static_cast<size_t>(reqW) * reqH * 4u
 				: static_cast<size_t>(1920u) * 1080u * 4u;
 			std::vector<uint8_t> pixels(initialBytes);
-			GkScreenshotFrameInfoV1 info{};
-			info.abiVersion = 1u;
+			GakuScreenshotFrameInfoV1 info{};
+			info.abiVersion = GAKU_SCREENSHOT_VERSION;
 			info.structSize = sizeof(info);
 			char errBuf[256]{};
 			GakuStatus st = svc.captureFrameImmediate(
@@ -279,113 +215,4 @@
 		out.width = job->width;
 		out.height = job->height;
 		return out;
-	}
-
-	GakuMotion::webpanel::AudioEffectState WebPanelGetAudioEffectsState()
-	{
-		GakuMotion::webpanel::AudioEffectState st;
-		st.available = g_audioPlugin.Available();
-		st.activeId = g_audioPlugin.ActivePresetId();
-		for (const auto& p : g_audioPlugin.Presets())
-		{
-			st.presets.push_back({ p.id, p.name, p.category, p.description });
-		}
-		return st;
-	}
-
-	bool WebPanelSetAudioEffectPreset(const std::string& presetId, std::string& error)
-	{
-		return g_audioPlugin.SetActivePreset(presetId, &error);
-	}
-
-	GakuMotion::webpanel::HostHooks MakeWebPanelHooks()
-	{
-		GakuMotion::webpanel::HostHooks hooks;
-		hooks.assetsDirs = WebPanelAssetsDirs;
-		hooks.openLibraryFolder = WebPanelOpenLibraryFolder;
-		hooks.beginWebFileDialog = WebPanelBeginFileDialog;
-		hooks.releaseFileDialog = ReleasePendingFileDialog;
-		hooks.dropSetTarget = WebPanelDropSetTarget;
-		hooks.dropPeek = WebPanelDropPeek;
-		hooks.dropConsume = WebPanelDropConsume;
-		hooks.appearance = WebPanelAppearance;
-		hooks.probeAudio = WebPanelProbeAudio;
-		hooks.getTrackCoverDataUri = WebPanelGetTrackCoverDataUri;
-		hooks.queryTrackCoverAsync = [](const std::string& key, const std::string& trackDirUtf8,
-										std::string& outDataUri, bool& outPending) -> bool {
-			return g_trackCoverCache.QueryOrEnqueue(key, trackDirUtf8, outDataUri, outPending);
-		};
-		hooks.drainReadyCovers = [](size_t maxCount) -> std::vector<GakuMotion::webpanel::AsyncTrackCoverResult> {
-			const auto ready = g_trackCoverCache.DrainCompleted(maxCount);
-			std::vector<GakuMotion::webpanel::AsyncTrackCoverResult> out;
-			out.reserve(ready.size());
-			for (const auto& item : ready)
-			{
-				GakuMotion::webpanel::AsyncTrackCoverResult entry;
-				entry.key = item.key;
-				entry.hasCover = item.hasCover;
-				entry.coverDataUri = item.coverDataUri;
-				out.push_back(std::move(entry));
-			}
-			return out;
-		};
-		hooks.invalidateTrackCover = [](const std::string& key) {
-			if (key.empty()) g_trackCoverCache.InvalidateAll();
-			else g_trackCoverCache.Invalidate(key);
-		};
-		hooks.readImagePreviewDataUri = WebPanelReadImagePreviewDataUri;
-		hooks.getActorPortraitDataUri = [](const std::string& normCharCode, std::string& outDataUri, bool& outCached) -> bool {
-			return g_portraitCache.QueryOrEnqueue(normCharCode, outDataUri, outCached);
-		};
-		hooks.getScreenshotCapabilities = WebPanelGetScreenshotCapabilities;
-		hooks.captureScreenshot = WebPanelCaptureScreenshot;
-		hooks.getAudioEffectsState = WebPanelGetAudioEffectsState;
-		hooks.setAudioEffectPreset = WebPanelSetAudioEffectPreset;
-		hooks.pluginVersion = "0.2.0-beta.1";
-		return hooks;
-	}
-
-	GakuStatus WebPanelGetAssets(void* context, GakuWebPanelAssetsV1* output)
-	{
-		auto* bridge = static_cast<GakuMotion::webpanel::Bridge*>(context);
-		if (!bridge) return GAKU_E_UNAVAILABLE;
-		try { return bridge->GetAssets(output); }
-		catch (...) { return GAKU_E_INTERNAL; }
-	}
-	void WebPanelOnShow(void* context)
-	{
-		if (auto* bridge = static_cast<GakuMotion::webpanel::Bridge*>(context)) bridge->OnShow();
-	}
-	void WebPanelOnHide(void* context)
-	{
-		if (auto* bridge = static_cast<GakuMotion::webpanel::Bridge*>(context)) bridge->OnHide();
-	}
-	void WebPanelOnUiTick(void* context)
-	{
-		if (auto* bridge = static_cast<GakuMotion::webpanel::Bridge*>(context)) bridge->OnUiTick();
-	}
-	void WebPanelSetEventSink(void* context, GakuWebPanelEventSink sink, void* userData)
-	{
-		if (auto* bridge = static_cast<GakuMotion::webpanel::Bridge*>(context)) bridge->SetEventSink(sink, userData);
-	}
-	GakuStatus WebPanelHandleMessage(void* context, const char* requestJson,
-		uint32_t responseCapacity, char* responseJson, uint32_t* requiredBytes)
-	{
-		auto* bridge = static_cast<GakuMotion::webpanel::Bridge*>(context);
-		if (!bridge) return GAKU_E_UNAVAILABLE;
-		return bridge->HandleMessage(requestJson, responseCapacity, responseJson, requiredBytes);
-	}
-	void WebPanelOnShutdown(void* context)
-	{
-		if (auto* bridge = static_cast<GakuMotion::webpanel::Bridge*>(context)) bridge->OnShutdown();
-	}
-
-	GakuStatus PublishWebPanelApi()
-	{
-		if (!g_webPanelBridge) return GAKU_E_UNAVAILABLE;
-		const GakuWebPanelServiceV1 service{GAKU_WEB_PANEL_VERSION, sizeof(service), g_webPanelBridge,
-			WebPanelGetAssets, WebPanelOnShow, WebPanelOnHide, WebPanelOnUiTick,
-			WebPanelSetEventSink, WebPanelHandleMessage, WebPanelOnShutdown};
-		return GakuMotion::host::api.registerService(GakuMotion::host::api.hostContext,
-			"gakumotion" GAKU_WEB_PANEL_SERVICE_SUFFIX, sizeof(service), &service);
 	}

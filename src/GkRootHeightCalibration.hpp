@@ -4,6 +4,7 @@
 #include <array>
 #include <algorithm>
 #include <filesystem>
+#include <optional>
 
 namespace GakuMotion
 {
@@ -115,10 +116,10 @@ namespace GakuMotion
 			return true;
 		}
 
-		float Match(const std::array<Vector3, 21>& offsets,
-		            const std::array<bool, 21>& present) const
+		std::optional<float> Match(const std::array<Vector3, 21>& offsets,
+		                           const std::array<bool, 21>& present) const
 		{
-			if (!enabled) return 0;
+			if (!enabled) return std::nullopt;
 			for (int hid : RigIds)
 			{
 				const auto& a = offsets[hid];
@@ -126,7 +127,7 @@ namespace GakuMotion
 				// Recorder positions have six decimal places (metres).
 				if (!present[hid] || !std::isfinite(a.x) || !std::isfinite(a.y) || !std::isfinite(a.z) ||
 					std::fabs(a.x - b.x) > 2e-6f || std::fabs(a.y - b.y) > 2e-6f || std::fabs(a.z - b.z) > 2e-6f)
-					return 0;
+					return std::nullopt;
 			}
 			return offset;
 		}

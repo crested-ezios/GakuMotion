@@ -77,6 +77,7 @@ namespace GakuMotion
 		std::string stage;
 		std::string statusText;
 		std::string errorDetail;
+		std::string importedDirectory, importedKey;
 	};
 
 	inline int FindPlaylistIndex(const std::vector<MotionEntry>& entries, const std::string& key)

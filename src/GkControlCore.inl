@@ -1,4 +1,4 @@
-﻿// Included inside Core. All state access is guarded by stateMutex; mutations
+// Included inside Core. All state access is guarded by stateMutex; mutations
 // below are called only by the existing admitted Unity actor command drain.
 		void SyncControlSession()
 		{
@@ -23,8 +23,9 @@
 			if (!active)
 			{
 				controlRequests.CancelPending();
+				controlV1Requests.CancelPending();
 				std::lock_guard<std::mutex> queueLock(guiCommandMutex);
-				std::erase_if(guiCommands, [](const GuiCommand& command) { return command.action == GuiAction::Control; });
+				std::erase_if(guiCommands, [](const GuiCommand& command) { return command.action == GuiAction::Control || command.action == GuiAction::ControlV1; });
 			}
 		}
 
@@ -86,7 +87,7 @@
 			if (ControlReady())
 			{
 				caps.availableMask = AllCommandsMask;
-				if (formation.active) caps.availableMask &= ~(Mask(CommandKind::Load) | Mask(CommandKind::Offset));
+				if (ensemble.HasActiveFollowers()) caps.availableMask &= ~(Mask(CommandKind::Load) | Mask(CommandKind::Offset));
 				if (!player.clip.total_frames)
 					caps.availableMask &= ~(Mask(CommandKind::Play) | Mask(CommandKind::Pause) |
 						Mask(CommandKind::Seek) | Mask(CommandKind::Speed));
@@ -123,7 +124,7 @@
 			using namespace control_v0;
 			SyncControlSession();
 			if (!controlActive) return Error::Unavailable;
-			if (formation.active && (command.kind == CommandKind::Load || command.kind == CommandKind::Offset)) return Error::Unsupported;
+			if (ensemble.HasActiveFollowers() && (command.kind == CommandKind::Load || command.kind == CommandKind::Offset)) return Error::Unsupported;
 			if (command.session != controlSession) return Error::StaleSession;
 			if (command.motionGeneration != loadedMotionGeneration) return Error::StaleMotion;
 			if (captureSuspended || !InjectionAllowed()) return Error::Protected;
@@ -218,8 +219,12 @@
 					if (camera.captureRestorePending || !stageManager.suspensionRestored) return Error::Failed;
 				}
 				break;
-			case CommandKind::Seek: player.Seek(command.value); break;
-			case CommandKind::Speed: player.SetPlaybackSpeed(command.value); break;
+			case CommandKind::Seek:
+				player.Seek(command.value);
+				break;
+			case CommandKind::Speed:
+				player.SetPlaybackSpeed(command.value);
+				break;
 			case CommandKind::Offset:
 				if (!player.controller.SetInitialPositionOffset({command.offset.x, command.offset.y, command.offset.z}))
 					return Error::InvalidArgument;
@@ -265,6 +270,14 @@
 			std::lock_guard<std::mutex> queueLock(guiCommandMutex);
 			for (auto it = guiCommands.begin(); it != guiCommands.end();)
 			{
+				if (it->action == GuiAction::ControlV1)
+				{
+					const auto checked = CheckControlV1(it->controlV1Command);
+					if (checked == control_v1::Error::Ok) { ++it; continue; }
+					controlV1Requests.Complete(it->controlV1Ticket, checked);
+					it = guiCommands.erase(it);
+					continue;
+				}
 				if (it->action != GuiAction::Control) { ++it; continue; }
 				const auto checked = CheckControl(it->controlCommand);
 				if (checked == control_v0::Error::Ok) { ++it; continue; }

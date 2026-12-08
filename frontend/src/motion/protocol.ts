@@ -9,6 +9,7 @@ export type { RequestOptions }
 
 export type * from './protocol/coreTypes'
 export type * from './protocol/phase2Types'
+export type * from './protocol/forkTypes'
 export type * from './protocol/rpc'
 export * from './protocol/defaults'
 export * from './protocol/bones'

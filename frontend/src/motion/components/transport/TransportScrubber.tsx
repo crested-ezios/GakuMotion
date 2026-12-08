@@ -2,7 +2,8 @@ import * as React from 'react'
 import { Slider as BaseSlider } from '@base-ui/react/slider'
 import { RiAlertFill } from '@remixicon/react'
 import { cn } from '@/lib/utils'
-import { motionStore, useMotionStore } from '../../store'
+import { t } from '../../i18n'
+import { motionStore, useMotionLanguage, useMotionStore } from '../../store'
 import { formatTransportTime, framePosition } from '../../time'
 
 export function TransportScrubber({
@@ -16,6 +17,7 @@ export function TransportScrubber({
   sourceMissing,
   navigationError,
   precisionOpen,
+  precisionJumpOpen = false,
 }: {
   hasClip: boolean
   duration: number
@@ -27,10 +29,12 @@ export function TransportScrubber({
   sourceMissing: boolean
   navigationError: string | null
   precisionOpen: boolean
+  precisionJumpOpen?: boolean
 }) {
   const playerTime = useMotionStore((state) => state.player.time)
   const scrubActive = useMotionStore((state) => state.scrub.active)
   const scrubValue = useMotionStore((state) => state.scrub.value)
+  const lang = useMotionLanguage()
   const displayTime = scrubActive ? scrubValue : playerTime
   const [hoverInfo, setHoverInfo] = React.useState<{ ratio: number; seconds: number } | null>(null)
 
@@ -51,7 +55,7 @@ export function TransportScrubber({
         onPointerLeave={() => setHoverInfo(null)}
       >
         <BaseSlider.Root
-          aria-label="播放进度"
+          aria-label={t(lang, 'transport.scrubberAria')}
           className="relative flex h-full w-full touch-none select-none items-center data-[disabled]:cursor-not-allowed data-[disabled]:opacity-55"
           min={0}
           max={duration > 0 ? duration : 1}
@@ -72,7 +76,7 @@ export function TransportScrubber({
             <BaseSlider.Track className="relative h-[2px] w-full grow overflow-hidden bg-border transition-[height] duration-150 group-hover:h-[4px]">
               <BaseSlider.Indicator className="absolute h-full bg-primary transition-colors" />
               <BaseSlider.Thumb
-                aria-label="播放进度"
+                aria-label={t(lang, 'transport.scrubberAria')}
                 inputRef={(el) => {
                   if (!el) return
                   if (!scrubEnabled) el.setAttribute('data-disabled', '')
@@ -95,24 +99,24 @@ export function TransportScrubber({
             className="pointer-events-none absolute -top-8 z-40 -translate-x-1/2 whitespace-nowrap rounded-md border bg-popover px-2.5 py-0.5 text-xs font-medium tabular-nums text-popover-foreground shadow-md"
             style={{ left: `${Math.min(Math.max(hoverInfo.ratio * 100, 5), 95)}%` }}
           >
-            {formatTransportTime(hoverInfo.seconds)} / {formatTransportTime(duration)} · 帧{' '}
+            {formatTransportTime(hoverInfo.seconds)} / {formatTransportTime(duration)} · {t(lang, 'transport.frameShort')}{' '}
             {Math.floor(framePosition(hoverInfo.seconds, fps, totalFrames))}
           </div>
         )}
       </div>
 
       {/* Inline diagnostic strip when critical notices/errors are present */}
-      {(actionError || showSourceNotice || (navigationError && !precisionOpen)) && (
+      {(actionError || showSourceNotice || (navigationError && !precisionOpen && !precisionJumpOpen)) && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-border/60 bg-muted/40 px-5 py-1.5 text-xs">
           {showSourceNotice && (
             <span className="flex items-center gap-1 text-warning">
               <RiAlertFill className="size-3.5 shrink-0" />
               {sourceMissing
-                ? '曲目源文件已移除：请先恢复文件，再到曲库重新加载当前曲目。'
-                : '曲目文件已更新：请到曲库重新加载当前曲目；音乐更新后需要重新加载才能开播。'}
+                ? t(lang, 'transport.sourceRemovedNotice')
+                : t(lang, 'transport.sourceUpdatedNotice')}
             </span>
           )}
-          {navigationError && !precisionOpen && (
+          {navigationError && !precisionOpen && !precisionJumpOpen && (
             <span className="text-destructive" role="alert" data-testid="transport-navigation-error">
               {navigationError}
             </span>
@@ -125,7 +129,7 @@ export function TransportScrubber({
                 onClick={() => motionStore.clearActionError()}
                 className="text-xs underline underline-offset-2"
               >
-                忽略
+                {t(lang, 'app.dismiss')}
               </button>
             </span>
           )}

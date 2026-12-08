@@ -19,18 +19,12 @@ import {
 import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { cn } from '@/lib/utils'
+import { libraryFilterLabel, t } from '../../i18n'
 import type { LibraryEntry, LibraryState, LoadedState } from '../../protocol'
-import { motionStore, type LibraryFilter, type LibrarySort } from '../../store'
+import { motionStore, useMotionLanguage, type LibraryFilter, type LibrarySort } from '../../store'
 import { PendingBadge } from '../../components/Unsupported'
 
-const FILTER_OPTIONS: ReadonlyArray<{ value: LibraryFilter; label: string }> = [
-  { value: 'all', label: '全部曲目' },
-  { value: 'group', label: '团曲' },
-  { value: 'camera', label: '含镜头' },
-  { value: 'audio', label: '含音乐' },
-  { value: 'facial', label: '含表情' },
-  { value: 'motionOnly', label: '纯动作' },
-]
+const FILTER_VALUES: readonly LibraryFilter[] = ['all', 'group', 'camera', 'audio', 'facial', 'motionOnly']
 
 export function filterAndSortEntries(
   entries: LibraryEntry[],
@@ -84,6 +78,7 @@ export function LibraryToolbar({
   busy: boolean
   supports: (method: string) => boolean
 }) {
+  const lang = useMotionLanguage()
   const [moreMenuOpen, setMoreMenuOpen] = React.useState(false)
 
   return (
@@ -91,12 +86,12 @@ export function LibraryToolbar({
       {/* Header Strip: Single primary CTA + icon overflow menu */}
       <div className="flex flex-wrap items-center justify-between gap-2.5" onClick={(event) => event.stopPropagation()}>
         <div className="flex items-baseline gap-2.5">
-          <h1 className="text-title font-semibold tracking-tight text-foreground">演出曲库</h1>
+          <h1 className="text-title font-semibold tracking-tight text-foreground">{t(lang, 'library.title')}</h1>
           <span
             className="rounded-[4px] bg-muted/70 px-2 py-0.5 text-xs tabular-nums text-muted-foreground"
             data-testid="library-count"
           >
-            显示 {visibleCount} / {library.entries.length} 个曲目
+            {t(lang, 'library.count', { visible: visibleCount, total: library.entries.length })}
           </span>
         </div>
 
@@ -109,7 +104,7 @@ export function LibraryToolbar({
             onClick={() => void motionStore.openImportNew([])}
           >
             <RiAddFill className="size-4" />
-            添加到曲库
+            {t(lang, 'library.add')}
           </Button>
 
           <Popover open={moreMenuOpen} onOpenChange={setMoreMenuOpen}>
@@ -120,8 +115,8 @@ export function LibraryToolbar({
                   variant="secondary"
                   size="icon"
                   className="size-[var(--gaku-control-height,34px)]"
-                  aria-label="更多曲库操作"
-                  title="刷新、文件夹与重载"
+                  aria-label={t(lang, 'library.moreAria')}
+                  title={t(lang, 'library.moreTitle')}
                 >
                   <RiMoreFill className="size-4" />
                 </Button>
@@ -138,7 +133,7 @@ export function LibraryToolbar({
                 className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-sm text-foreground transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-45"
               >
                 <RiRefreshFill className={cn('size-3.5 text-muted-foreground', library.refreshing && 'animate-spin')} />
-                <span>{library.refreshing ? '正在刷新...' : '刷新曲库'}</span>
+                <span>{library.refreshing ? t(lang, 'library.refreshing') : t(lang, 'library.refresh')}</span>
               </button>
               <button
                 type="button"
@@ -150,7 +145,7 @@ export function LibraryToolbar({
                 className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-sm text-foreground transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-45"
               >
                 <RiFolderOpenFill className="size-3.5 text-muted-foreground" />
-                <span>打开曲库文件夹</span>
+                <span>{t(lang, 'library.openFolder')}</span>
               </button>
               <button
                 type="button"
@@ -162,7 +157,7 @@ export function LibraryToolbar({
                 className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-sm text-foreground transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-45"
               >
                 <RiRefreshFill className="size-3.5 text-muted-foreground" />
-                <span>重新加载当前曲目</span>
+                <span>{t(lang, 'library.reloadCurrent')}</span>
               </button>
             </PopoverContent>
           </Popover>
@@ -186,7 +181,7 @@ export function LibraryToolbar({
             <p
               className={cn(
                 'rounded-md border px-2.5 py-1.5 text-xs',
-                /失败|错误/.test(playlistNotice)
+                /失败|错误|failed|error/i.test(playlistNotice)
                   ? 'border-destructive/40 bg-destructive/10 text-destructive'
                   : 'border-primary/30 bg-primary/10 text-primary',
               )}
@@ -196,12 +191,12 @@ export function LibraryToolbar({
           )}
           {loaded.sourceMissing && (
             <p className="rounded-md border border-warning/40 bg-warning/10 px-2.5 py-1.5 text-xs text-warning">
-              当前表演的源文件已移除；已加载内容保留，无法重新加载。
+              {t(lang, 'library.sourceMissingWarn')}
             </p>
           )}
           {!loaded.sourceMissing && loaded.sourceChanged && (
             <p className="rounded-md border border-warning/40 bg-warning/10 px-2.5 py-1.5 text-xs text-warning">
-              当前曲目的文件已更新，待重新加载。
+              {t(lang, 'library.sourceChangedWarn')}
             </p>
           )}
         </div>
@@ -212,9 +207,10 @@ export function LibraryToolbar({
         <div className="relative min-w-[220px] flex-1 sm:max-w-[280px]">
           <RiSearchLine className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
-            className="h-[var(--gaku-control-height,34px)] rounded-full pl-9 pr-14 text-sm"
-            placeholder="搜索..."
-            aria-label="搜索曲目"
+            data-testid="library-search-input"
+            className="h-[var(--gaku-control-height,34px)] rounded-md pl-9 pr-14 text-sm"
+            placeholder={t(lang, 'library.searchPlaceholder')}
+            aria-label={t(lang, 'library.searchAria')}
             value={search}
             onChange={(event) => motionStore.setLibrarySearch(event.target.value)}
           />
@@ -226,7 +222,7 @@ export function LibraryToolbar({
               className="absolute right-1.5 top-1/2 h-6 -translate-y-1/2 px-2 text-xs"
               onClick={() => motionStore.setLibrarySearch('')}
             >
-              清空
+              {t(lang, 'app.clear')}
             </Button>
           )}
         </div>
@@ -242,8 +238,7 @@ export function LibraryToolbar({
                   'relative size-[var(--gaku-control-height,34px)]',
                   filter !== 'all' ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
                 )}
-                aria-label="轨道筛选"
-                title="轨道筛选"
+                aria-label={t(lang, 'library.filterAria')}
               >
                 <RiFilter2Fill className="size-4" />
                 {filter !== 'all' && (
@@ -253,17 +248,17 @@ export function LibraryToolbar({
             }
           />
           <DropdownMenuContent align="end">
-            <DropdownMenuLabel>按轨道筛选</DropdownMenuLabel>
+            <DropdownMenuLabel>{t(lang, 'library.filterLabel')}</DropdownMenuLabel>
             <DropdownMenuSeparator />
-            {FILTER_OPTIONS.map((opt) => (
+            {FILTER_VALUES.map((value) => (
               <DropdownMenuCheckboxItem
-                key={opt.value}
-                checked={filter === opt.value}
+                key={value}
+                checked={filter === value}
                 onCheckedChange={() =>
-                  motionStore.setLibraryFilter(filter === opt.value && opt.value !== 'all' ? 'all' : opt.value)
+                  motionStore.setLibraryFilter(filter === value && value !== 'all' ? 'all' : value)
                 }
               >
-                {opt.label}
+                {libraryFilterLabel(lang, value)}
               </DropdownMenuCheckboxItem>
             ))}
           </DropdownMenuContent>

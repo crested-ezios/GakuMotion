@@ -507,4 +507,32 @@ static void TestWaistSupportIntegration()
 	discarded.RestoreMute();
 	Check(staleCalls == 0 && writes.empty() && discarded.bindings.empty() && !discarded.currentBinding.actor,
 	      "scene discard drops tokens and snapshots without reads, restores, or stale writes");
+
+	IdolController native;
+	Wire(native, clip);
+	native.fnHasNativeQuartzOutput = [](const IdolBoneBinding&) { return true; };
+	native.fnHasQuartzDriver = [](void*) { return true; };
+	Apply(native, clip);
+	Check(WritesTo(&nodes[1]) != 0 && WritesTo(&nodes[6]) == 0 && WritesTo(&nodes[10]) == 0 &&
+	      WritesTo(&nodes[15]) == 0, "a confirmed native job owns helpers while the main pose is still sampled");
+	native.fnHasNativeQuartzOutput = [](const IdolBoneBinding&) { return false; };
+	writes.clear();
+	Apply(native, clip);
+	Check(WritesTo(&nodes[6]) == 2 && WritesTo(&nodes[10]) == 2 && WritesTo(&nodes[15]) != 0,
+	      "a missing native confirmation resumes arm and waist fallback immediately");
+	native.fnSolveNativeWaist = [](const WaistSupportChain&, const Vector3& waist, const Quaternion&,
+	                             const Vector3&, Quaternion& rotation, Vector3& position)
+	{
+		rotation = Quaternion::Identity();
+		position = waist;
+		return true;
+	};
+	writes.clear();
+	Apply(native, clip);
+	std::string leftWaistWrites;
+	for (const auto& write : writes)
+		if (write.node == &nodes[6]) leftWaistWrites += write.kind;
+	Check(Near(nodes[6].position, {}) && Near(nodes[10].position, {}) && WritesTo(&nodes[6]) == 2 &&
+	      WritesTo(&nodes[10]) == 2 && leftWaistWrites == "RW",
+	      "native waist results are applied in order as local rotation and world position");
 }

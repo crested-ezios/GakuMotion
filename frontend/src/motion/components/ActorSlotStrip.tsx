@@ -2,13 +2,15 @@ import * as React from 'react'
 import { RiAddLine, RiArrowLeftSLine, RiArrowRightSLine, RiUser3Line } from '@remixicon/react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
-import { motionStore, useMotionStore } from '../store'
+import { t } from '../i18n'
+import { motionStore, useMotionLanguage, useMotionStore } from '../store'
 
 const CARD_WIDTH_PX = 136
 const CARD_GAP_PX = 8
 const CARD_STEP_PX = CARD_WIDTH_PX + CARD_GAP_PX
 
 export function ActorSlotStrip() {
+  const lang = useMotionLanguage()
   const formation = useMotionStore((state) => state.formation)
   const portraitCache = useMotionStore((state) => state.portraitCache)
   const capabilities = useMotionStore((state) => state.capabilities)
@@ -232,9 +234,8 @@ export function ActorSlotStrip() {
         type="button"
         variant="outline"
         size="icon"
-        className="size-9 shrink-0 rounded-full"
-        aria-label="上一槽位"
-        title="向左查看槽位"
+        className="size-9 shrink-0 rounded-md"
+        aria-label={t(lang, 'motion.prevSlotAria')}
         disabled={prevDisabled}
         onClick={() => setWindowStart((prev) => Math.max(0, prev - 1))}
       >
@@ -254,8 +255,8 @@ export function ActorSlotStrip() {
             const selected = slot.slotIndex === formation.selectedSlotIndex
             const charKey = slot.character.trim().toLowerCase()
             const portraitUri = charKey ? portraitCache[charKey] ?? null : null
-            const actorName = slot.shortName || slot.displayName || (slot.character ? slot.character : '未命名角色')
-            const slotTitle = `${slot.slotIndex + 1}号位`
+            const actorName = slot.shortName || slot.displayName || (slot.character ? slot.character : t(lang, 'app.unnamedActor'))
+            const slotTitle = t(lang, 'import.slotName', { slot: slot.slotIndex + 1 })
             const isDragging = draggingSlot === slot.slotIndex
             const isDragTarget = dragOverSlot === slot.slotIndex && draggingSlot !== slot.slotIndex
 
@@ -269,7 +270,7 @@ export function ActorSlotStrip() {
                 role="button"
                 tabIndex={0}
                 aria-pressed={selected}
-                aria-label={`${slotTitle} ${slot.occupied ? actorName : '空槽位'}`}
+                aria-label={`${slotTitle} ${slot.occupied ? actorName : t(lang, 'app.emptySlot')}`}
                 data-testid={`actor-slot-card-${slot.slotIndex}`}
                 data-slot-index={slot.slotIndex}
                 onPointerDown={(event) => startCardPointerDrag(event, slot.slotIndex, slot.occupied)}
@@ -300,7 +301,7 @@ export function ActorSlotStrip() {
                   selected
                     ? 'border-primary ring-2 ring-primary/30 shadow-sm'
                     : slot.isOverflow
-                      ? 'border-amber-500/60 hover:border-amber-500'
+                      ? 'border-warning/60 hover:border-warning'
                       : 'border-border hover:border-primary/50',
                   isDragging && 'opacity-50 scale-[0.98]',
                   isDragTarget && 'ring-2 ring-primary/60 bg-primary/5',
@@ -317,8 +318,8 @@ export function ActorSlotStrip() {
                     {slotTitle}
                   </span>
                   {slot.isOverflow && (
-                    <span className="rounded bg-amber-500/15 px-1 py-0.5 text-micro font-medium leading-none text-amber-600 dark:text-amber-300">
-                      溢出
+                    <span className="rounded bg-warning/10 px-1 py-0.5 text-micro font-medium leading-none text-warning">
+                      {t(lang, 'motion.overflow')}
                     </span>
                   )}
                 </div>
@@ -343,7 +344,7 @@ export function ActorSlotStrip() {
                   ) : (
                     <div className="flex flex-col items-center justify-center gap-1 text-muted-foreground/75">
                       <RiAddLine className="size-7" />
-                      <span className="text-micro">空槽位</span>
+                      <span className="text-micro">{t(lang, 'app.emptySlot')}</span>
                     </div>
                   )}
                 </div>
@@ -351,7 +352,7 @@ export function ActorSlotStrip() {
                 {/* Character name footer */}
                 <div className="border-t border-border/40 bg-card/90 px-2 py-1.5 text-center">
                   <span className="block truncate text-xs font-medium text-foreground">
-                    {slot.occupied ? actorName : '等待角色'}
+                    {slot.occupied ? actorName : t(lang, 'app.waitingActor')}
                   </span>
                 </div>
               </div>
@@ -364,9 +365,8 @@ export function ActorSlotStrip() {
         type="button"
         variant="outline"
         size="icon"
-        className="size-9 shrink-0 rounded-full"
-        aria-label="下一槽位"
-        title="向右查看槽位"
+        className="size-9 shrink-0 rounded-md"
+        aria-label={t(lang, 'motion.nextSlotAria')}
         disabled={nextDisabled}
         onClick={() => setWindowStart((prev) => Math.min(maxStart, prev + 1))}
       >

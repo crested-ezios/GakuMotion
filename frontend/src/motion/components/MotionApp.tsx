@@ -17,7 +17,9 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { TooltipProvider } from '@/components/ui/tooltip'
-import { motionStore, useMotionStore } from '../store'
+import { t, UI_LANGUAGE_LABELS } from '../i18n'
+import type { UiLanguage } from '../protocol'
+import { motionStore, useMotionLanguage, useMotionStore } from '../store'
 import { getMotionBridge, MotionMockBridgeClient, setMotionBridge } from '../bridge'
 import { useMotionAppearanceEffect, useMotionKeyboardShortcuts, useMotionTextInputBridge } from '../hooks'
 import { DropOverlay } from './DropOverlay'
@@ -30,16 +32,18 @@ import { TransportBar } from './TransportBar'
 import { LibraryPage } from '../pages/LibraryPage'
 import { MotionPage } from '../pages/MotionPage'
 import { CameraPage } from '../pages/CameraPage'
+import { LiveControls, useForkWorkspace } from './ForkWorkspace'
+import { ExternalStagePage } from '../pages/ExternalStagePage'
 import { StagePage } from '../pages/StagePage'
 import { SettingsPage } from '../pages/SettingsPage'
 import { DeveloperPage } from '../pages/DeveloperPage'
 
-function MotionBootSkeleton() {
+function MotionBootSkeleton({ lang }: { lang: UiLanguage }) {
   return (
     <div
       data-testid="motion-boot-skeleton"
       aria-busy="true"
-      aria-label="正在连接 GakuMotion"
+      aria-label={t(lang, 'app.connectingAria')}
       className="flex h-full w-full flex-col overflow-hidden bg-background text-foreground"
     >
       {/* Top header skeleton */}
@@ -49,7 +53,7 @@ function MotionBootSkeleton() {
           <div className="h-4 w-28 animate-pulse rounded-full bg-muted/80" />
         </div>
         <div className="flex items-center gap-2">
-          <span className="text-xs text-muted-foreground">正在连接 GakuMotion…</span>
+          <span className="text-xs text-muted-foreground">{t(lang, 'app.connecting')}</span>
           <div className="h-7 w-7 animate-pulse rounded-md bg-muted" />
         </div>
       </div>
@@ -108,9 +112,9 @@ function MotionBootSkeleton() {
   )
 }
 
-function BootScreen({ error, canReconnect }: { error: string | null; canReconnect: boolean }) {
+function BootScreen({ error, canReconnect, lang }: { error: string | null; canReconnect: boolean; lang: UiLanguage }) {
   if (!error) {
-    return <MotionBootSkeleton />
+    return <MotionBootSkeleton lang={lang} />
   }
   return (
     <div className="flex h-full w-full flex-col items-center justify-center gap-4 bg-background p-6 text-muted-foreground">
@@ -119,13 +123,13 @@ function BootScreen({ error, canReconnect }: { error: string | null; canReconnec
           <RiPlugFill className="size-5" />
         </div>
         <div className="space-y-1">
-          <p className="text-base font-medium text-foreground">GakuMotion 原生桥接不可用</p>
+          <p className="text-base font-medium text-foreground">{t(lang, 'app.bridgeUnavailable')}</p>
           <p className="text-xs leading-relaxed text-muted-foreground">{error}</p>
         </div>
         {canReconnect && (
           <Button type="button" variant="outline" size="sm" onClick={() => void motionStore.restart()}>
             <RiRefreshFill className="size-3.5" />
-            重新连接
+            {t(lang, 'app.reconnect')}
           </Button>
         )}
       </div>
@@ -133,17 +137,21 @@ function BootScreen({ error, canReconnect }: { error: string | null; canReconnec
   )
 }
 
-function ActivePage() {
+function ActivePage({ state, command }: ReturnType<typeof useForkWorkspace>) {
   const page = useMotionStore((state) => state.page)
   switch (page) {
     case 'library':
       return <LibraryPage />
     case 'motion':
-      return <MotionPage />
+      return <MotionPage fork={state} forkCommand={command} />
     case 'camera':
-      return <CameraPage />
+      return <CameraPage fork={state} forkCommand={command} />
     case 'stage':
-      return <StagePage />
+      return <StagePage fork={state} forkCommand={command} />
+    case 'external-stage':
+      return state ? <ExternalStagePage fork={state} command={command} /> : <StagePage />
+    case 'live':
+      return state?.observed ? <LiveControls state={state} command={command} /> : <LibraryPage />
     case 'settings':
       return <SettingsPage />
     case 'developer':
@@ -167,7 +175,7 @@ const PREVIEW_THEMES = [
 
 const PREVIEW_SCALES = [0.75, 1, 1.25, 1.5]
 
-function PreviewFontStats({ appearance }: { appearance: { theme: number; uiScale: number } }) {
+function PreviewFontStats({ appearance, lang }: { appearance: { theme: number; uiScale: number }; lang: UiLanguage }) {
   const [stats, setStats] = React.useState({ rootPx: 16, bodyPx: 14, dpr: 1 })
 
   React.useEffect(() => {
@@ -192,16 +200,22 @@ function PreviewFontStats({ appearance }: { appearance: { theme: number; uiScale
       data-testid="preview-font-stats"
       title={`html: ${stats.rootPx.toFixed(1)}px | body: ${stats.bodyPx.toFixed(1)}px | zoom: ${Math.round(appearance.uiScale * 100)}% | DPR: ${stats.dpr.toFixed(2)}`}
     >
-      字号: 根{stats.rootPx.toFixed(0)} / 正文{stats.bodyPx.toFixed(0)}px (等效{effectivePx.toFixed(1)}px)
+      {t(lang, 'preview.fontStats', {
+        root: stats.rootPx.toFixed(0),
+        body: stats.bodyPx.toFixed(0),
+        eff: effectivePx.toFixed(1),
+      })}
     </span>
   )
 }
 
 function PreviewToolbar({
   appearance,
+  language,
   injectionAllowed,
 }: {
   appearance: { theme: number; uiScale: number }
+  language: UiLanguage
   injectionAllowed: boolean
 }) {
   const client = getMotionBridge()
@@ -213,24 +227,24 @@ function PreviewToolbar({
   if (!mock) return null
   return (
     <div className="ml-auto flex flex-wrap items-center gap-2" data-testid="preview-toolbar">
-      <PreviewFontStats appearance={appearance} />
+      <PreviewFontStats appearance={appearance} lang={language} />
       <label className="flex items-center gap-1 text-xs">
-        <span className="text-muted-foreground">主题</span>
+        <span className="text-muted-foreground">{t(language, 'preview.theme')}</span>
         <select
           aria-label="预览主题"
           className="h-6 rounded border bg-background px-1.5 text-xs text-foreground"
           value={appearance.theme}
           onChange={(e) => mock.setAppearance(Number(e.target.value), appearance.uiScale)}
         >
-          {PREVIEW_THEMES.map((t) => (
-            <option key={t.value} value={t.value}>
-              {t.label}
+          {PREVIEW_THEMES.map((item) => (
+            <option key={item.value} value={item.value}>
+              {item.label}
             </option>
           ))}
         </select>
       </label>
       <label className="flex items-center gap-1 text-xs">
-        <span className="text-muted-foreground">缩放</span>
+        <span className="text-muted-foreground">{t(language, 'preview.scale')}</span>
         <select
           aria-label="预览缩放"
           className="h-6 rounded border bg-background px-1.5 text-xs text-foreground"
@@ -245,7 +259,22 @@ function PreviewToolbar({
         </select>
       </label>
       <label className="flex items-center gap-1 text-xs">
-        <span className="text-muted-foreground">能力集</span>
+        <span className="text-muted-foreground">{t(language, 'preview.language')}</span>
+        <select
+          aria-label="预览语言"
+          className="h-6 rounded border bg-background px-1.5 text-xs text-foreground"
+          value={language}
+          onChange={(e) => mock.setLanguage(e.target.value as UiLanguage)}
+        >
+          {(Object.keys(UI_LANGUAGE_LABELS) as UiLanguage[]).map((code) => (
+            <option key={code} value={code}>
+              {UI_LANGUAGE_LABELS[code]}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="flex items-center gap-1 text-xs">
+        <span className="text-muted-foreground">{t(language, 'preview.capabilities')}</span>
         <select
           aria-label="模拟能力集"
           className="h-6 rounded border bg-background px-1.5 text-xs text-foreground"
@@ -257,8 +286,8 @@ function PreviewToolbar({
             void motionStore.resync()
           }}
         >
-          <option value="full">完整预览</option>
-          <option value="phase1">基础降级</option>
+          <option value="full">{t(language, 'preview.capFull')}</option>
+          <option value="phase1">{t(language, 'preview.capPhase1')}</option>
         </select>
       </label>
       <DropdownMenu>
@@ -272,7 +301,7 @@ function PreviewToolbar({
               data-testid="preview-special-modals-trigger"
             >
               <RiWindowFill className="size-3" />
-              特殊弹窗
+              {t(language, 'preview.specialModals')}
             </Button>
           }
         />
@@ -407,7 +436,7 @@ function PreviewToolbar({
         }}
       >
         <RiUploadCloud2Fill className="size-3" />
-        模拟拖入
+        {t(language, 'preview.simulateDrop')}
       </Button>
       <Button
         type="button"
@@ -415,10 +444,10 @@ function PreviewToolbar({
         size="sm"
         className="h-6 px-2 text-xs"
         onClick={() =>
-          mock.setPermission(!injectionAllowed, injectionAllowed ? '独立预览：模拟控制已禁用' : '')
+          mock.setPermission(!injectionAllowed, injectionAllowed ? t(language, 'perm.defaultNotice') : '')
         }
       >
-        {injectionAllowed ? '模拟禁用控制' : '恢复允许控制'}
+        {injectionAllowed ? t(language, 'preview.disableControl') : t(language, 'preview.enableControl')}
       </Button>
       <Button
         type="button"
@@ -433,7 +462,7 @@ function PreviewToolbar({
         }}
       >
         <RiRefreshFill className="size-3" />
-        重置会话
+        {t(language, 'preview.resetSession')}
       </Button>
     </div>
   )
@@ -446,10 +475,12 @@ export default function MotionApp() {
   const bridgeKind = useMotionStore((state) => state.bridgeKind)
   const permission = useMotionStore((state) => state.permission)
   const appearance = useMotionStore((state) => state.appearance)
+  const language = useMotionLanguage()
   const page = useMotionStore((state) => state.page)
   const capabilities = useMotionStore((state) => state.capabilities)
   const textInputSupported = capabilities.includes('shell.setTextInputActive')
   const standalonePreview = isStandalonePreview()
+  const fork = useForkWorkspace(standalonePreview && bridgeKind === 'mock')
   const mainScrollRef = React.useRef<HTMLDivElement>(null)
 
   React.useEffect(() => {
@@ -466,14 +497,14 @@ export default function MotionApp() {
     if (mainScrollRef.current) mainScrollRef.current.scrollTop = 0
   }, [page])
 
-  useMotionAppearanceEffect(appearance)
+  useMotionAppearanceEffect(appearance, language)
   useMotionTextInputBridge(textInputSupported)
   useMotionKeyboardShortcuts(ready && connected)
 
   return (
     <MotionErrorBoundary scope="app" onRestart={() => void motionStore.restart()}>
       {!ready || !connected ? (
-        <BootScreen error={error ?? (ready ? '桥已断开' : null)} canReconnect={ready} />
+        <BootScreen error={error ?? (ready ? t(language, 'app.disconnected') : null)} canReconnect={ready} lang={language} />
       ) : (
         <TooltipProvider delayDuration={250}>
           <div className="relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
@@ -483,12 +514,13 @@ export default function MotionApp() {
                 <AlertDescription className="flex flex-wrap items-center gap-2 text-xs">
                   <span>
                     {standalonePreview
-                      ? 'GakuMotion 独立前端预览模式（Mock Bridge）：数据为本地模拟，不影响游戏与生产构建。'
-                      : '开发 Mock 模式：数据为本地模拟，不代表真实插件行为；未实现功能标记为“待迁移”。'}
+                      ? t(language, 'app.mockBannerPreview')
+                      : t(language, 'app.mockBannerDev')}
                   </span>
                   {standalonePreview && (
                     <PreviewToolbar
                       appearance={appearance ?? { theme: 0, uiScale: 1 }}
+                      language={language}
                       injectionAllowed={permission.injectionAllowed}
                     />
                   )}
@@ -498,9 +530,10 @@ export default function MotionApp() {
             {permission.injectionAllowed ? (
               <>
                 <div className="flex min-h-0 flex-1 overflow-hidden">
-                  <MotionSidebar />
+                  <MotionSidebar externalStage={Boolean(fork.state)} live={fork.state?.observed} />
                   <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
                     <MotionStatusBar />
+                    {fork.error && <p role="alert" className="px-6 text-xs text-destructive">{fork.error}</p>}
                     <div ref={mainScrollRef} className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
                       <MotionErrorBoundary
                         scope="page"
@@ -508,7 +541,7 @@ export default function MotionApp() {
                         onResync={() => void motionStore.resync()}
                         onNavigateLibrary={() => motionStore.setPage('library')}
                       >
-                        <ActivePage />
+                        <ActivePage {...fork} />
                       </MotionErrorBoundary>
                     </div>
                   </main>
@@ -516,7 +549,15 @@ export default function MotionApp() {
                 <TransportBar />
               </>
             ) : (
-              <PermissionGate />
+              <>
+                {fork.state?.observed && (
+                  <section className="shrink-0 space-y-2 p-4">
+                    <LiveControls state={fork.state} command={fork.command} />
+                    {fork.error && <p role="alert" className="text-xs text-destructive">{fork.error}</p>}
+                  </section>
+                )}
+                <PermissionGate />
+              </>
             )}
             <DropOverlay />
             <ImportProgressModal />

@@ -1,3 +1,4 @@
+import { t } from '../../i18n'
 import type { DropPeek } from '../../protocol'
 import { isSupportedImageExtension, isSupportedLibraryFile } from '../../validation'
 import type { SliceBundle, StoreContext } from '../context'
@@ -260,10 +261,11 @@ export function createDialogDropSlice(ctx: StoreContext): SliceBundle<ReturnType
       },
 
       handleDropFiles: (files: string[]): void => {
+        const lang = ctx.getState().language
         if (ctx.getState().coverEditor.open) {
           const imagePath = files.find((file) => isSupportedImageExtension(file))
           if (!imagePath) {
-            ctx.store.setCoverEditorError('仅支持拖入图片文件（.png / .jpg / .jpeg / .webp / .bmp）。')
+            ctx.store.setCoverEditorError(t(lang, 'err.dropUnsupportedImage'))
             return
           }
           void ctx.store.loadCoverPreviewFromPath(imagePath)
@@ -279,10 +281,10 @@ export function createDialogDropSlice(ctx: StoreContext): SliceBundle<ReturnType
           if (!accepted.includes(file)) accepted.push(file)
         }
         if (accepted.length === 0) {
-          ctx.set({ dropNotice: '未找到可添加的文件。请拖入 VMD、GKCamera 或音频文件（.mp3/.flac/.wav/.ogg/.m4a/.aac/.opus）；不支持拖入文件夹。' })
+          ctx.set({ dropNotice: t(lang, 'err.dropNoSupportedFile') })
           return
         }
-        ctx.set({ dropNotice: ignored > 0 ? `已忽略 ${ignored} 个不支持或无法读取的文件。` : '' })
+        ctx.set({ dropNotice: ignored > 0 ? t(lang, 'err.dropIgnored', { count: ignored }) : '' })
         void ctx.store.openImportNew(accepted)
       },
     }

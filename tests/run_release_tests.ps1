@@ -22,7 +22,8 @@ param(
     [string]$KineTextureInclude = '',
     [string]$VisualStudioPath = '',
     [string]$WindowsSdkRoot = '',
-    [string]$OutputRoot = ''
+    [string]$OutputRoot = '',
+    [string]$FixtureRoot = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -78,7 +79,7 @@ $sdkRoot = $null
 foreach ($candidate in @($WindowsSdkRoot, 'D:\Windows Kits\10',
                         "${env:ProgramFiles(x86)}\Windows Kits\10",
                         "${env:ProgramFiles}\Windows Kits\10")) {
-    if ($candidate -and (Test-Path (Join-Path $candidate 'Include'))) { $sdkRoot = $candidate; break }
+    if ($candidate -and (Test-Path -LiteralPath "$candidate\Include")) { $sdkRoot = $candidate; break }
 }
 if (-not $sdkRoot) { throw "No Windows 10/11 SDK found." }
 $sdkVer = Get-ChildItem -Path (Join-Path $sdkRoot 'Include') -Directory -ErrorAction SilentlyContinue |
@@ -127,13 +128,25 @@ Write-Host "=== [1/3] Build and run offline unit tests (MSVC) ===" -ForegroundCo
 if ($LASTEXITCODE -ne 0) { throw "Unit test build failed (exit=$LASTEXITCODE)" }
 Write-Host "  built: $testExe" -ForegroundColor Green
 
-& $testExe $RepoRoot
+if ([string]::IsNullOrWhiteSpace($FixtureRoot)) { $FixtureRoot = $RepoRoot }
+& $testExe $FixtureRoot
 $testExit = $LASTEXITCODE
 if ($testExit -ne 0) {
     Write-Host "Unit tests FAILED (exit=$testExit)" -ForegroundColor Red
     exit $testExit
 }
 Write-Host "  all unit tests passed" -ForegroundColor Green
+
+# Exercise assignment edge cases independently of the Core integration suite.
+$ensembleExe = Join-Path $buildDir 'test_ensemble.exe'
+$ensembleArgs = @('-nologo', '/std:c++20', '/utf-8', '/EHsc', '/MT', '/W4',
+    (Join-Path $PSScriptRoot 'test_ensemble.cpp'),
+    "/Fe:$ensembleExe", "/Fo:$(Join-Path $objDir 'test_ensemble.obj')")
+& $compiler @ensembleArgs
+if ($LASTEXITCODE -ne 0) { throw "Ensemble assignment test build failed (exit=$LASTEXITCODE)" }
+& $ensembleExe
+if ($LASTEXITCODE -ne 0) { throw "Ensemble assignment tests failed (exit=$LASTEXITCODE)" }
+Write-Host "  ensemble assignment and timing checks passed" -ForegroundColor Green
 
 $mikuRunnerExe = Join-Path $buildDir 'miku_fit_runner.exe'
 $mikuRunnerArgs = @('-nologo', '/std:c++20', '/utf-8', '/O2', '/EHsc', '/MT', '/W4',
@@ -145,14 +158,40 @@ if ($LASTEXITCODE -ne 0) { throw "Miku fit JSONL runner build failed (exit=$LAST
 Write-Host "=== [2/3] Stage-load detour forwarding and metadata ===" -ForegroundColor Cyan
 $stageLoadExe = Join-Path $buildDir 'test_stage_load_runtime.exe'
 $stageLoadArgs = @('-nologo', '/std:c++20', '/utf-8', '/EHsc', '/MT', '/W4',
-    "/I$srcDir", "/I$incDir", (Join-Path $PSScriptRoot 'test_stage_load_runtime.cpp'),
+    "/I$srcDir", "/I$incDir", "/I$KineTextureInclude", (Join-Path $PSScriptRoot 'test_stage_load_runtime.cpp'),
     "/Fe:$stageLoadExe", "/Fo:$(Join-Path $objDir 'test_stage_load_runtime.obj')")
 & $compiler @stageLoadArgs
 if ($LASTEXITCODE -ne 0) { throw "Stage-load detour test build failed (exit=$LASTEXITCODE)" }
 & $stageLoadExe
 if ($LASTEXITCODE -ne 0) { throw "Stage-load detour tests failed (exit=$LASTEXITCODE)" }
 
+$stageLightExe = Join-Path $buildDir 'test_stage_lighting.exe'
+$stageLightArgs = @('-nologo', '/std:c++20', '/utf-8', '/EHsc', '/MT', '/W4',
+    "/I$srcDir", "/I$incDir", "/I$KineTextureInclude", (Join-Path $PSScriptRoot 'test_stage_lighting.cpp'),
+    "/Fe:$stageLightExe", "/Fo:$(Join-Path $objDir 'test_stage_lighting.obj')")
+& $compiler @stageLightArgs
+if ($LASTEXITCODE -ne 0) { throw "Stage-lighting contract build failed (exit=$LASTEXITCODE)" }
+& $stageLightExe
+if ($LASTEXITCODE -ne 0) { throw "Stage-lighting contract tests failed (exit=$LASTEXITCODE)" }
+
+$stageLightRuntimeExe = Join-Path $buildDir 'test_stage_lighting_runtime.exe'
+$stageLightRuntimeArgs = @('-nologo', '/std:c++20', '/utf-8', '/EHsc', '/MT', '/W4',
+    "/I$srcDir", "/I$incDir", (Join-Path $PSScriptRoot 'test_stage_lighting_runtime.cpp'),
+    "/Fe:$stageLightRuntimeExe", "/Fo:$(Join-Path $objDir 'test_stage_lighting_runtime.obj')")
+& $compiler @stageLightRuntimeArgs
+if ($LASTEXITCODE -ne 0) { throw "Stage-lighting adapter build failed (exit=$LASTEXITCODE)" }
+& $stageLightRuntimeExe
+if ($LASTEXITCODE -ne 0) { throw "Stage-lighting adapter tests failed (exit=$LASTEXITCODE)" }
+
 Write-Host "=== [3/3] ImGui overlay skeleton syntax check ===" -ForegroundColor Cyan
+foreach ($nativeTest in @('native_live', 'native_live_graph', 'native_live_task', 'native_live_catalog', 'library_tempo')) {
+    $nativeExe = Join-Path $buildDir ('test_' + $nativeTest + '.exe')
+    & $compiler '/nologo' '/std:c++20' '/utf-8' '/EHsc' '/MT' '/W4' "/I$srcDir" "/I$incDir" "/I$KineTextureInclude" `
+        (Join-Path $PSScriptRoot ('test_' + $nativeTest + '.cpp')) "/Fe:$nativeExe" "/Fo:$(Join-Path $objDir ($nativeTest + '.obj'))"
+    if ($LASTEXITCODE -ne 0) { throw ('Native Live contract build failed: ' + $nativeTest) }
+    & $nativeExe
+    if ($LASTEXITCODE -ne 0) { throw ('Native Live contract test failed: ' + $nativeTest) }
+}
 if (Test-Path (Join-Path $ImGuiInclude 'imgui.h')) {
     $syntaxArgs = @('-nologo', '/std:c++20', '/utf-8', '/Zs', '/W3', '/EHsc', '/DGKMOTION_ENABLE_IMGUI',
                     "/I$srcDir", "/I$incDir", "/I$KineTextureInclude", "/I$ImGuiInclude", $syntaxSource)

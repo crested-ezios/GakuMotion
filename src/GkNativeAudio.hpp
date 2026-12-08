@@ -2,9 +2,8 @@
 #include "GkLog.hpp"
 
 // Included in the plugin's private namespace, after ActorGroundShadow.
-// Custom.acf's CategoryName table contains Bgm / Se / Voice. Bgm, Voice, and
-// Se (when enabled in Developer Options, default on) follow performance state;
-// MCI songs are independent.
+// Custom.acf's CategoryName table contains Bgm / Se / Voice. Bgm and
+// Se follow scene switches; Voice follows playback. MCI songs are independent.
 namespace NativeAudio
 {
 	using namespace GakuMotion::bgm;
@@ -45,7 +44,8 @@ namespace NativeAudio
 
 	inline bool MainThread(void*)
 	{
-		return GetCurrentThreadId() == ActorGroundShadow::unityThreadId.load(std::memory_order_acquire);
+		const auto& thread = GakuMotion::host::mainThread;
+        return thread.isMainThread && thread.isMainThread(thread.context);
 	}
 	inline bool ResolveExports()
 	{
@@ -121,23 +121,32 @@ namespace NativeAudio
 	}
 	inline void Sync()
 	{
-		const auto& player = GakuMotion::Core::Instance().player;
+		const auto& core = GakuMotion::Core::Instance();
+		const auto& player = core.player;
 		const bool active = g_motionSceneAllowed && player.clip.total_frames != 0 &&
 			player.state != GakuMotion::PlaybackState::Stopped;
-		// Ownership follows the performance, including preview, pause, scrub,
+		// Voice ownership follows the performance, including preview, pause, scrub,
 		// muted songs and clips without song.wav. Stop/scene loss releases it.
-		const Status bgmStatus = g_bgmLease.Sync(BackendFor(bgm), active, 1);
-		const Status voiceStatus = g_voiceLease.Sync(BackendFor(voice), active, 1);
-		const bool muteSe = active &&
-			GakuMotion::Core::Instance().guiMuteNativeSoundEffects.load(std::memory_order_acquire);
+		bool muteBgm, muteSe;
+		{
+			std::lock_guard<std::mutex> lock(core.stageManager.stageMutex);
+			muteBgm = core.stageManager.settings.muteNativeBgm;
+			muteSe = core.stageManager.settings.muteNativeSoundEffects;
+		}
+		muteBgm = muteBgm && core.InjectionAllowed() && !core.captureSuspended;
+		const Status bgmStatus = g_bgmLease.Sync(BackendFor(bgm), muteBgm, 1);
+		const Status voiceStatus = g_voiceLease.Sync(BackendFor(voice), active && core.InjectionAllowed(), 1);
+		muteSe = muteSe && active && core.InjectionAllowed() && !core.captureSuspended;
 		const Status seStatus = g_seLease.Sync(BackendFor(se), muteSe, 1);
 		static Status previousSe = Status::Idle;
-		if (previousSe != seStatus) GM_DEBUG("[GakuMotion][NativeAudio] Se=%s performance=%d", StatusName(seStatus), muteSe);
+		if (previousSe != seStatus) GM_DEBUG("[GakuMotion][NativeAudio] Se=%s switch=%d", StatusName(seStatus), muteSe);
 		previousSe = seStatus;
 		static Status previousBgm = Status::Idle, previousVoice = Status::Idle;
-		if (previousBgm != bgmStatus || previousVoice != voiceStatus)
-			GM_DEBUG("[GakuMotion][NativeAudio] Bgm=%s Voice=%s performance=%d",
-				StatusName(bgmStatus), StatusName(voiceStatus), active);
+        static bool previousSwitch = false;
+        if (previousBgm != bgmStatus || previousVoice != voiceStatus || previousSwitch != muteBgm)
+            GakuMotion::host::Info("[GakuMotion][NativeAudio] Bgm=%s Voice=%s performance=%d bgm_switch=%d",
+                StatusName(bgmStatus), StatusName(voiceStatus), active, muteBgm);
+        previousSwitch = muteBgm;
 		previousBgm = bgmStatus; previousVoice = voiceStatus;
 	}
 }

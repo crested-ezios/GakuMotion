@@ -1,3 +1,4 @@
+import { t } from '../../i18n'
 import {
   BridgeError,
   IMPORT_SLOT,
@@ -74,7 +75,7 @@ export function createImportFormSlice(
         await helpers.probePaths(files)
         const probeMap = ctx.getState().importForm.probes
         const probes = Object.values(probeMap)
-        const classification = classifyImportFiles(files, probes)
+        const classification = classifyImportFiles(files, probes, ctx.getState().language)
 
         const appendUnique = (list: string[], item: string) => {
           if (!list.includes(item)) list.push(item)
@@ -280,7 +281,7 @@ export function createImportFormSlice(
           }
         } catch (error) {
           if (error instanceof BridgeError && error.code === 'stale_revision') {
-            ctx.set({ actionError: '曲库已变化，请刷新后重试。' })
+            ctx.set({ actionError: t(ctx.getState().language, 'err.staleLibrary') })
           } else {
             ctx.reportActionError(error)
           }
@@ -411,6 +412,7 @@ export function createImportFormSlice(
           (path) => form.probes[path] ?? null,
           state.importProgress?.active === true,
           editMissing,
+          state.language,
         )
       },
 
@@ -428,7 +430,7 @@ export function createImportFormSlice(
         const form = ctx.getState().importForm
         const picks = actions.importFormPicks()
         const request = defaultImportRequest()
-        request.title = form.title.trim() !== '' ? form.title : '未命名演出'
+        request.title = form.title.trim() !== '' ? form.title : t(ctx.getState().language, 'err.importUnnamed')
         request.subtitle = form.subtitle.trim()
         request.fps = form.fps
         request.sourceFps = form.sourceFps
@@ -517,7 +519,7 @@ export function createImportFormSlice(
           ctx.set({
             importForm: {
               ...state.importForm,
-              activeTrackWarning: '当前曲目正在播放，无法替换其资源文件。请停止播放后重试。你的修改尚未丢失。',
+              activeTrackWarning: t(state.language, 'err.importActivePlaying'),
             },
           })
           return
@@ -547,7 +549,7 @@ export function createImportFormSlice(
             awaitingStart: true,
             startTime: now,
             minDisplayUntil: now + 550,
-            displayStatus: '正在启动导入流程...',
+            displayStatus: t(state.language, 'err.importStarting'),
             lastProgress: ctx.getState().importProgress,
           },
           actionError: null,

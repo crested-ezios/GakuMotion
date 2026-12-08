@@ -245,7 +245,18 @@ export interface SoleSnapshot {
   feet: SoleFoot[]
 }
 
+export interface FootGroundingSettings {
+  enabled: boolean
+  diagnostics: boolean
+  contactHeightM: number
+  blendSeconds: number
+  maxHipsDropM: number
+  maxSoleAngleDeg: number
+}
+
 export interface SoleState {
+  grounding?: FootGroundingSettings
+  groundingNotice?: string
   settings: SoleSettings
   snapshot: SoleSnapshot
   generation: number

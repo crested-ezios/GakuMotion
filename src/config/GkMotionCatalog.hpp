@@ -110,6 +110,8 @@ namespace GakuMotion
 		bool hasOverrides{false}; // 是否带曲目级 bone_overrides.json
 		bool hasFacial{false};
 		bool hasCamera{false};
+		bool externalFolder{false};
+		std::string libraryFolder;
 		std::string sourceVmd;
 		std::string sourceMorphVmd;
 		std::string sourceCameraVmd;

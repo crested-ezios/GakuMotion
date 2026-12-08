@@ -3,6 +3,9 @@
 #include <chrono>
 #include <cctype>
 #include <unordered_set>
+#include <sstream>
+#include <array>
+#include <string_view>
 
 namespace GakuMotion
 {
@@ -28,7 +31,95 @@ namespace GakuMotion
 			double cpuUs{}, meanCpuUs{}, maxCpuUs{};
 			uint64_t frames{}, publishCalls{}, totalCpuNs{}, clamps{}, resets{}, rebinds{}, invalidSamples{};
 			size_t boundBones{}, solvedBones{}, skippedCandidates{};
+			// Observed before our write: a mismatch means another writer or a
+			// changed transform state, not necessarily wind or game physics.
+			size_t inputCompared{}, inputChanged{};
+			float inputMaxDeltaDegrees{}, inputMeanDeltaDegrees{};
 		};
+
+		struct CostumeSample
+		{
+			std::string_view bone;
+			Quaternion rest{}, input{}, parent{}, output{};
+			Vector3 anchor{}, acceleration{}, velocity{};
+			float length{}, anchorDelta{-1.f}, parentDelta{-1.f}, inputDelta{-1.f}, outputDelta{};
+			bool inputKnown{};
+		};
+
+		struct CostumeFrame
+		{
+			enum Peak { Anchor, Parent, External, Acceleration, Speed, Output, PeakCount };
+			std::array<CostumeSample, PeakCount> peaks{};
+			std::array<float, PeakCount> maxima{-1.f, -1.f, -1.f, -1.f, -1.f, -1.f};
+			float spring{}, damping{}, gravity{}, coneDegrees{};
+			unsigned garments{}, solved{}, invalid{}, initialResets{}, poseResets{}, angleClamps{}, speedClamps{}, substeps{};
+			bool rebound{}, timeReset{};
+
+			void Record(const CostumeSample& sample, float acceleration, float speed)
+			{
+				const std::array<float, PeakCount> scores{sample.anchorDelta, sample.parentDelta, sample.inputDelta,
+					acceleration, speed, sample.outputDelta};
+				for (size_t i = 0; i < scores.size(); ++i)
+					if (std::isfinite(scores[i]) && scores[i] > maxima[i])
+						{ maxima[i] = scores[i]; peaks[i] = sample; }
+			}
+		};
+
+		// Callback views refer to the active solver's names and are consumed
+		// before any rebind or destruction.
+		template<class Visit>
+		void VisitCostumeRest(Visit&& visit) const
+		{
+			for (const Bone& bone : bones_)
+				if (bone.garment) visit(bone.name, bone.length, bone.axis, bone.rest);
+		}
+
+        static bool SampleHeadWorld(const IdolBoneBinding& binding, const IdolController& controller, Quaternion& rotation)
+        {
+            if (!controller.fnGetWorldRotation) return false;
+            for (size_t i=0; i<binding.boneTransforms.size() && i<binding.boneHids.size(); ++i) {
+                if (binding.boneHids[i] == 10 && binding.boneTransforms[i])
+                    return CaptureRotation(controller.fnGetWorldRotation, binding.boneTransforms[i], rotation);
+            }
+            return false;
+        }
+
+        void* FindSampledSecondary(const IdolBoneBinding& binding, const IdolController& controller, const char* name)
+        {
+            if (!HasApi(controller) || !binding.actorTransform) return nullptr;
+            if (!SameBinding(binding)) Bind(binding,controller);
+            for (const auto& bone : bones_)
+                if (bone.name == name) return bone.transform;
+            return nullptr;
+        }
+
+        template<class Visit>
+        void VisitBoundSecondary(const IdolBoneBinding& binding, const IdolController& controller, Visit&& visit)
+        {
+            if (!HasApi(controller) || !binding.actorTransform) return;
+            if (!SameBinding(binding)) Bind(binding,controller);
+            for (const auto& bone : bones_) visit(bone.transform,bone.name);
+        }
+
+        // Read-only sampling uses a dedicated instance, never the active solver.
+        template<class Visit>
+        void SampleSecondaryLocal(const IdolBoneBinding& binding, const IdolController& controller, Visit&& visit)
+        {
+            if (!HasApi(controller) || !binding.actorTransform) return;
+            if (!SameBinding(binding)) Bind(binding, controller);
+            unsigned hair = 0, garment = 0;
+            for (const auto& bone : bones_) {
+                auto& count = bone.garment ? garment : hair;
+                if (count >= 4) continue;
+                Quaternion rotation{};
+                if (!CaptureRotation(controller.fnGetLocalRotation, bone.transform, rotation)) continue;
+                Quaternion parentWorld{};
+                const bool parentValid = bone.parent &&
+                    CaptureRotation(controller.fnGetWorldRotation, bone.parent, parentWorld);
+                visit(bone.name, rotation, parentValid ? &parentWorld : nullptr);
+                ++count;
+            }
+        }
 
 		FallbackPhysics() = default;
 
@@ -37,11 +128,30 @@ namespace GakuMotion
 		}
 
 		const Stats& GetStats() const noexcept { return stats_; }
+		// Bounded local-rotation snapshots permit same-rig cross-scene comparison;
+		// these samples are the captured base, not proof of a neutral bind pose.
+		std::string RestSamples() const
+		{
+			std::ostringstream out;
+			const size_t count = (std::min)(bones_.size(), size_t{24});
+			for (size_t i = 0; i < count; ++i)
+			{
+				const auto& b = bones_[i];
+				if (i) out << ';';
+				out << b.name << ':' << b.rest.x << ',' << b.rest.y << ',' << b.rest.z << ',' << b.rest.w;
+			}
+			return out.str();
+		}
 		void* Actor() const noexcept { return actor_; }
 		bool HasCaptureWrites() const noexcept
 		{
 			for (const auto& b : bones_) if (b.written) return true;
 			return false;
+		}
+
+		static bool IsGarmentBone(const std::string& name)
+		{
+			return EndsWith(name, "_S") && CostumeName(name, true);
 		}
 
 		// No dereferences: safe after the old Unity objects have been destroyed.
@@ -54,15 +164,41 @@ namespace GakuMotion
 			stats_.boundBones = stats_.solvedBones = 0;
 		}
 
-		// Optional live-object cleanup before switching modes/Stop. Never use it
-		// after scene destruction; Clear is the lifecycle escape hatch then.
-		void Restore(const IdolController& controller)
+		struct NativeHandoff
 		{
-			if (controller.fnSetLocalRotation)
+			size_t restored{}, preserved{}, unreadable{};
+		};
+
+		NativeHandoff ReleaseToNative(const IdolBoneBinding& binding, const IdolController& controller)
+		{
+			NativeHandoff result;
+			if (SameBinding(binding) && controller.CanDriveActor(binding.actor))
 			{
-				for (const Bone& b : bones_) Write(controller, b.transform, b.rest);
+				for (const Bone& b : bones_)
+				{
+					if (!b.written) continue;
+					Quaternion current;
+					if (!controller.fnGetLocalRotation ||
+						!CaptureRotation(controller.fnGetLocalRotation, b.transform, current))
+					{
+						++result.unreadable;
+						continue;
+					}
+					// The game can already have published this frame's output
+					// before we receive confirmation of native ownership.
+					if (1.f - std::fabs(Quaternion::Dot(current, b.lastWritten)) > 1e-6f)
+					{
+						++result.preserved;
+						continue;
+					}
+					if (!controller.fnSetLocalRotation || !CaptureWrite(controller, b.transform, b.rest))
+						++result.unreadable;
+					else
+						++result.restored;
+				}
 			}
 			Clear();
+			return result;
 		}
 
 		bool RestoreForCapture(const IdolController& controller)
@@ -87,19 +223,23 @@ namespace GakuMotion
 		}
 
 		bool Publish(const IdolBoneBinding& binding, const IdolController& controller,
-		             float dt, int frame)
+		             float dt, int frame, CostumeFrame* costume = nullptr)
 		{
 			if (frame >= 0 && frame == lastFrame_ && SameBinding(binding)) return false;
 			const auto start = std::chrono::steady_clock::now();
 			++stats_.frames;
 			stats_.solvedBones = 0;
+			stats_.inputCompared = stats_.inputChanged = 0;
+			stats_.inputMaxDeltaDegrees = stats_.inputMeanDeltaDegrees = 0;
 			if (!binding.bindPoseCaptured || !binding.actor || !binding.actorTransform ||
 				!controller.CanDriveActor(binding.actor) || !HasApi(controller))
 			{
 				Clear();
 				return Finish(start);
 			}
-			if (!SameBinding(binding)) Bind(binding, controller);
+			const bool rebound = !SameBinding(binding);
+			if (rebound) Bind(binding, controller);
+			if (costume) costume->rebound = rebound;
 			lastFrame_ = frame;
 			if (bones_.empty()) return Finish(start);
 
@@ -113,15 +253,43 @@ namespace GakuMotion
 			const float damping = FiniteSetting(settings_.damping, 18.f, 0.f, 50.f);
 			const float gravity = FiniteSetting(settings_.gravity, .6f, 0.f, 20.f);
 			const float cone = FiniteSetting(settings_.maxSwingDegrees, 25.f, 0.f, 80.f) * kRadians;
+			if (costume)
+			{
+				costume->spring = stiffness;
+				costume->damping = damping;
+				costume->gravity = gravity;
+				costume->coneDegrees = cone / kRadians;
+				costume->timeReset = reset;
+				costume->substeps = reset ? 0u : steps;
+			}
 			bool resetFrame = reset;
 			for (Bone& b : bones_)
 			{
+				auto* trace = b.garment ? costume : nullptr;
+				if (trace) ++trace->garments;
+				CostumeSample sample;
+				Quaternion observed;
+				const bool compare = stats_.inputCompared < 32 && b.written;
+				const bool localKnown = (trace || compare) &&
+					Rotation(controller.fnGetLocalRotation, b.transform, observed);
+				if (compare && localKnown)
+				{
+					const float delta = RotationAngle(observed, b.lastWritten) / kRadians;
+					if (std::isfinite(delta))
+					{
+						++stats_.inputCompared;
+						if (delta > .1f) ++stats_.inputChanged;
+						stats_.inputMeanDeltaDegrees += delta;
+						stats_.inputMaxDeltaDegrees = (std::max)(stats_.inputMaxDeltaDegrees, delta);
+					}
+				}
 				Vector3 anchor;
 				Quaternion parent;
 				if (!Position(controller.fnGetWorldPosition, b.transform, anchor) ||
 					!Rotation(controller.fnGetWorldRotation, b.parent, parent))
 				{
 					++stats_.invalidSamples;
+					if (trace) ++trace->invalid;
 					b.initialized = false;
 					continue;
 				}
@@ -131,6 +299,25 @@ namespace GakuMotion
 				const bool teleport = b.initialized &&
 				(Length(anchor - b.anchor) > (std::max)(.20f, 3.f * b.length) ||
 					RotationAngle(base, b.base) > 75.f * kRadians);
+				if (trace)
+				{
+					sample.bone = b.name;
+					sample.rest = b.rest;
+					sample.input = observed;
+					sample.inputKnown = localKnown;
+					sample.parent = parent;
+					sample.anchor = anchor;
+					sample.length = b.length;
+					if (b.initialized)
+					{
+						sample.anchorDelta = Length(anchor - b.anchor);
+						sample.parentDelta = RotationAngle(base, b.base) / kRadians;
+					}
+					if (localKnown && b.written) sample.inputDelta = RotationAngle(observed, b.lastWritten) / kRadians;
+					if (!b.initialized) ++trace->initialResets;
+					if (teleport) ++trace->poseResets;
+				}
+				float peakAcceleration = reset || !b.initialized || teleport ? -1.f : 0.f;
 				if (!b.initialized || reset || teleport)
 				{
 					b.tip = restTip;
@@ -143,6 +330,15 @@ namespace GakuMotion
 					for (unsigned n = 0; n < steps; ++n)
 					{
 						const Vector3 force = Scale(restTip - b.tip, stiffness) + Vector3(0, -gravity, 0);
+						if (trace)
+						{
+							const float magnitude = Length(force);
+							if (magnitude > peakAcceleration)
+							{
+								peakAcceleration = magnitude;
+								sample.acceleration = force;
+							}
+						}
 						b.velocity = Scale(b.velocity + Scale(force, h), std::exp(-damping * h));
 						const Vector3 oldTip = b.tip;
 						Vector3 direction = Unit(b.tip + Scale(b.velocity, h) - anchor, restDirection);
@@ -153,6 +349,7 @@ namespace GakuMotion
 							swing = Quaternion::Slerp(Quaternion::Identity(), swing, cone / angle);
 							direction = swing.Rotate(restDirection);
 							++stats_.clamps;
+							if (trace) ++trace->angleClamps;
 						}
 						b.tip = anchor + Scale(direction, b.length);
 						b.velocity = Scale(b.tip - oldTip, 1.f / h);
@@ -164,6 +361,7 @@ namespace GakuMotion
 						{
 							b.velocity = Scale(b.velocity, maxSpeed / speed);
 							++stats_.clamps;
+							if (trace) ++trace->speedClamps;
 						}
 					}
 				}
@@ -174,15 +372,26 @@ namespace GakuMotion
 				const Quaternion local = (parent.Inverse() * world).Normalized();
 				if (Finite(local) && Write(controller, b.transform, local))
 				{
+					b.lastWritten = local;
 					b.written = true;
 					++stats_.solvedBones;
+					if (trace)
+					{
+						++trace->solved;
+						sample.output = local;
+						sample.outputDelta = RotationAngle(local, b.rest) / kRadians;
+						sample.velocity = b.velocity;
+						trace->Record(sample, peakAcceleration, Length(b.velocity));
+					}
 				}
 				else
 				{
 					++stats_.invalidSamples;
+					if (trace) ++trace->invalid;
 					b.initialized = false;
 				}
 			}
+			if (stats_.inputCompared) stats_.inputMeanDeltaDegrees /= static_cast<float>(stats_.inputCompared);
 			if (resetFrame) ++stats_.resets; // frames containing any particle reset
 			return Finish(start);
 		}
@@ -192,12 +401,14 @@ namespace GakuMotion
 
 		struct Bone
 		{
+			std::string name;
 			void* transform{};
 			void* parent{};
-			Quaternion rest{}, base{};
+			Quaternion rest{}, base{}, lastWritten{};
 			Vector3 axis{}, tip{}, velocity{}, anchor{};
 			float length{};
 			bool initialized{}, written{};
+			bool garment{};
 		};
 
 		Settings settings_{};
@@ -319,12 +530,12 @@ namespace GakuMotion
 			return name.size() >= n && name.compare(name.size() - n, n, suffix) == 0;
 		}
 
-		static bool CostumeName(std::string name)
+		static bool CostumeName(std::string name, bool garmentOnly = false)
 		{
 			for (char& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-			for (const char* token : {"hair", "skirt", "jacket", "belt", "sleeve", "cloth", "dress", "coat", "ribbon"})
+			for (const char* token : {"skirt", "jacket", "belt", "sleeve", "cloth", "dress", "coat", "ribbon"})
 				if (name.find(token) != std::string::npos) return true;
-			return false;
+			return !garmentOnly && name.find("hair") != std::string::npos;
 		}
 
 		bool SameBinding(const IdolBoneBinding& b) const
@@ -391,6 +602,8 @@ namespace GakuMotion
 						tip = child;
 					}
 					Bone b;
+					b.name = name;
+					b.garment = IsGarmentBone(name);
 					b.transform = e.t;
 					b.parent = e.parent;
 					Quaternion world;

@@ -3,6 +3,7 @@
 #include "GakuPlugin.h"
 #include "GkExactMethod.hpp"
 #include "GkStageLoadPolicy.hpp"
+#include "GkStageLoadSettings.hpp"
 #include "GkBgmSuppression.hpp"
 #include <array>
 #include <atomic>
@@ -23,6 +24,7 @@ namespace GakuMotion::host
 
 namespace GakuMotion
 {
+    inline std::atomic<bool> externalStageEnabled{false};
     struct FakeStageManager
     {
         std::string selected;
@@ -146,6 +148,7 @@ namespace StageRuntimeHarness
     inline std::string g_verifiedOwnerSceneName, observedPresenter, observedActive;
     inline int refreshCalls{};
     inline bool forcedRefresh{};
+    namespace ExternalStage { inline constexpr char placeholder[] = "env_3d_live_courtyard-00-00-noon"; }
     namespace SceneOwnerRuntime { inline std::string cachedActiveScene; }
     bool ProtectionOnUnityThread() { return unityThread; }
     void RefreshProtectedContext(bool force)
@@ -297,8 +300,9 @@ namespace StageRuntimeHarness
         result = seam::GetEnvAssetId(background, 6, &methodToken);
         Check(result == nativeResult && nativeCall.count == 1 && allocations == 1 && GakuMotion::stage_load::receipt.target.empty(),
             "allocation failure preserves native return and creates no receipt");
-        for (const char* selection : {"env_3d_live_all001-00-noon", "env_3d_prod_hifstage-00-00-noon", "env_3d_live_courtyard-00-00-noon"})
+        for (const auto& stage : GakuMotion::stage_load::stages)
         {
+            const char* selection = stage.key;
             Reset(); GakuMotion::Core::Instance().stageManager.selected = selection;
             result = seam::GetEnvAssetId(background, 19, &methodToken);
             Check(Value(result) == selection && result != nativeResult && nativeCall.count == 1 && nativeCall.background == background &&
@@ -389,6 +393,42 @@ namespace StageRuntimeHarness
             Check(ReleaseForCapture(lease) && category.muted == originallyMuted, "native capture releases sound-effect mute before capture");
         }
     }
+    void TestPhotographySceneMusic()
+    {
+        using namespace GakuMotion::stage_load;
+        const auto fixture = std::filesystem::temp_directory_path() /
+            ("gakumotion-scene-music-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        const auto path = (fixture / "stage.json").string();
+        std::string error;
+        Settings settings{"env_3d_live_all001-00-noon"}, restored;
+        Check(settings.Save(path, error) && restored.Load(path, error) &&
+            restored.key == settings.key && !restored.muteSceneMusic, "legacy settings keep their stage key");
+        for (bool muted : {true, false})
+        {
+            settings.muteSceneMusic = muted;
+            Check(settings.Save(path, error) && restored.Load(path, error) &&
+                restored.key == settings.key && restored.muteSceneMusic == muted, "both mute defaults persist");
+            SceneMusicPreference preference;
+            preference.savedMute = restored.muteSceneMusic;
+            bool activeMute = !muted;
+            preference.Update(0, activeMute);
+            Check(activeMute != muted, "saved mute does not apply outside Photography");
+            preference.Update(10, activeMute);
+            Check(activeMute == muted, "Photography entry applies saved scene mute");
+            activeMute = !muted;
+            preference.Update(10, activeMute);
+            Check(activeMute != muted, "manual change remains in effect for the current session");
+            activeMute = muted;
+            preference.Update(0, activeMute);
+            Check(activeMute != muted, "Photography exit restores the pre-entry mute state");
+            preference.Update(11, activeMute);
+            Check(activeMute == muted, "reentering Photography reapplies the saved state");
+        }
+        std::filesystem::remove(fixture / "stage.json.bak");
+        std::filesystem::remove(fixture / "stage.json");
+        std::filesystem::remove(fixture);
+    }
+
     void TestShutdown()
     {
         void* background = Text("studio-01-00");
@@ -406,10 +446,21 @@ namespace StageRuntimeHarness
     }
 }
 
+#include "test_live_takeover_session.hpp"
+#include "test_live_takeover_driver.hpp"
+#include "test_live_api.hpp"
+#include "test_live_observation.hpp"
+#include "test_live_end_loop.hpp"
+#include "test_live_pre_end.hpp"
+#include "test_realtime_counter.hpp"
+#include "test_swing_snapshot_guard.hpp"
+
 int main()
 {
     using namespace StageRuntimeHarness;
-    TestDetour(); TestInstall(); TestShutdown(); TestSoundEffectSwitch();
+    TestDetour(); TestInstall(); TestShutdown(); TestSoundEffectSwitch(); TestPhotographySceneMusic(); TestLiveTakeoverSession(); TestLiveTakeoverDriver(); LiveApiHarness::Test(); LiveGateResolveHarness::Test(); LiveObservationHarness::Test(); LiveEndLoopHarness::Test(); SwingSnapshotGuardHarness::Test();
+    LivePreEndHarness::Test();
+    RealtimeCounterHarness::Test();
     std::printf("Stage-load runtime detour: %d passed, %d failed\n", passed, failed);
     return failed ? 1 : 0;
 }

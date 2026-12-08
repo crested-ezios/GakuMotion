@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { Select as BaseSelect } from '@base-ui/react/select'
-import { Check, ChevronDown, ChevronUp } from 'lucide-react'
+import { RiArrowDownSLine, RiArrowUpSLine, RiCheckLine } from '@remixicon/react'
 import { cn } from '@/lib/utils'
 
 export interface SelectProps
@@ -43,7 +43,7 @@ const SelectTrigger = React.forwardRef<
   >
     {children}
     <BaseSelect.Icon className="ml-2 flex shrink-0 items-center">
-      <ChevronDown className="size-4 opacity-60" />
+      <RiArrowDownSLine className="size-4 opacity-60" />
     </BaseSelect.Icon>
   </BaseSelect.Trigger>
 ))
@@ -54,7 +54,7 @@ const SelectScrollUpButton = React.forwardRef<
   React.HTMLAttributes<HTMLDivElement>
 >(({ className, ...props }, ref) => (
   <div ref={ref} className={cn('flex cursor-default items-center justify-center py-1', className)} {...props}>
-    <ChevronUp className="size-4" />
+    <RiArrowUpSLine className="size-4" />
   </div>
 ))
 SelectScrollUpButton.displayName = 'SelectScrollUpButton'
@@ -64,7 +64,7 @@ const SelectScrollDownButton = React.forwardRef<
   React.HTMLAttributes<HTMLDivElement>
 >(({ className, ...props }, ref) => (
   <div ref={ref} className={cn('flex cursor-default items-center justify-center py-1', className)} {...props}>
-    <ChevronDown className="size-4" />
+    <RiArrowDownSLine className="size-4" />
   </div>
 ))
 SelectScrollDownButton.displayName = 'SelectScrollDownButton'
@@ -123,7 +123,7 @@ const SelectItem = React.forwardRef<
   >
     <span className="absolute right-2 flex size-3.5 items-center justify-center">
       <BaseSelect.ItemIndicator>
-        <Check className="size-4 text-primary" />
+        <RiCheckLine className="size-4 text-primary" />
       </BaseSelect.ItemIndicator>
     </span>
     <BaseSelect.ItemText>{children}</BaseSelect.ItemText>

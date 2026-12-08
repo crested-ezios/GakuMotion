@@ -185,6 +185,8 @@ export function normalizeActorsState(raw: unknown): ActorsState {
       displayName: asStr(a.displayName),
       shortName: asStr(a.shortName),
       selected: asBool(a.selected, false),
+      modelHidden: typeof a.modelHidden === 'boolean' ? a.modelHidden : undefined,
+      portraitKey: asStr(a.portraitKey),
     }
   })
   return {
@@ -298,8 +300,10 @@ export function normalizeClockState(raw: unknown): ClockState {
   const validSrc = (v: unknown, fb: ClockSource): ClockSource =>
     v === 'audio' || v === 'engine_delta' || v === 'fixed_step' || v === 'external' ? v : fb
   const configuredSource = validSrc(obj.configuredSource, DEFAULT_CLOCK_STATE.configuredSource)
+  const autoMode = asBool(obj.autoMode, runMode === 'realtime' && configuredSource === 'audio')
   const effectiveSource = validSrc(obj.effectiveSource, runMode === 'recording' ? 'fixed_step' : configuredSource)
   return {
+    autoMode,
     runMode,
     configuredSource,
     effectiveSource,

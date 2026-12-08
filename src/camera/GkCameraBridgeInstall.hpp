@@ -435,12 +435,21 @@ namespace CameraBridge
 			auto q = g_getWorldRotNative(root);
 			// Main playback applies XYZ to the hips world target rather than the
 			// actor component. Include it in the camera's logical scene anchor.
-			auto* selected = GakuMotion::Core::Instance().PlayerForActor(actor);
-			const auto& controller = selected ? selected->controller : GakuMotion::Core::Instance().player.controller;
-			const auto placement = controller.initialPositionOffset;
-			origin = GakuMotion::Vector3{p.x, p.y, p.z} + placement;
+			auto& core = GakuMotion::Core::Instance();
+			auto* selected = core.PlayerForActor(actor);
+			const auto& controller = selected ? selected->controller : core.player.controller;
+			if (core.formation.active && core.formationAnchorCaptured && core.SlotIndexForActor(actor) >= 0)
+			{
+				origin = core.formationAnchorPos + core.formationAnchorRot.Rotate(controller.initialPositionOffset);
+				rotation = core.formationAnchorRot;
+			}
+			else
+			{
+				const auto placement = controller.initialPositionOffset;
+				origin = GakuMotion::Vector3{p.x, p.y, p.z} + placement;
+				rotation = {q.x, q.y, q.z, q.w};
+			}
 			hips = {h.x, h.y, h.z};
-			rotation = {q.x, q.y, q.z, q.w};
 			float norm = GakuMotion::Quaternion::Dot(rotation, rotation);
 			if (!std::isfinite(norm) || norm < 1e-8f) return false;
 			rotation = rotation.Normalized();

@@ -34,7 +34,9 @@
 
 现有 Burst trace 导出增加 `actor_contexts`，逐 context 记录 token、generation、hair/arm 双指纹、实际消费源帧、匹配次数和写入数。尚未发布上下文时没有该演员的 job 指纹证据；摄影槽位只读就绪与原生物理实际消费需要分别验收。
 
-Loader ABI 与 Control v0 的结构大小不变。多人激活时，Play/Pause/Stop/Seek/Speed 控制整场，Camera/Scene 仍是全局设置；没有演员参数的 Load/Offset 返回 Unsupported，能力位同步关闭。v0 的曲目/空间状态描述主槽，不提供多人编辑协议。Director、Clock 原型与 Python Timeline 没有在此版本新增连接。
+Loader ABI 与 Control v0 的结构大小不变。多人激活时，`control/v0` 的 Play/Pause/Stop/Seek/Speed 控制整场，Camera/Scene 仍是全局设置，没有演员参数的 v0 Load/Offset 返回 `Unsupported`、能力位同步关闭；v0 的曲目/空间状态描述主槽，不提供多人编辑协议。
+
+> 后续扩展的进程内控制契约 `gakumotion.control/v1`（见 [Control API v1](CONTROL_API_V1.md)）与 `GakuAutoTools` 适配器（见 [MCP 工具手册](MCP_TOOLS.md)）已支持多人阵型下的 `motion.load` 切歌以及通过 `motion.formation` / `motion.facial` 对各槽位进行选槽、换位、偏移、来源复用与表情幅度调节；`motion.transport(action="offset")` 仍保留 `Unsupported`。Director、Clock 原型与 Python Timeline 没有在此版本新增连接。
 
 ## 验证边界与交付
 

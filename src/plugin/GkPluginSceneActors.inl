@@ -1,109 +1,172 @@
-// =============================================================================
-// 热键采样辅助
-// =============================================================================
-// 实机故障：暂停一段时间后无人操作，日志却出现
-//   [Config] switch prev -> like JENNIE
-//   [Config] switch next -> Fighting My Way
-// 即`.` / `,` 在「无人按键」时触发。根因是旧写法`GetAsyncKeyState(vk) & 1`：
-//低位 bit 的语义是「自上次调用以来该键是否被按下过」，它有两个致命性质：
-//   (a) 粘滞——按键状态是在你读它的时候才被清掉的。掉帧/切场景/窗口失焦期间
-//       本函数可能几十秒不被调用，用户在别的程序里敲的键全部堆积在bit 里，
-//       帧循环恢复后的第一次读取就会一次性「补发」历史按键；
-//   (b) 不区分前台窗口——GetAsyncKeyState 报的是物理键态，与「发给谁」无关。
-// 此外长按的系统自动重复会被当成一串新按下，导致按住不放连环切歌。
-//
-// 修法（见 GkHotkey.hpp）：只用 0x8000 高位（真实物理按下态）自己做上升沿，
-// 焦点不在本进程时一律不触发，且焦点切换瞬间清空沿基线，使失焦期间的按键
-// 永不补发。下面两个函数把 Win32 状态翻译成 HotkeyGate 的输入。
-static bool IsGameForeground()
+static bool ReadSceneActors(std::vector<GakuMotion::SceneActorObservation>& observations, bool includeInactive)
 {
-	HWND fg = GetForegroundWindow();
-	if (!fg) return false;
-	DWORD fgPid = 0;
-	GetWindowThreadProcessId(fg, &fgPid);
-	return fgPid == GetCurrentProcessId();
+	if (!StageLoader::findAll || !StageLoader::componentGo || !StageLoader::goScene || !StageLoader::instanceId ||
+	    !StageLoader::arrayLength || !StageLoader::newHandle || !StageLoader::freeHandle ||
+	    (!StageLoader::actorTypes[0] && !StageLoader::actorTypes[1])) return false;
+	for (void* actorType : StageLoader::actorTypes)
+	{
+		if (!actorType) continue;
+		const size_t first = observations.size();
+		void* array = nullptr;
+		if (!includeInactive && StageLoader::findAllUnsorted) {
+			int excludeInactive = 0, noSort = 0;
+			void* args[]{actorType, &excludeInactive, &noSort};
+			array = StageLoader::Invoke(StageLoader::findAllUnsorted, nullptr, args);
+		}
+		const bool unsorted = array != nullptr;
+		if (!array) {
+			void* args[]{actorType, &includeInactive};
+			array = StageLoader::Invoke(StageLoader::findAll, nullptr, args);
+		}
+		if (!array) return false;
+		StageLoader::Handle pin = StageLoader::newHandle(array, false);
+		if (!pin) return false;
+		struct Release { StageLoader::Handle value; ~Release() { StageLoader::freeHandle(value); } } release{pin};
+		const uintptr_t count = StageLoader::arrayLength(array);
+		if (count > 4096) return false;
+		void** items = reinterpret_cast<void**>(static_cast<char*>(array) + 32);
+		for (uintptr_t i = 0; i < count; ++i)
+		{
+			void* actor = items[i];
+			if (!actor || std::any_of(observations.begin(), observations.end(), [&](const auto& item) { return item.actor == actor; })) continue;
+			void* go = StageLoader::Invoke(StageLoader::componentGo, actor);
+			const int scene = go ? StageLoader::SceneOfFreshGo(go) : 0;
+			if (!scene && includeInactive && CameraBridge::IsAlive(actor)) return false;
+			if (scene != g_sceneOwner.sceneHandle) continue;
+			const int id = StageLoader::ReadInt(StageLoader::instanceId, actor);
+			if (!id) {
+				if (includeInactive) return false;
+				continue;
+			}
+			if (includeInactive) {
+				observations.push_back({actor, id});
+				continue;
+			}
+			// Prefer the loaded face identity, including a replacement's actual face.
+			const auto actorName = HelperGetActorName(actor);
+			const auto presetName = GakuMotion::GakuActorsPresetName(actorName);
+			void* face = HelperGetFaceModel(actor);
+			const auto faceName = face ? HelperGetFaceModelName(face) : "";
+			std::string character = GakuMotion::DetectIdolCharacterCode(faceName);
+			if (character.empty()) character = GakuMotion::DetectIdolCharacterCode(presetName.empty()?actorName:actorName.substr(0,actorName.find(" | GakuActors[")));
+			observations.push_back({actor, id, std::move(character), presetName, faceName});
+		}
+		// Preserve existing instance-id order for startup and target selection.
+		if (unsorted) std::sort(observations.begin() + first, observations.end(),
+			[](const auto& a, const auto& b) { return a.instanceId < b.instanceId; });
+	}
+	return true;
 }
 
-static GakuMotion::HotkeyGate g_hotkeys;
-
-// Materialises the deferred managed System.Type handles. Runtime-ready may run
-// on a loader worker thread, where creating managed objects is not allowed, so
-// every il2cpp_type_get_object call waits for the Unity main thread.
-static void ResolveDeferredManagedTypes()
+static const char* RestoreForLiveRosterChange(GakuMotion::Core& core,
+	const std::vector<GakuMotion::SceneActorObservation>& observations)
 {
-	if (!il2cpp_class_get_type || !il2cpp_type_get_object) return;
-	if (g_pendingAnimatorTypeObj.load(std::memory_order_acquire) && g_animatorKlass)
-	{
-		if (void* typePtr = il2cpp_class_get_type(g_animatorKlass))
-		{
-			g_animatorTypeObj = il2cpp_type_get_object(typePtr);
-			g_pendingAnimatorTypeObj.store(false, std::memory_order_release);
-		}
+	std::vector<GakuMotion::SceneActorObservation> loaded;
+	if (!ReadSceneActors(loaded, true) ||
+	    !std::all_of(observations.begin(), observations.end(), [&](const auto& actor) {
+		    return GakuMotion::ObservedSceneActor(loaded, actor);
+	    })) return "actor_census_unconfirmed";
+
+	const auto& registry = core.sceneActorRegistry;
+	const auto isLoaded = [&](void* actor) {
+		const auto* old = registry.Find(actor);
+		return old && GakuMotion::ObservedSceneActor(loaded, *old);
+	};
+	for (const auto& actor : registry.Entries()) {
+		if (GakuMotion::ObservedSceneActor(loaded, actor)) continue;
+		LiveActorProps::AbandonActor(actor.token);
+		ActorModelVisibility::AbandonActor(actor.token);
+		if (g_hostContext.logInfo) g_hostContext.logInfo(
+			"[GakuMotion][LiveRoster] detached scene=%d actor_token=%llu",
+			core.liveOwnerScene, static_cast<unsigned long long>(actor.token));
 	}
-	if (g_pendingTransformTypeObj.load(std::memory_order_acquire) && g_transformKlass)
+	if (!LiveActorProps::RestoreAll(core)) return "props_restore_unconfirmed";
+	if (!ActorModelVisibility::RestoreAll(core)) return "models_restore_unconfirmed";
+
+	// Animator restoration can invoke native animation callbacks.
+	struct RestoreScope {
+		bool previous{g_restoringNative};
+		RestoreScope() { g_restoringNative = true; }
+		~RestoreScope() { g_restoringNative = previous; }
+	} restoring;
+	if (!core.ensemble.ClearForLiveRosterChange(registry, loaded, [](size_t slot) {
+		if (!ClearFollowerPhysics(slot, nullptr, true)) return false;
+		if (slot < g_followerClocks.size()) g_followerClocks[slot] = {};
+		return true;
+	})) return "follower_restore_or_release_unconfirmed";
+
+	if (LiveActorClockMvp::active &&
+	    !RestoreActorClockMvp("roster_change", !isLoaded(reinterpret_cast<void*>(LiveActorClockMvp::actor))))
+		return "actor_clock_restore_unconfirmed";
+
+	auto& controller = core.player.controller;
+	const auto* primary = registry.Find(controller.targetActor);
+	if (controller.targetActor && !primary) return "primary_identity_unconfirmed";
+	if (primary && !GakuMotion::ObservedSceneActor(observations, *primary))
 	{
-		if (void* typePtr = il2cpp_class_get_type(g_transformKlass))
+		if (!g_burstBridge.ClearForCapture()) return "primary_physics_release_unconfirmed";
+		if (GakuMotion::ObservedSceneActor(loaded, *primary))
 		{
-			g_transformTypeObj = il2cpp_type_get_object(typePtr);
-			g_pendingTransformTypeObj.store(false, std::memory_order_release);
+			if (!g_fallbackPhysics.RestoreForCapture(controller)) return "primary_physics_restore_unconfirmed";
+			const auto restored = controller.RestoreForCapture();
+			if (!restored.bodyConfirmed || !restored.faceConfirmed || !restored.gazeConfirmed)
+				return "primary_pose_restore_unconfirmed";
 		}
+		if (!core.camera.ReleaseForCapture().confirmed) return "camera_restore_unconfirmed";
 	}
-	if (g_pendingFaceModelTypeObj.load(std::memory_order_acquire) && g_faceModelClass)
-	{
-		if (void* typePtr = il2cpp_class_get_type(g_faceModelClass))
-		{
-			g_faceModelTypeObj = il2cpp_type_get_object(typePtr);
-			g_pendingFaceModelTypeObj.store(false, std::memory_order_release);
-		}
-	}
+	return nullptr;
 }
 
-static bool EnsureRuntimeReadyForActor(void* activeActor, void (*initialize)(void*))
-{
-	if (g_runtimeReady.load(std::memory_order_acquire)) return true;
-	if (!activeActor || !initialize) return false;
-	// The loader may not have delivered runtime-ready yet; the first actor
-	// callback is a safe Unity-thread retry and is a no-op once it has run.
-	initialize(nullptr);
-	return g_runtimeReady.load(std::memory_order_acquire);
-}
-
-// Reuse the exact typed Unity finder already validated for the scene bridge.
-// Search only an admitted owner scene, at most four times per second unless a
-// scene boundary or a target-selection command requires a fresh admission check.
-// No callbacks, managed pointers or speculative metadata are exposed to ImGui.
-static int g_lastActorCallbackFrame = INT_MIN;
-
-static bool RefreshSceneActors(GakuMotion::Core& core, bool force = false, void* callbackActor = nullptr)
+static bool RefreshSceneActors(GakuMotion::Core& core, bool force, bool refreshProps)
 {
 	static auto lastScan = std::chrono::steady_clock::time_point{};
-	static int lastScanFrame = INT_MIN;
+	static GakuMotion::injection::OwnerSnapshot lastPropOwner;
+	static bool lastPropWritable = false;
 	const auto now = std::chrono::steady_clock::now();
-	const int unityFrame = g_faceUnityFrame ? g_faceUnityFrame() : -1;
-	if (!core.InjectionAllowed() || !g_sceneOwner.Valid() || g_currentSceneHandle != g_sceneOwner.sceneHandle)
-		return false;
-	if (callbackActor && !core.sceneActorRegistry.Find(callbackActor))
-		force = true;
-	if (!force && unityFrame >= 0 && unityFrame == lastScanFrame)
-		return true;
-	if (!force && !core.HasPendingTargetSelection() && !core.sceneActorRegistry.Entries().empty())
-	{
-		// Avoid periodic 250 ms FindObjectsOfType full-scene scans and managed
-		// heap allocations while playback is active and actor ticks arrive cleanly.
-		if (core.player.state == GakuMotion::PlaybackState::Playing &&
-			unityFrame >= 0 && g_lastActorCallbackFrame >= 0 &&
-			unityFrame >= g_lastActorCallbackFrame &&
-			(unityFrame - g_lastActorCallbackFrame) <= 2)
-		{
-			return true;
-		}
-		if (now - lastScan < std::chrono::milliseconds(250))
-			return true;
+	const bool motionReady = core.InjectionAllowed() && g_boundSceneOwner.SameOwner(g_sceneOwner);
+	const bool liveViewing = core.liveViewingConfirmed &&
+		g_sceneOwner.role == GakuMotion::injection::OwnerRole::Live;
+	const bool propsScene = g_activeSceneVerified && g_sceneOwner.Valid() &&
+		(core.injectionPolicy.Read().sceneAllowed || liveViewing);
+	if (!propsScene) {
+		core.actorProps.clear();
+		lastPropOwner = {};
 	}
+	if (!motionReady && !propsScene) return false;
+
+	const bool propWritable = motionReady && core.CanControlActorProps() &&
+		(!liveViewing || GakuMotion::capture::LiveAutoPhotoIdle());
+	const bool propScanDue = refreshProps && propsScene && (force || !lastPropOwner.SameOwner(g_sceneOwner) ||
+		core.actorPropScanRequested || lastPropWritable != propWritable);
+	if (!force && !propScanDue && (!motionReady ||
+		(!core.HasPendingTargetSelection() && now - lastScan < std::chrono::milliseconds(250)))) return motionReady;
+    const LivePhaseTimer timer{g_livePerf.roster};
 	lastScan = now;
-	lastScanFrame = unityFrame;
+	auto scanProps = [&](const auto& actors) {
+		const auto start = std::chrono::steady_clock::now();
+		LiveActorProps::Scan(core, actors, propWritable);
+		const auto elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+		if (g_developerDiagnostics && g_hostContext.logInfo)
+			g_hostContext.logInfo("[GakuMotion][LiveProp] scene=%d actors=%zu found=%zu scan_ms=%.2f",
+				g_sceneOwner.sceneHandle, actors.size(), core.actorProps.size(), elapsed);
+		core.actorPropScanRequested = false;
+		lastPropOwner = g_sceneOwner;
+		lastPropWritable = propWritable;
+	};
 	auto unavailable = [&]
 	{
+		core.actorProps.clear();
+		if (core.ensemble.HasActiveFollowers() || LiveActorProps::HasSaved())
+		{
+			// A failed scan is not proof of destruction. Retain ownership without
+			// touching actor pointers; block further injection and native capture.
+			core.ensembleRestoreUnconfirmed = true;
+			core.ensembleNotice = "无法确认多角色状态，已暂停注入；请重新进入场景";
+			core.player.Pause();
+			if (core.fnNotifyMotionPlaying) core.fnNotifyMotionPlaying(false);
+			g_motionSceneAllowed = false;
+			return false;
+		}
 		// A failed fresh check must not admit a command through yesterday's token.
 		if (core.PublishSceneActors({}))
 		{
@@ -113,77 +176,158 @@ static bool RefreshSceneActors(GakuMotion::Core& core, bool force = false, void*
 		}
 		return false;
 	};
-	if (!StageLoader::findAll || !StageLoader::componentGo || !StageLoader::goScene || !StageLoader::instanceId ||
-		!StageLoader::arrayLength || !StageLoader::newHandle || !StageLoader::freeHandle ||
-		(!StageLoader::actorTypes[0] && !StageLoader::actorTypes[1])) return unavailable();
 	std::vector<GakuMotion::SceneActorObservation> observations;
-	for (void* actorType : StageLoader::actorTypes)
+	if (!ReadSceneActors(observations, false)) {
+		if (propScanDue) {
+			core.actorProps.clear();
+			core.actorPropScanRequested = false;
+			lastPropOwner = g_sceneOwner;
+			lastPropWritable = propWritable;
+		}
+		return motionReady ? unavailable() : false;
+	}
+	if (!motionReady) {
+		if (propScanDue) scanProps(observations);
+		return false;
+	}
+	const auto oldEpoch = core.sceneActorRegistry.Epoch();
+	const auto oldEntries = core.sceneActorRegistry.Entries();
+	const size_t oldCount = oldEntries.size();
+	const bool previousActorMissing = std::any_of(oldEntries.begin(), oldEntries.end(), [&](const auto& old) {
+		return !GakuMotion::ObservedSceneActor(observations, old);
+	});
+	const bool anyPreviousSurvived = oldCount && std::any_of(oldEntries.begin(), oldEntries.end(), [&](const auto& old) {
+		return GakuMotion::ObservedSceneActor(observations, old);
+	});
+	const bool actorSetChanged = oldCount != observations.size() || previousActorMissing;
+	const bool liveRosterChanged = oldCount && actorSetChanged && core.liveTakeoverActive &&
+		core.liveViewingConfirmed && core.liveObservation.confirmed && core.liveObservation.paused &&
+		core.liveOwnerToken == g_liveTakeoverOwner && core.liveOwnerScene == g_liveTakeoverScene &&
+		core.injectionPolicy.Read().captureDepth == 0 && GakuMotion::capture::LiveAutoPhotoIdle();
+	const bool addedLiveActors = liveRosterChanged && !previousActorMissing && observations.size() > oldCount;
+	const bool preservePhotographyActors = oldCount && actorSetChanged &&
+		g_sceneOwner.AllowedContext() == GakuMotion::injection::Context::Photography;
+	if (preservePhotographyActors && previousActorMissing)
 	{
-		if (!actorType) continue;
-		bool includeInactive = false;
-		void* args[]{actorType, &includeInactive};
-		void* array = StageLoader::Invoke(StageLoader::findAll, nullptr, args);
-		if (!array) return unavailable();
-		StageLoader::Handle pin = StageLoader::newHandle(array, false);
-		if (!pin) return unavailable();
-		struct Release { StageLoader::Handle value; ~Release() { StageLoader::freeHandle(value); } } release{pin};
-		const uintptr_t count = StageLoader::arrayLength(array);
-		if (count > 4096) return unavailable();
-		void** items = reinterpret_cast<void**>(static_cast<char*>(array) + 32);
-		for (uintptr_t i = 0; i < count; ++i)
+		// Actors may be deactivated before Unity destroys them. Keep the last
+		// roster until the full census confirms the departure.
+		std::vector<GakuMotion::SceneActorObservation> loaded;
+		if (!ReadSceneActors(loaded, true) ||
+		    !std::all_of(observations.begin(), observations.end(), [&](const auto& actor) {
+			    return GakuMotion::ObservedSceneActor(loaded, actor);
+		    }) ||
+		    std::any_of(oldEntries.begin(), oldEntries.end(), [&](const auto& actor) {
+			    return !GakuMotion::ObservedSceneActor(observations, actor) &&
+				    GakuMotion::ObservedSceneActor(loaded, actor);
+		    }))
+			return true;
+		bool departedRemoved = false;
+		for (const auto& actor : oldEntries)
 		{
-			void* actor = items[i];
-			if (!actor || std::any_of(observations.begin(), observations.end(), [&](const auto& item) { return item.actor == actor; })) continue;
-			void* go = StageLoader::Invoke(StageLoader::componentGo, actor);
-			if (!go || StageLoader::SceneOfFreshGo(go) != g_sceneOwner.sceneHandle) continue;
-			const int id = StageLoader::ReadInt(StageLoader::instanceId, actor);
-			if (!id) continue;
-			// Prefer the loaded face identity, including a replacement's actual face.
-			void* face = HelperGetFaceModel(actor);
-			std::string faceName = face ? HelperGetFaceModelName(face) : "";
-			const auto identity = GakuMotion::facial_fit::ResolveIdentity(faceName);
-			std::string character = identity.character;
-			if (character.empty()) character = GakuMotion::DetectIdolCharacterCode(faceName);
-			const auto actorName = HelperGetActorName(actor);
-			const auto presetName = GakuMotion::GakuActorsPresetName(actorName);
-			if (character.empty()) character = GakuMotion::DetectIdolCharacterCode(
-				presetName.empty() ? actorName : actorName.substr(0, actorName.find(" | GakuActors[")));
-			if (!character.empty()) g_portraitCache.EnqueueIfUncached(character);
-			observations.push_back({actor, id, std::move(character), identity.displayName,
-				GakuMotion::facial_fit::StripCloneSuffix(std::move(faceName)), presetName});
+			if (GakuMotion::ObservedSceneActor(observations, actor)) continue;
+			if (!ReleaseActorSecondaryPhysics(core, actor.actor, actor.token, /*departed=*/true))
+			{
+				core.ensembleRestoreUnconfirmed = true;
+				core.ensembleNotice = "离场角色的物理绑定未能释放；已暂停动作注入";
+				core.player.Pause();
+				if (core.fnNotifyMotionPlaying) core.fnNotifyMotionPlaying(false);
+				g_motionSceneAllowed = false;
+				return false;
+			}
+			HelperEraseActorAnimatorCache(actor.actor);
+			LiveActorProps::AbandonActor(actor.token);
+			ActorModelVisibility::AbandonActor(actor.token);
+			departedRemoved = true;
+		}
+		if (departedRemoved)
+		{
+			core.ensembleNotice = "已解除离场角色绑定";
+			if (g_hostContext.logInfo)
+				g_hostContext.logInfo("[GakuMotion][PhotographyRoster] released departed physics & bindings; surviving actors preserved");
 		}
 	}
-	const bool hadActors = !core.sceneActorRegistry.Entries().empty();
-	const auto oldEpoch = core.sceneActorRegistry.Epoch();
-	if (core.PublishSceneActors(observations))
+	if (liveRosterChanged && !addedLiveActors)
 	{
-		ClearSecondaryPhysics(true);
-		HelperClearActorAnimatorCache();
+		if (const char* reason = RestoreForLiveRosterChange(core, observations)) {
+			core.actorProps.clear();
+			if (g_hostContext.logWarn) g_hostContext.logWarn(
+				"[GakuMotion][LiveRoster] blocked scene=%d reason=%s", core.liveOwnerScene, reason);
+			core.ensembleRestoreUnconfirmed = true;
+			core.ensembleNotice = "角色名单已变化，旧状态恢复未确认；已暂停动作注入";
+			core.player.Pause();
+			g_motionSceneAllowed = false;
+			return false;
+		}
+	}
+	else if (actorSetChanged && !addedLiveActors && (!LiveActorProps::RestoreAll(core) || !ActorModelVisibility::RestoreAll(core))) {
+		core.actorProps.clear();
+		core.ensembleRestoreUnconfirmed=true;
+		core.ensembleNotice="角色道具恢复未确认，已暂停注入；请重新进入场景";
+		core.player.Pause(); g_motionSceneAllowed=false; return false;
+	}
+	const bool lostTarget = core.PublishSceneActors(observations, addedLiveActors || preservePhotographyActors);
+	if (preservePhotographyActors)
+	{
+		bool removed = false;
+		for (size_t slot = 0; slot < core.ensemble.Followers().size(); ++slot)
+		{
+			if (!core.ensemble.HasMissingActor(slot, core.sceneActorRegistry)) continue;
+			if (!core.ensemble.ClearMissingActor(slot, core.sceneActorRegistry))
+			{
+				core.ensembleRestoreUnconfirmed = true;
+				core.ensembleNotice = "离场角色的物理绑定未能释放；已暂停动作注入";
+				core.player.Pause();
+				if (core.fnNotifyMotionPlaying) core.fnNotifyMotionPlaying(false);
+				g_motionSceneAllowed = false;
+				return false;
+			}
+			removed = true;
+		}
+		if (removed)
+		{
+			core.ensembleNotice = "已解除离场角色绑定";
+			if (g_hostContext.logInfo)
+				g_hostContext.logInfo("[GakuMotion][PhotographyRoster] removed departed bindings; remaining actors kept");
+		}
+		if (core.ensembleAutoAlignPending && core.ensembleAutoAlignEpoch == oldEpoch && !lostTarget)
+			core.ensembleAutoAlignEpoch = core.sceneActorRegistry.Epoch();
+	}
+	if (lostTarget)
+	{
+		if (!(preservePhotographyActors && anyPreviousSurvived))
+		{
+			ClearSecondaryPhysics(true);
+			HelperClearActorAnimatorCache();
+		}
 		NativeAudio::Release(GakuMotion::bgm::ReleaseReason::SceneLost);
 		core.PickBoundActorAsTarget(); // Old physics has been abandoned; bind only a fresh actor.
 	}
-	if (hadActors && oldEpoch != core.sceneActorRegistry.Epoch())
+	if (!addedLiveActors && oldCount && oldEpoch != core.sceneActorRegistry.Epoch() &&
+		!(preservePhotographyActors && anyPreviousSurvived))
 	{
 		void* current = observations.empty() ? nullptr : observations.front().actor;
 		if (current) StageLoader::BindContext(g_sceneOwner.sceneHandle, current);
 		if (!core.stageManager.OnActorSetChanged(current))
-			ProtectedCaptureFault("stage restoration failed during actor replacement");
+		{
+			// Actor replacement is not a capture transaction. A pending native
+			// scene unload keeps stage injection suspended and retries next tick;
+			// it must not permanently revoke the installed capture hooks.
+			GakuMotion::host::Info("[GakuMotion][Stage] actor replacement: restoration pending; stage injection suspended");
+		}
+	}
+	if (propScanDue || (refreshProps && propsScene && actorSetChanged)) scanProps(observations);
+	if (addedLiveActors && g_hostContext.logInfo)
+		g_hostContext.logInfo("[GakuMotion][LiveRoster] added scene=%d previous=%zu current=%zu",
+			core.liveOwnerScene, oldCount, observations.size());
+	if (liveRosterChanged && !addedLiveActors && g_liveDriver.MayInject() && !core.liveTakeoverRequest)
+	{
+		core.liveTakeoverRequest = LiveRosterExitRequest;
+		core.liveTakeoverRequestOwner = core.liveOwnerToken;
+		core.liveTakeoverRequestScene = core.liveOwnerScene;
+		core.liveControlNotice = "角色名单已变化，正在退出接管。";
+		if (g_hostContext.logInfo) g_hostContext.logInfo(
+			"[GakuMotion][LiveRoster] exit_queued scene=%d previous=%zu current=%zu",
+			core.liveOwnerScene, oldCount, observations.size());
 	}
 	return true;
-}
-
-static void TickPhotographyEnsemble(GakuMotion::Core& core, int nativeFrame, void* callbackActor = nullptr)
-{
-	const bool probeEnabled = core.InjectionAllowed();
-	PhotographyEnsembleProbe::SetEnabled(probeEnabled);
-	if (nativeFrame > 0 && probeEnabled) PhotographyEnsembleProbe::Tick(static_cast<uint64_t>(nativeFrame), callbackActor);
-	else if (!probeEnabled) PhotographyEnsembleProbe::Tick(0);
-	const auto& observed = PhotographyEnsembleProbe::CurrentFrame();
-	core.formation.available = nativeFrame > 0 && PhotographyEnsembleProbe::Eligible() &&
-		PhotographyEnsembleProbe::resolved && observed.available && observed.number == static_cast<uint64_t>(nativeFrame);
-	core.formation.verified = core.formation.available && PhotographyEnsembleProbe::ReadyForInjection();
-	if (core.formation.active && !probeEnabled && HasEnsemblePhysics())
-	{
-		ClearSecondaryPhysics(true);
-	}
 }

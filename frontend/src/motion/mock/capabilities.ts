@@ -108,6 +108,7 @@ export const SUPPORTED_EVENTS: MotionEventName[] = [
   'settings.changed',
   'import.progress',
   'appearance.changed',
+  'language.changed',
   'bridge.closed',
   'bone.changed',
   'gaze.changed',

@@ -13,6 +13,8 @@
 | 准备工具链与查看当前构建入口 | [构建指南](../BUILD_NOTES.md) |
 | 理解宿主、导入器、运行时与共享核心 | [架构](ARCHITECTURE.md) |
 | 了解 WebView2 前端与桥接协议 | [Web Panel 桥接](WEB_PANEL_BRIDGE.md)、[前端协议](../frontend/docs/motion-bridge-protocol.md)、[前端实现清单](../frontend/docs/motion-ui-implementation.md) |
+| 对接进程内控制契约与自动化工具 | [Control API v1](CONTROL_API_V1.md)、[MCP 工具手册](MCP_TOOLS.md)、[Control API v0（兼容基准）](CONTROL_API_V0.md)、[Scene Nodes API v1](SCENE_NODES_API_V1.md) |
+| 扩展摄影舞台、程序化灯光与验证边界 | [舞台与灯光](STAGE_LIGHTING.md) |
 | 读写动作与镜头文件 | [动作文件格式](formats/ACTION_FORMATS.md) |
 | 开发宿主插件 | [GakuLoader 插件指南](https://github.com/Gaku-Mod-Tools/GakuLoader/blob/main/docs/PLUGIN_DEVELOPMENT.md) |
 | 使用实验性多人舞台 | [摄影多人舞台](ENSEMBLE_STAGE_V1.md) |
@@ -22,3 +24,4 @@
 ## 源码维护
 
 发布线的源码范围与逐文件身份随该仓库的审核与清单文件维护；开发线的协作和历史记录保留在对应仓库。Agent 工作规则从 [AGENTS.md](../AGENTS.md) 开始。
+| 配置原生 Live 设备与 Art-Net | [Live 设备](NATIVE_LIVE_EQUIPMENT.md) |

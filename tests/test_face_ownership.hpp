@@ -96,9 +96,11 @@ static void TestFaceFamilyOwnership()
 	a.weights[4] = 82.f;
 	binding.Apply(actor, legacy, 0, api, true);
 	Check(Near(a.weights[4], 0) && Near(a.weights[5], 22),
-		"Motion without eye tracks during Animator takeover opens the eyelids and preserves iris weights");
-	Check(BlendshapeBinding::IdleBlinkWeight(3.57f) > .5f && BlendshapeBinding::IdleBlinkWeight(3.71f) == 0.f,
-		"the idle blink closes and reopens on the wall-clock schedule");
+		"Live motion without eye tracks opens the eyelids and preserves iris weights");
+	binding.idleBlinkSince = std::chrono::steady_clock::now() - std::chrono::milliseconds(3570);
+	binding.Apply(actor, legacy, 0, api, true);
+	Check(a.weights[4] > 50.f && Near(a.weights[5], 22) && BlendshapeBinding::IdleBlinkWeight(3.71f) == 0.f,
+		"Live standby blinks while the motion cursor is paused and opens again");
 	binding.Restore(actor, api);
 	Check(Near(a.weights[4], 82), "exiting takeover restores the original eyelid weight");
 	MotionClip authored = clip;
@@ -107,6 +109,37 @@ static void TestFaceFamilyOwnership()
 	binding.Apply(actor, authored, 0, api, true);
 	Check(Near(a.weights[4], 30) && binding.idleBlinkIndex < 0, "authored eyelids override standby blinking");
 	binding.Restore(actor, api);
+
+	g_current = "native facial ownership and finalization";
+	static int limitCalls, releaseCalls;
+	static float highlightEye;
+	limitCalls = releaseCalls = 0;
+	highlightEye = -1.f;
+	api.getNativeModel = [](void*) -> void* { return live == &a ? live : nullptr; };
+	api.nativeCorrectionSlots = [](void*, void*) { return std::vector<int>{6}; };
+	api.finishNativeWeights = [](void*, void* p, bool restoring)
+	{
+		if (restoring) { ++releaseCalls; return true; }
+		++limitCalls;
+		auto& weights = static_cast<Face*>(p)->weights;
+		weights[4] = std::min(weights[4], 20.f);
+		return true;
+	};
+	api.refreshHighlight = [](void*) { highlightEye = live->weights[4]; return true; };
+	authored.blendshape_names.push_back("under045");
+	authored.blendshape_weights = {.3f, .9f, .8f, .9f};
+	binding.Observe();
+	binding.Apply(actor, authored, 0, api, true);
+	Check(limitCalls == 1 && Near(highlightEye, 20.f) && Near(a.weights[6], 31.f),
+		"native eye limits precede highlight and correction indices stay game-owned");
+	Check(binding.diagnosticChannels[0].after == highlightEye && binding.diagnosticChannels[1].index == -1,
+		"diagnostics report limited eyelid weight and leave correction unbound");
+	binding.Restore(actor, api);
+	Check(limitCalls == 1 && releaseCalls == 1 && Near(highlightEye, 82.f) && Near(a.weights[6], 31.f),
+		"release refreshes native output from restored weights without reapplying limits");
+	binding.Apply(actor, legacy, 0, api, true);
+	Check(binding.idleBlinkIndex == -1 && binding.ownedIndices.empty() && Near(a.weights[4], 82.f),
+		"the native facial owner keeps idle blink when the clip has no eye expression");
 }
 
 static void TestCharacterDefaultPriorPlayback()

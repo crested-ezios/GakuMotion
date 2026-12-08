@@ -4,13 +4,12 @@ bool InitializeMotion()
 {
 	std::lock_guard<std::mutex> lifecycleLock(g_lifecycleMutex);
 	if (g_pluginInitialized) return true;
-	g_autoToolsShuttingDown.store(false, std::memory_order_release);
 	g_burstBridge.Configure(g_hostContext.pluginsRoot, [](void*, int32_t level, const char* message)
 	{
 		auto log = level > 0 ? g_hostContext.logWarn : g_hostContext.logInfo;
 		if (log) log("[GakuMotion][BurstBridge] %s", message);
 	}, nullptr);
-	g_multiBurstBridge.Configure(g_hostContext.pluginsRoot, [](void*, int32_t level, const char* message)
+	g_followerBridge.Configure(g_hostContext.pluginsRoot, [](void*, int32_t level, const char* message)
 	{
 		auto log = level > 0 ? g_hostContext.logWarn : g_hostContext.logInfo;
 		if (log) log("[GakuMotion][BurstBridge] %s", message);
@@ -62,17 +61,6 @@ bool InitializeMotion()
 
 	// Phase 0：先探测宿主能力，任何回调都可能缺失，必须先验后调
 	ValidateHostContext();
-	{
-		GakuMotion::audio::AudioPluginClient::PluginAvailability audioAvail{};
-		if (g_audioPlugin.TryClaimUnavailableNotice(audioAvail, false) && g_hostContext.logInfo)
-		{
-			g_hostContext.logInfo(
-				"[GakuMotion][Audio] GakuAudio plugin unavailable via %s (state=%s); skipping %s probes and keeping MCI/offline fallback",
-				GAKU_SERVICE_PLUGINS,
-				GakuMotion::audio::AudioPluginClient::PluginStateName(audioAvail.state),
-				GAKU_SERVICE_AUDIO_CORE);
-		}
-	}
 
 	// 先把日志与回调接上，再初始化 Core；否则 Core::Initialize 的日志会丢失
 	auto& core = GakuMotion::Core::Instance();
@@ -80,26 +68,19 @@ bool InitializeMotion()
 	core.player.controller.captureCheckEnforced = true;
 	core.camera.captureCheckEnforced = true;
 	core.fnBeforeInjection = PrepareProtectedInjection;
+	core.fnApplyActorModelHidden = ActorModelVisibility::Apply;
 	core.fnLogInfo = g_hostCaps.hasLogInfo ? g_hostContext.logInfo : nullptr;
 	core.fnLogWarn = g_hostCaps.hasLogWarn ? g_hostContext.logWarn : nullptr;
 	core.fnNotifyMotionPlaying = NotifyHostMotionPlaying;
+	core.fnReadFormationOrigin = GakuMotion::csharp_import::ReadFormationOrigin;
 	core.fnStartImport = StartMotionImport;
 	core.fnPollImport = PollMotionImport;
 	core.fnPollImportProgress = PollMotionImportWithProgress;
-	core.fnSaveTrackCoverPng = [](const std::vector<uint8_t>& rawBytes, std::string_view mimeHint,
-		const std::filesystem::path& targetDir, std::string& outFileName, std::string& outError) {
-		return GakuMotion::cover::SaveTrackCoverPng(rawBytes, mimeHint, targetDir, outFileName, outError, 512);
-	};
-	core.fnLoadTrackCoverDataUri = [](const std::filesystem::path& coverPath) {
-		return GakuMotion::cover::LoadCoverAsDataUri(coverPath, 512);
-	};
 	core.fnStartCameraImport = StartCameraImport;
 	core.fnPollCameraImport = PollCameraImport;
 	core.fnPickFile = GakuMotion::host::active ? nullptr : PickMotionFile;
 	core.fnBeginPickFile = GakuMotion::host::active ? BeginMotionFile : nullptr;
 	core.fnPollPickFile = GakuMotion::host::active ? PollMotionFile : nullptr;
-	core.fnActiveAudioEffectId = HelperActiveAudioEffectId;
-	g_audioPlugin.SetConfigRoot(GakuMotion::MotionPathFromUtf8(selected.configs));
 
 	// Bind audio helpers to player
 	auto& player = core.player;
@@ -112,17 +93,21 @@ bool InitializeMotion()
 	player.fnSeekAudio = HelperAudioSeek;
 	player.fnSeekPausedAudio = HelperAudioSeekPaused;
 	player.fnObserveAudio = HelperAudioObserve;
-	player.fnObserveAudioWithTime = HelperAudioObserveWithTime;
 	player.fnSetAudioVolume = HelperAudioSetVolume;
 	player.fnAudioVolumeSupport = HelperAudioVolumeSupport;
-	player.fnSupportsAudioPlaybackRate = HelperAudioSupportsRate;
-	player.fnSetAudioPlaybackRate = HelperAudioSetRate;
 	player.fnCanPlay = HelperCanPlay;
 
 	if (g_hostContext.pluginsRoot)
 	{
 		GakuMotion::csharp_import::SetPluginsRoot(WidePathToNarrow(g_hostContext.pluginsRoot));
 	}
+	core.fnSaveTrackCoverPng = [](const std::vector<uint8_t>& rawBytes, std::string_view mimeHint,
+		const std::filesystem::path& targetDir, std::string& outFileName, std::string& outError) {
+		return GakuMotion::cover::SaveTrackCoverPng(rawBytes, mimeHint, targetDir, outFileName, outError, 512);
+	};
+	core.fnLoadTrackCoverDataUri = [](const std::filesystem::path& coverPath) {
+		return GakuMotion::cover::LoadCoverAsDataUri(coverPath, 512);
+	};
 	GakuMotion::mouth_source::reader = GakuMotion::csharp_import::ReadMouthSource;
 	GakuMotion::mouth_source::extraReader = GakuMotion::csharp_import::ReadMouthSourceExtra;
 	GakuMotion::mouth_source::v2Reader = GakuMotion::csharp_import::ReadMouthSourceV2;
@@ -130,10 +115,11 @@ bool InitializeMotion()
 	{
 		GM_INFO("[GakuMotion][MouthSource] track=%s status=%s", directory, status);
 	};
-	core.SetGameRoot(ResolvePluginGameRootUtf8());
+	g_portraitCache.Configure(selected.configs, WidePathToNarrow(g_hostContext.gameRoot));
+	core.fnActiveAudioEffectId = [] { return g_audioPlugin.Available() ? g_audioPlugin.ActivePresetId() : std::string("off"); };
+	g_audioPlugin.SetConfigRoot(GakuMotion::MotionPathFromUtf8(selected.configs));
 	core.Initialize(localRoot, &selected);
-	g_portraitCache.Configure(core.configRoot, core.gameRoot);
-	g_trackCoverCache.Configure(WebPanelGetTrackCoverDataUri);
+	LiveEquipmentRuntime::Configure(core.configRoot);
 	HelperAudioSetVolume(player.musicVolume);
 	if (g_hostContext.logInfo) g_hostContext.logInfo("[GakuMotion][Paths] layout=%s configs=%s motions=%s",
 		selected.managed ? "gakuloader-v1" : "legacy-unmigrated", core.configRoot.c_str(), core.motionsRoot.c_str());
@@ -146,3 +132,6 @@ bool InitializeMotion()
 	g_pluginInitialized = true;
 	return true;
 }
+
+// IL2CPP became resolvable. The loader may dispatch this on a worker thread:
+// resolve exports and metadata only; managed object access is deferred to the

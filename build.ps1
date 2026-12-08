@@ -20,7 +20,7 @@ if ([string]::IsNullOrWhiteSpace($OutputRoot)) {
     $OutputRoot = Join-Path $repo 'build'
 }
 $OutputRoot = [IO.Path]::GetFullPath($OutputRoot)
-$runtimeInputs = @('GakuMotion.vcxproj', 'src/GakuMotionPlugin.cpp',
+$runtimeInputs = @('GakuMotion.vcxproj', 'src/GakuMotionPlugin.cpp', 'src/GkArtNet.cpp',
     'deps/KineTexture/src/KineTexture/Math.hpp')
 if ($LegacyImGui) {
     $runtimeInputs += 'deps/imgui/imgui.cpp'
@@ -38,7 +38,7 @@ $inputs = switch ($Target) {
     'Runtime' { $runtimeInputs }
     'NativeAOT' { $importInputs }
     'Frontend' { $frontendInputs }
-    'Contracts' { @('tests/test_stage_load_runtime.cpp') }
+    'Contracts' { @('tests/test_stage_load_runtime.cpp', 'tests/test_native_live.cpp') }
     default { $runtimeInputs + $importInputs + $frontendInputs }
 }
 foreach ($inputPath in $inputs) {
@@ -90,7 +90,7 @@ if ($Target -eq 'Runtime' -or $Target -eq 'All') {
         $nativeObjects = Join-Path $OutputRoot 'obj\native'
         New-Item -ItemType Directory -Path $nativeOutput,$nativeObjects -Force | Out-Null
         $compiler = Join-Path $msvc.FullName 'bin\Hostx64\x64\cl.exe'
-        $sources = @('src/GakuMotionPlugin.cpp', 'include/minhook/src/buffer.c',
+        $sources = @('src/GakuMotionPlugin.cpp', 'src/GkArtNet.cpp', 'include/minhook/src/buffer.c',
             'include/minhook/src/hook.c', 'include/minhook/src/trampoline.c',
             'include/minhook/src/hde/hde32.c', 'include/minhook/src/hde/hde64.c')
         $imguiArgs = @()
@@ -104,7 +104,7 @@ if ($Target -eq 'Runtime' -or $Target -eq 'All') {
             '/DWIN32', '/DNDEBUG', '/D_WINDOWS', '/D_USRDLL',
             "/I$(Join-Path $repo 'include')", "/I$(Join-Path $repo 'src')",
             "/I$(Join-Path $repo 'deps/KineTexture/src')") + $imguiArgs + @(
-            "/Fo$nativeObjects\") + $sources + @('winmm.lib', 'user32.lib', 'comdlg32.lib', 'windowscodecs.lib', 'ole32.lib', 'bcrypt.lib',
+            "/Fo$nativeObjects\") + $sources + @('winmm.lib', 'user32.lib', 'comdlg32.lib', 'windowscodecs.lib', 'ole32.lib', 'bcrypt.lib', 'ws2_32.lib',
             '/link', "/OUT:$(Join-Path $nativeOutput 'GakuMotion.dll')", '/SUBSYSTEM:WINDOWS', '/OPT:REF', '/OPT:ICF')
         & $compiler @args
         if ($LASTEXITCODE -ne 0) { throw ('Portable runtime build failed: ' + $LASTEXITCODE) }
@@ -177,7 +177,7 @@ $compiler = Join-Path $msvc.FullName 'bin\Hostx64\x64\cl.exe'
 $exe = Join-Path $OutputRoot 'stage_runtime_contracts.exe'
 $obj = Join-Path $OutputRoot 'stage_runtime_contracts.obj'
 $argsForCompiler = @('/nologo', '/std:c++20', '/utf-8', '/EHsc', '/MT', '/W4',
-    "/I$(Join-Path $repo 'src')", "/I$(Join-Path $repo 'include')",
+    "/I$(Join-Path $repo 'src')", "/I$(Join-Path $repo 'include')", "/I$(Join-Path $repo 'deps\KineTexture\src')",
     (Join-Path $repo 'tests\test_stage_load_runtime.cpp'), "/Fe:$exe", "/Fo:$obj")
 Push-Location -LiteralPath $OutputRoot
 try {
@@ -185,5 +185,90 @@ try {
     if ($LASTEXITCODE -ne 0) { throw ('Synthetic contract build failed: ' + $LASTEXITCODE) }
     & $exe
     if ($LASTEXITCODE -ne 0) { throw ('Synthetic contract tests failed: ' + $LASTEXITCODE) }
+    $scheduleExe = Join-Path $OutputRoot 'live_scheduling_probe_tests.exe'
+    $scheduleObj = Join-Path $OutputRoot 'live_scheduling_probe_tests.obj'
+    $scheduleArgs = @('/nologo', '/std:c++20', '/utf-8', '/EHsc', '/MT', '/W4',
+        "/I$(Join-Path $repo 'src')", "/I$(Join-Path $repo 'include')",
+        (Join-Path $repo 'tests\test_live_scheduling_probe.cpp'), "/Fe:$scheduleExe", "/Fo:$scheduleObj")
+    & $compiler @scheduleArgs
+    if ($LASTEXITCODE -ne 0) { throw ('Live scheduling probe build failed: ' + $LASTEXITCODE) }
+    & $scheduleExe
+    if ($LASTEXITCODE -ne 0) { throw ('Live scheduling probe tests failed: ' + $LASTEXITCODE) }
+    $captureExe = Join-Path $OutputRoot 'live_capture_contracts.exe'
+    $captureObj = Join-Path $OutputRoot 'live_capture_contracts.obj'
+    $captureArgs = @('/nologo', '/std:c++20', '/utf-8', '/EHsc', '/MT', '/W4',
+        "/I$(Join-Path $repo 'src')", "/I$(Join-Path $repo 'include')",
+        (Join-Path $repo 'tests\test_live_capture_guard.cpp'), "/Fe:$captureExe", "/Fo:$captureObj")
+    & $compiler @captureArgs
+    if ($LASTEXITCODE -ne 0) { throw ('Live capture contract build failed: ' + $LASTEXITCODE) }
+    & $captureExe
+    if ($LASTEXITCODE -ne 0) { throw ('Live capture contract tests failed: ' + $LASTEXITCODE) }
+    $clockExe = Join-Path $OutputRoot 'actor_clock_contracts.exe'
+    $clockArgs = @('/nologo', '/std:c++20', '/utf-8', '/EHsc', '/MT', '/W4',
+        "/I$(Join-Path $repo 'src')", (Join-Path $repo 'tests\test_actor_clock_mvp.cpp'),
+        "/Fe:$clockExe", "/Fo:$(Join-Path $OutputRoot 'actor_clock_contracts.obj')")
+    & $compiler @clockArgs
+    if ($LASTEXITCODE -ne 0) { throw ('Actor clock contract build failed: ' + $LASTEXITCODE) }
+    & $clockExe
+    if ($LASTEXITCODE -ne 0) { throw ('Actor clock contract tests failed: ' + $LASTEXITCODE) }
+    $maskExe = Join-Path $OutputRoot 'model_renderer_mask_contracts.exe'
+    & $compiler /nologo /std:c++20 /utf-8 /EHsc /MT /W4 "/I$(Join-Path $repo 'src')" (Join-Path $repo 'tests/test_model_renderer_mask.cpp') "/Fe:$maskExe" "/Fo:$(Join-Path $OutputRoot 'model_renderer_mask_contracts.obj')"
+    if ($LASTEXITCODE -ne 0) { throw 'Model renderer mask contract build failed.' }
+    & $maskExe
+    if ($LASTEXITCODE -ne 0) { throw 'Model renderer mask contract tests failed.' }
+    foreach ($fallback in @('force','array','force-array')) {
+        & $maskExe $fallback
+        if ($LASTEXITCODE -ne 0) { throw ('Model renderer fallback contract tests failed: ' + $fallback) }
+    }
+    $visibilityExe = Join-Path $OutputRoot 'actor_visibility_contracts.exe'
+    & $compiler /nologo /std:c++20 /utf-8 /EHsc /MT /W4 "/I$(Join-Path $repo 'src')" (Join-Path $repo 'tests/test_actor_model_visibility.cpp') "/Fe:$visibilityExe" "/Fo:$(Join-Path $OutputRoot 'actor_visibility_contracts.obj')"
+    if ($LASTEXITCODE -ne 0) { throw 'Actor visibility contract build failed.' }
+    & $visibilityExe
+    if ($LASTEXITCODE -ne 0) { throw 'Actor visibility contract tests failed.' }
+    $shadowExe = Join-Path $OutputRoot 'shadow_pose_contracts.exe'
+    & $compiler /nologo /std:c++20 /utf-8 /EHsc /MT /W4 "/I$(Join-Path $repo 'src')" (Join-Path $repo 'tests\test_shadow_pose_snapshot.cpp') "/Fe:$shadowExe" "/Fo:$(Join-Path $OutputRoot 'shadow_pose_contracts.obj')"
+    if ($LASTEXITCODE -ne 0) { throw ('Shadow pose contract build failed: ' + $LASTEXITCODE) }
+    & $shadowExe
+    if ($LASTEXITCODE -ne 0) { throw ('Shadow pose contract tests failed: ' + $LASTEXITCODE) }
+    $costumeExe = Join-Path $OutputRoot 'costume_physics_contracts.exe'
+    & $compiler /nologo /std:c++20 /utf-8 /EHsc /MT /W3 "/I$(Join-Path $repo 'src')" "/I$(Join-Path $repo 'include')" "/I$(Join-Path $repo 'deps/KineTexture/src')" (Join-Path $repo 'tests/test_costume_physics_capture.cpp') "/Fe:$costumeExe" "/Fo:$(Join-Path $OutputRoot 'costume_physics_contracts.obj')" winmm.lib user32.lib
+    if ($LASTEXITCODE -ne 0) { throw 'Costume physics contract build failed.' }
+    & $costumeExe
+    if ($LASTEXITCODE -ne 0) { throw 'Costume physics contract tests failed.' }
+    $coreExe = Join-Path $OutputRoot 'synthetic_core.exe'
+    $coreObj = Join-Path $OutputRoot 'synthetic_core.obj'
+    $coreArgs = @('/nologo', '/std:c++20', '/utf-8', '/EHsc', '/MT', '/W3',
+        "/I$(Join-Path $repo 'src')", "/I$(Join-Path $repo 'include')", "/I$(Join-Path $repo 'deps/KineTexture/src')",
+        (Join-Path $repo 'tests\test_refresh_core.cpp'), "/Fe:$coreExe", "/Fo:$coreObj", 'winmm.lib', 'user32.lib')
+    & $compiler @coreArgs
+    if ($LASTEXITCODE -ne 0) { throw ('Synthetic core build failed: ' + $LASTEXITCODE) }
+    $fixture = 'synthetic-fixture'
+    New-Item -ItemType Directory -Path (Join-Path $OutputRoot $fixture) -Force | Out-Null
+    & $coreExe $fixture
+    if ($LASTEXITCODE -ne 0) { throw ('Synthetic core tests failed: ' + $LASTEXITCODE) }
+    $propTimelineExe = Join-Path $OutputRoot 'stage_prop_timeline_contracts.exe'
+    & $compiler /nologo /std:c++20 /utf-8 /EHsc /MT "/I$repo/src" "/I$repo/deps/KineTexture/src" `
+        (Join-Path $repo 'tests/test_stage_prop_timeline.cpp') "/Fe:$propTimelineExe" "/Fo:$(Join-Path $OutputRoot 'stage_prop_timeline_contracts.obj')"
+    if ($LASTEXITCODE -ne 0) { throw 'Stage prop timeline contract compile failed.' }
+    & $propTimelineExe $OutputRoot
+    if ($LASTEXITCODE -ne 0) { throw 'Stage prop timeline contract failed.' }
+    $webForkExe = Join-Path $OutputRoot 'fork_web_panel_contracts.exe'
+    & $compiler /nologo /std:c++20 /utf-8 /EHsc /MT /W3 `
+        "/I$(Join-Path $repo 'src')" "/I$(Join-Path $repo 'include')" "/I$(Join-Path $repo 'deps/KineTexture/src')" `
+        (Join-Path $repo 'tests/test_fork_web_panel.cpp') "/Fe:$webForkExe" "/Fo:$(Join-Path $OutputRoot 'fork_web_panel_contracts.obj')" winmm.lib user32.lib
+    if ($LASTEXITCODE -ne 0) { throw ('Web/fork bridge contract build failed: ' + $LASTEXITCODE) }
+    & $webForkExe
+    if ($LASTEXITCODE -ne 0) { throw ('Web/fork bridge contract tests failed: ' + $LASTEXITCODE) }
+    foreach ($test in @('stage_lighting', 'stage_lighting_runtime', 'native_live', 'native_live_graph', 'native_live_task', 'native_live_catalog', 'native_live_composition', 'native_live_media', 'library_tempo')) {
+        $exe = Join-Path $OutputRoot ($test + '_contracts.exe')
+        $obj = Join-Path $OutputRoot ($test + '_contracts.obj')
+        $argsForCompiler = @('/nologo', '/std:c++20', '/utf-8', '/EHsc', '/MT', '/W4',
+            "/I$(Join-Path $repo 'src')", "/I$(Join-Path $repo 'include')", "/I$(Join-Path $repo 'deps\KineTexture\src')",
+            (Join-Path $repo ('tests\test_' + $test + '.cpp')), "/Fe:$exe", "/Fo:$obj")
+        & $compiler @argsForCompiler
+        if ($LASTEXITCODE -ne 0) { throw ('Synthetic contract build failed: ' + $test + ' ' + $LASTEXITCODE) }
+        & $exe
+        if ($LASTEXITCODE -ne 0) { throw ('Synthetic contract tests failed: ' + $test + ' ' + $LASTEXITCODE) }
+    }
 } finally { Pop-Location }
 Write-Host 'Synthetic contracts passed.'

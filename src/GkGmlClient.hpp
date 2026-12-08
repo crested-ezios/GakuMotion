@@ -5,9 +5,10 @@
 #include "GakuFileDrop.h"
 #include "GakuPaths.hpp"
 #include "GakuMotionServices.h"
+#include "GkVisualHandoff.hpp"
+#include "GkCameraHandoff.hpp"
 #include "GkRinhaFacialFit.hpp"
 #include <cstdarg>
-#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <atomic>
@@ -120,16 +121,6 @@ inline GakuUiTheme GetCurrentTheme() {
     }
     return GAKU_UI_THEME_DARK;
 }
-inline float GetCurrentUiScale() {
-    if (appearance.getAppearance) {
-        GakuUiAppearanceV1 data{};
-        if (appearance.getAppearance(sizeof(data), &data) == GAKU_OK &&
-            std::isfinite(data.uiScale) && data.uiScale > 0.0f) {
-            return data.uiScale;
-        }
-    }
-    return 1.0f;
-}
 inline void Write(GakuLogLevel level, const char* format, va_list args) {
     if (!log.write) return;
     char buffer[2048]{};
@@ -147,7 +138,38 @@ inline void Error(const char* format, ...) {
 }
 inline GakuStatus PublishPlayback() {
     const PlaybackService service{1u, sizeof(PlaybackService), IsPlaying};
-    return api.registerService(api.hostContext, GAKUMOTION_SERVICE_PLAYBACK_STATE, sizeof(service), &service);
+    const auto status=api.registerService(api.hostContext, GAKUMOTION_SERVICE_PLAYBACK_STATE, sizeof(service), &service);
+    if(status!=GAKU_OK)return status;
+    struct VisualService {uint32_t abiVersion,structSize;uint32_t(*request)(uint32_t);uint32_t(*isReleased)();};
+    const VisualService visuals{1u,sizeof(VisualService),visual_handoff::Request,visual_handoff::IsReleased};
+    const auto visualStatus=api.registerService(api.hostContext,"gakumotion.visual-handoff",sizeof(visuals),&visuals);
+    if(visualStatus!=GAKU_OK)Warn("[GakuMotion] Visual handoff service unavailable: %d",visualStatus);
+    const VisualService cameras{1u,sizeof(VisualService),camera_handoff::Request,camera_handoff::IsReleased};
+    const auto cameraStatus=api.registerService(api.hostContext,"gakumotion.camera-handoff",sizeof(cameras),&cameras);
+    if(cameraStatus!=GAKU_OK)Warn("[GakuMotion] Camera handoff service unavailable: %d",cameraStatus);
+    const GakuMotionCameraObserverV1 writes{1u,sizeof(writes),camera_handoff::NativeAbi,camera_handoff::Subscribe,camera_handoff::Unsubscribe,camera_handoff::SetTargets};
+    const auto writeStatus=api.registerService(api.hostContext,"gakumotion.camera-write-observer",sizeof(writes),&writes);
+    if(writeStatus!=GAKU_OK)Warn("[GakuMotion] Camera observer service unavailable: %d",writeStatus);
+    const GakuMotionCameraObserverV1 render{
+        GAKU_MOTION_CAMERA_OBSERVER_VERSION, sizeof(GakuMotionCameraObserverV1),
+        camera_handoff::RenderAvailable,
+        [](GakuMotionCameraObserverFn callback, void* user) {
+            return mainThread.isMainThread(mainThread.context)
+                ? camera_handoff::SubscribeRender(callback, user) : GAKU_E_CONFLICT;
+        },
+        [](GakuMotionCameraObserverFn callback, void* user) {
+            return mainThread.isMainThread(mainThread.context)
+                ? camera_handoff::UnsubscribeRender(callback, user) : GAKU_E_CONFLICT;
+        },
+        [](void* user, void* transform, void* camera) {
+            return mainThread.isMainThread(mainThread.context)
+                ? camera_handoff::SetRenderTargets(user, transform, camera) : GAKU_E_CONFLICT;
+        },
+    };
+    const auto renderStatus = api.registerService(api.hostContext,
+        GAKU_MOTION_CAMERA_RENDER_OBSERVER_SERVICE, sizeof(render), &render);
+    if (renderStatus != GAKU_OK) Warn("[GakuMotion] Camera render observer unavailable: %d", renderStatus);
+    return GAKU_OK;
 }
 // A host without the hotkey service reports GAKU_E_UNAVAILABLE instead of
 // failing activation; callers only log the miss.

@@ -12,10 +12,8 @@ namespace GakuMotion
 		void* actor{nullptr}; // Main-thread identity only; GUI never receives it.
 		int instanceId{0};
 		std::string character;
-		std::string displayName{};
-		std::string faceName{};
-		std::string presetName{};
-		std::string shortName{};
+		std::string displayName; // Optional name from the independent actor preset.
+		std::string faceName;
 	};
 	inline std::string GakuActorsPresetName(const std::string& name)
 	{
@@ -31,56 +29,42 @@ namespace GakuMotion
 		for(unsigned char c:label)if(c<32)return {};
 		return label;
 	}
+	inline std::string FormatSceneActorLabel(const SceneActorObservation& actor, size_t oneBasedIndex)
+	{
+		const auto label = !actor.displayName.empty() ? actor.displayName
+			: actor.character.empty() ? std::string("未识别角色") : FormatIdolDisplayName(actor.character.c_str());
+		return label + " · " + std::to_string(oneBasedIndex);
+	}
 	struct SceneActorEntry : SceneActorObservation { uint64_t token{0}; };
+	inline bool ObservedSceneActor(const std::vector<SceneActorObservation>& observations,
+		const SceneActorObservation& actor)
+	{
+		return std::any_of(observations.begin(), observations.end(), [&](const auto& current) {
+			return current.actor == actor.actor && current.instanceId == actor.instanceId;
+		});
+	}
 	struct GuiSceneActor
 	{
 		uint64_t token{0};
 		std::string label;
 		bool selected{false};
-		std::string character{};
-		std::string displayName{};
-		std::string shortName{};
+		bool modelHidden{false};
 	};
-
-	/// Resolves display name for UI/bridge metadata without changing FormatSceneActorLabel.
-	inline std::string ResolveSceneActorDisplayName(const SceneActorObservation& item)
+	struct GuiActorProp
 	{
-		if (!item.presetName.empty()) return item.presetName;
-		if (!item.displayName.empty()) return item.displayName;
-		if (!item.character.empty())
-		{
-			if (const char* cn = LookupIdolChineseName(item.character.c_str())) return cn;
-			return item.character;
-		}
-		return {};
-	}
-
-	/// Resolves compact idol card name (short given name -> preset -> displayName -> fallback).
-	inline std::string ResolveSceneActorShortName(const SceneActorObservation& item)
+		uint64_t actorToken{};
+		std::string rootName, propName, actorLabel;
+		int instanceId{};
+		bool active{}, controllable{}, hidden{};
+		bool timeline{};
+		int modelId{};
+		std::string modelName;
+		bool timelineLight{};
+	};
+	inline std::string ActorPropKey(const GuiActorProp& prop)
 	{
-		if (!item.shortName.empty()) return item.shortName;
-		if (!item.presetName.empty()) return item.presetName;
-		if (!item.character.empty())
-		{
-			if (const char* sn = LookupIdolShortName(item.character.c_str())) return sn;
-		}
-		if (!item.displayName.empty()) return item.displayName;
-		if (!item.character.empty())
-		{
-			if (const char* cn = LookupIdolChineseName(item.character.c_str())) return cn;
-			return item.character;
-		}
-		return "未识别角色";
-	}
-
-	/// Formats a scene actor's UI display label, preferring any user preset name.
-	inline std::string FormatSceneActorLabel(const SceneActorObservation& item, size_t oneBasedIndex)
-	{
-		const std::string name = !item.presetName.empty() ? item.presetName
-			: !item.displayName.empty() ? item.displayName + " (" + item.character + ")"
-			: item.character.empty() ? "未识别角色"
-			: FormatIdolDisplayName(item.character.c_str());
-		return name + " · " + std::to_string(oneBasedIndex);
+		return std::to_string(prop.actorToken) + "|" + std::to_string(prop.instanceId) +
+			"|" + prop.rootName + "/" + prop.propName;
 	}
 
 	class SceneActorRegistry
@@ -112,7 +96,6 @@ namespace GakuMotion
 				const auto* old = Find(observation.actor);
 				SceneActorEntry entry;
 				static_cast<SceneActorObservation&>(entry) = observation;
-				if (entry.shortName.empty()) entry.shortName = ResolveSceneActorShortName(entry);
 				entry.token = old && old->instanceId == observation.instanceId ? old->token : nextToken_++;
 				next.push_back(std::move(entry));
 			}

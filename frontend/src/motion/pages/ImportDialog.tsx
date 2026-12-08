@@ -5,7 +5,6 @@ import { Button } from '@/components/ui/button'
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -13,7 +12,8 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { motionStore, useMotionStore } from '../store'
+import { t } from '../i18n'
+import { motionStore, useMotionLanguage, useMotionStore } from '../store'
 import { CoverEditorModal } from '../components/CoverEditorModal'
 import { PendingBadge } from '../components/Unsupported'
 import { ImportCoverSlot } from './import/ImportCoverSlot'
@@ -21,6 +21,7 @@ import { ImportPlacementModal, ImportPositionCards, type PlacementDraft } from '
 import { ImportTrackRow } from './import/ImportTrackRow'
 
 export function ImportDialog() {
+  const lang = useMotionLanguage()
   const open = useMotionStore((state) => state.importForm.open)
   const form = useMotionStore((state) => state.importForm)
   const busy = useMotionStore((state) => state.dialogBusy)
@@ -83,41 +84,38 @@ export function ImportDialog() {
           data-testid="import-dialog"
         >
           <DialogHeader className="shrink-0 border-b border-border/60 px-5 pt-5 pb-3 pr-10">
-            <DialogTitle>{editing ? '管理选中曲目' : '添加到曲库'}</DialogTitle>
-            <DialogDescription>
-              支持单人曲与多机位团曲导入：可追加位置并配置相对 1 号位的初始偏移与朝向；共用同一镜头与音频轨道。
-            </DialogDescription>
+            <DialogTitle>{editing ? t(lang, 'import.editTitle') : t(lang, 'import.newTitle')}</DialogTitle>
           </DialogHeader>
 
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
             {!importSupported && (
               <Alert variant="warning">
                 <RiInformationFill className="size-4" />
-                <AlertDescription>当前原生桥未提供导入管线（library.import），无法真正导入。</AlertDescription>
+                <AlertDescription>{t(lang, 'import.noPipeline')}</AlertDescription>
               </Alert>
             )}
             {motionStore.isEditingActiveTrack() && (
               <Alert variant="warning">
                 <RiAlertFill className="size-4" />
-                <AlertDescription>正在编辑当前播放曲目；替换资源前需先停止播放。</AlertDescription>
+                <AlertDescription>{t(lang, 'import.activeTrackWarn')}</AlertDescription>
               </Alert>
             )}
 
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="min-w-0 space-y-1.5">
-                <Label htmlFor="import-title">曲目标题</Label>
+                <Label htmlFor="import-title">{t(lang, 'import.titleLabel')}</Label>
                 <Input
                   id="import-title"
-                  placeholder="自动根据文件名推荐"
+                  placeholder={t(lang, 'import.titlePlaceholder')}
                   value={form.title}
                   onChange={(event) => motionStore.setImportTitle(event.target.value)}
                 />
               </div>
               <div className="min-w-0 space-y-1.5">
-                <Label htmlFor="import-subtitle">副标题 / 作者</Label>
+                <Label htmlFor="import-subtitle">{t(lang, 'import.subtitleLabel')}</Label>
                 <Input
                   id="import-subtitle"
-                  placeholder="可选，多个作者用半角逗号 , 分隔"
+                  placeholder={t(lang, 'import.subtitlePlaceholder')}
                   value={form.subtitle}
                   onChange={(event) => motionStore.setImportSubtitle(event.target.value)}
                 />
@@ -128,7 +126,7 @@ export function ImportDialog() {
 
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <p className="text-base font-medium">演出轨道与位置成员</p>
+                <p className="text-base font-medium">{t(lang, 'import.tracksHeader')}</p>
                 <div className="flex items-center gap-2">
                   <Button
                     variant="outline"
@@ -137,7 +135,7 @@ export function ImportDialog() {
                     onClick={() => void motionStore.browseFiles('append')}
                   >
                     <RiFolderAddFill className="size-3.5" />
-                    追加文件…
+                    {t(lang, 'import.appendFiles')}
                   </Button>
                   <Button
                     type="button"
@@ -147,7 +145,7 @@ export function ImportDialog() {
                     onClick={() => motionStore.addImportPosition()}
                   >
                     <RiAddFill className="size-3.5" />
-                    追加位置
+                    {t(lang, 'import.addPosition')}
                   </Button>
                   {!dialogSupported && <PendingBadge />}
                 </div>
@@ -163,13 +161,13 @@ export function ImportDialog() {
               {/* Shared Camera & Audio card */}
               <div className="overflow-hidden rounded-lg border bg-card" data-testid="import-shared-camera-audio">
                 <div className="border-b border-border/60 bg-muted/25 px-3 py-2 text-sm font-semibold text-foreground">
-                  共享镜头与音频
+                  {t(lang, 'import.sharedHeader')}
                 </div>
                 <div className="divide-y divide-border/60">
                   <ImportTrackRow
                     slotKey="camera"
                     slotState={form.slots.camera}
-                    slotAriaLabel="镜头槽位"
+                    slotAriaLabel={t(lang, 'import.cameraSlotAria')}
                     timing={form.timing.camera}
                     showTiming
                     busy={busy}
@@ -180,7 +178,7 @@ export function ImportDialog() {
                   <ImportTrackRow
                     slotKey="audio"
                     slotState={form.slots.audio}
-                    slotAriaLabel="音频槽位"
+                    slotAriaLabel={t(lang, 'import.audioSlotAria')}
                     timing={form.timing.audio}
                     showTiming
                     busy={busy}
@@ -206,7 +204,7 @@ export function ImportDialog() {
                   )}
                   <div className="min-w-0 flex-1 space-y-0.5 text-sm">
                     <div className="truncate font-medium text-foreground">
-                      {form.audioProbe.title || '音频元数据'}
+                      {form.audioProbe.title || t(lang, 'import.audioMetaFallback')}
                       {form.audioProbe.artist && (
                         <span className="ml-2 text-muted-foreground">· {form.audioProbe.artist}</span>
                       )}
@@ -221,16 +219,16 @@ export function ImportDialog() {
 
               {unsupportedAudio > 0 && (
                 <p className="text-xs text-muted-foreground">
-                  {unsupportedAudio} 个不支持的音频文件未自动填入，可用“追加文件”后手动选择。
+                  {t(lang, 'import.unsupportedAudio', { count: unsupportedAudio })}
                 </p>
               )}
 
               <div className="grid gap-3 rounded-lg border bg-card/60 p-3 sm:grid-cols-2">
                 <div className="space-y-1.5">
-                  <Label htmlFor="import-source-fps" className="text-xs">源动作帧率</Label>
+                  <Label htmlFor="import-source-fps" className="text-xs">{t(lang, 'import.sourceFps')}</Label>
                   <Select
                     items={{
-                      '0': '自动检测',
+                      '0': t(lang, 'import.fpsAutoDetect'),
                       '25': '25 fps',
                       '30': '30 fps',
                       '60': '60 fps',
@@ -238,11 +236,11 @@ export function ImportDialog() {
                     value={String(form.sourceFps)}
                     onValueChange={(value) => motionStore.setImportSourceFps(Number(value))}
                   >
-                    <SelectTrigger id="import-source-fps" className="h-8 text-xs" aria-label="源动作帧率">
+                    <SelectTrigger id="import-source-fps" className="h-8 text-xs" aria-label={t(lang, 'import.sourceFps')}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="0">自动检测</SelectItem>
+                      <SelectItem value="0">{t(lang, 'import.fpsAutoDetect')}</SelectItem>
                       <SelectItem value="25">25 fps</SelectItem>
                       <SelectItem value="30">30 fps</SelectItem>
                       <SelectItem value="60">60 fps</SelectItem>
@@ -250,28 +248,28 @@ export function ImportDialog() {
                   </Select>
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="import-output-fps" className="text-xs">输出采样帧率</Label>
+                  <Label htmlFor="import-output-fps" className="text-xs">{t(lang, 'import.outputFps')}</Label>
                   <Select
                     items={{
-                      '0': '自动（保持原有）',
+                      '0': t(lang, 'import.fpsKeepOriginal'),
                       '30': '30 fps',
                       '60': '60 fps',
                     }}
                     value={String(form.fps)}
                     onValueChange={(value) => motionStore.setImportOutputFps(Number(value))}
                   >
-                    <SelectTrigger id="import-output-fps" className="h-8 text-xs" aria-label="输出采样帧率">
+                    <SelectTrigger id="import-output-fps" className="h-8 text-xs" aria-label={t(lang, 'import.outputFps')}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="0">自动（保持原有）</SelectItem>
+                      <SelectItem value="0">{t(lang, 'import.fpsKeepOriginal')}</SelectItem>
                       <SelectItem value="30">30 fps</SelectItem>
                       <SelectItem value="60">60 fps</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
                 <p className="sm:col-span-2 text-xs text-muted-foreground">
-                  自动检测依据身体骨骼与音频；修改已有曲目的帧率会重新烘焙动作。
+                  {t(lang, 'import.rebakeHint')}
                 </p>
               </div>
             </div>
@@ -280,25 +278,27 @@ export function ImportDialog() {
               <p className="break-all [overflow-wrap:anywhere] text-sm text-destructive">{form.activeTrackWarning}</p>
             )}
             {formError && importSupported && (
-              <p className="break-all [overflow-wrap:anywhere] text-xs text-muted-foreground">提示：{formError}</p>
+              <p className="break-all [overflow-wrap:anywhere] text-xs text-muted-foreground">
+                {t(lang, 'import.noticePrefix')}{formError}
+              </p>
             )}
           </div>
 
           <DialogFooter className="shrink-0 border-t border-border/60 bg-card px-5 py-3.5">
             <Button variant="outline" onClick={() => motionStore.closeImportForm()}>
-              取消
+              {t(lang, 'app.cancel')}
             </Button>
             {motionStore.isEditingActiveTrack() && (
               <Button variant="outline" disabled={form.pendingStopAndSave} onClick={() => void motionStore.stopPlaybackAndSave()}>
-                停止并保存
+                {t(lang, 'import.stopAndSave')}
               </Button>
             )}
             <Button
               disabled={!importSupported || !!formError || busy}
-              title={importSupported ? undefined : '导入管线待迁移'}
+              title={importSupported ? undefined : t(lang, 'import.pipelinePendingTitle')}
               onClick={() => void motionStore.submitImport()}
             >
-              {editing ? '保存修改' : '导入'}
+              {editing ? t(lang, 'import.saveChanges') : t(lang, 'import.submitImport')}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -42,11 +42,12 @@ import {
   type StudioSettings,
   type StudioState,
   type TelemetrySnapshot,
+  type UiLanguage,
   type Vector3,
   type VmdProbe,
 } from '../protocol'
 
-export type MotionPage = 'library' | 'motion' | 'camera' | 'stage' | 'settings' | 'developer'
+export type MotionPage = 'library' | 'motion' | 'camera' | 'stage' | 'settings' | 'developer' | 'external-stage' | 'live'
 
 export type LibraryFilter = 'all' | 'group' | 'camera' | 'audio' | 'facial' | 'motionOnly'
 export type LibrarySort = 'default' | 'title' | 'durationDesc' | 'durationAsc'
@@ -251,6 +252,7 @@ export interface MotionAppState {
   importProgress: ImportProgress | null
   motionsRoot: string
   appearance: MotionAppearance | null
+  language: UiLanguage
   // ---- Phase 2 domain snapshots ----
   bone: BoneState
   gaze: GazeState
@@ -274,12 +276,13 @@ export interface MotionAppState {
   seekStepSeconds: number
   precisionPanelOpen: boolean
   precisionPanelPinned: boolean
+  precisionJumpOpen: boolean
   pendingDelete: PendingDelete | null
   deleteStale: boolean
   importDialogOpen: boolean
   navigationError: string | null
   actionError: string | null
-  scrub: { active: boolean; value: number }
+  scrub: { active: boolean; value: number; pending?: boolean }
   cameraDraft: CameraSettings
   cameraExpected: CameraSettings | null
   cameraPending: boolean
@@ -339,6 +342,7 @@ export function initialState(): MotionAppState {
     importProgress: null,
     motionsRoot: 'gakumas-local/motions',
     appearance: null,
+    language: 'zh-CN',
     bone: { masterEnabled: true, overrides: [], notice: '' },
     gaze: {
       settings: { ...DEFAULT_GAZE_SETTINGS },
@@ -375,6 +379,7 @@ export function initialState(): MotionAppState {
     seekStepSeconds: 5,
     precisionPanelOpen: false,
     precisionPanelPinned: false,
+    precisionJumpOpen: false,
     pendingDelete: null,
     deleteStale: false,
     importDialogOpen: false,

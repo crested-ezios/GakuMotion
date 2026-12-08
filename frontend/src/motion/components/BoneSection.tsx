@@ -1,13 +1,24 @@
 import * as React from 'react'
 import { RiSearchFill } from '@remixicon/react'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { cn } from '@/lib/utils'
+import { boneGroupLabel, boneLabel, t } from '../i18n'
 import { ALL_BONES, BONE_GROUPS, type BoneOverrideEntry } from '../protocol'
-import { motionStore, useMotionStore } from '../store'
+import { motionStore, useMotionLanguage, useMotionStore } from '../store'
 import { DragFloat } from './DragFloat'
 import { PendingBadge } from './Unsupported'
 
@@ -18,6 +29,7 @@ const ANGLES: Array<{ key: 'x' | 'y' | 'z'; label: string }> = [
 ]
 
 export function BoneSection() {
+  const lang = useMotionLanguage()
   const bone = useMotionStore((state) => state.bone)
   const selectedHid = useMotionStore((state) => state.selectedBoneHid)
   const symmetrical = useMotionStore((state) => state.boneSymmetrical)
@@ -26,6 +38,7 @@ export function BoneSection() {
 
   const [boneSearch, setBoneSearch] = React.useState('')
   const [onlyOverridden, setOnlyOverridden] = React.useState(false)
+  const [resetAllOpen, setResetAllOpen] = React.useState(false)
 
   const selectedDef = React.useMemo(
     () => ALL_BONES.find((entry) => entry.hid === selectedHid) ?? null,
@@ -56,18 +69,20 @@ export function BoneSection() {
   const filteredGroups = React.useMemo(() => {
     const needle = boneSearch.trim().toLowerCase()
     return BONE_GROUPS.map((group) => ({
-      title: group.title,
+      id: group.key,
+      title: boneGroupLabel(lang, group),
       bones: group.bones.filter((boneDef) => {
         if (onlyOverridden && !hasOverride(boneDef.hid)) return false
         if (!needle) return true
         return (
+          boneLabel(lang, boneDef).toLowerCase().includes(needle) ||
           boneDef.labelZh.toLowerCase().includes(needle) ||
           boneDef.name.toLowerCase().includes(needle) ||
           String(boneDef.hid) === needle
         )
       }),
     })).filter((group) => group.bones.length > 0)
-  }, [boneSearch, onlyOverridden, hasOverride])
+  }, [boneSearch, onlyOverridden, hasOverride, lang])
 
   return (
     <div className="space-y-3" data-testid="bone-section">
@@ -79,19 +94,19 @@ export function BoneSection() {
           disabled={!supports('bone.setMaster')}
           onClick={() => void motionStore.setBoneMaster(!bone.masterEnabled)}
         >
-          {bone.masterEnabled ? '关闭覆盖总开关' : '开启覆盖总开关'}
+          {bone.masterEnabled ? t(lang, 'bone.disableMaster') : t(lang, 'bone.enableMaster')}
         </Button>
         <Button variant="outline" size="sm" disabled={!supports('bone.reload')} onClick={() => void motionStore.reloadBoneOverrides()}>
-          重新载入
+          {t(lang, 'bone.reload')}
         </Button>
         <Button variant="outline" size="sm" disabled={!supports('bone.saveToMotion')} onClick={() => void motionStore.saveBoneOverridesToMotion()}>
-          保存至当前曲目
+          {t(lang, 'bone.saveToMotion')}
         </Button>
         <Button variant="outline" size="sm" disabled={!supports('bone.saveToGlobal')} onClick={() => void motionStore.saveBoneOverridesToGlobal()}>
-          保存至全局
+          {t(lang, 'bone.saveToGlobal')}
         </Button>
-        <Button variant="outline" size="sm" disabled={!supports('bone.resetAll')} onClick={() => void motionStore.resetAllBoneOverrides()}>
-          全部重置
+        <Button variant="outline" size="sm" disabled={!supports('bone.resetAll')} onClick={() => setResetAllOpen(true)}>
+          {t(lang, 'bone.resetAll')}
         </Button>
         {!supports('bone.set') && <PendingBadge />}
       </div>
@@ -105,25 +120,25 @@ export function BoneSection() {
               <RiSearchFill className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
                 className="h-7 pl-7 text-xs"
-                placeholder="搜索骨骼名称..."
-                aria-label="搜索骨骼"
+                placeholder={t(lang, 'bone.searchPlaceholder')}
+                aria-label={t(lang, 'bone.searchAria')}
                 value={boneSearch}
                 onChange={(event) => setBoneSearch(event.target.value)}
               />
             </div>
             <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <Checkbox checked={onlyOverridden} onCheckedChange={(checked) => setOnlyOverridden(checked === true)} />
-              仅看已覆盖 ({bone.overrides.length})
+              {t(lang, 'bone.onlyOverridden', { count: bone.overrides.length })}
             </label>
           </div>
 
           <div className="max-h-72 space-y-3 overflow-y-auto p-2.5">
             {filteredGroups.length === 0 ? (
-              <p className="py-4 text-center text-xs text-muted-foreground">没有匹配的骨骼节点</p>
+              <p className="py-4 text-center text-xs text-muted-foreground">{t(lang, 'bone.noMatch')}</p>
             ) : (
               filteredGroups.map((group) => (
-                <div key={group.title}>
-                  <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                <div key={group.id}>
+                  <p className="mb-1.5 text-xs font-semibold tracking-wide text-muted-foreground">
                     {group.title}
                   </p>
                   <div className="flex flex-wrap gap-1">
@@ -141,7 +156,7 @@ export function BoneSection() {
                               : 'bg-muted/60 text-foreground/85 hover:bg-muted',
                         )}
                       >
-                        {boneDef.labelZh}
+                        {boneLabel(lang, boneDef)}
                         {hasOverride(boneDef.hid) ? ' *' : ''}
                       </button>
                     ))}
@@ -157,10 +172,14 @@ export function BoneSection() {
           <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-2">
             <p className="text-sm font-semibold">
               {selected
-                ? `${selectedDef?.labelZh ?? selected.boneName} (hid ${selected.humanoidId})${activeOverride ? '' : ' [未覆盖]'}`
-                : '选择左侧骨骼以编辑'}
+                ? `${selectedDef ? boneLabel(lang, selectedDef) : selected.boneName} (hid ${selected.humanoidId})`
+                : t(lang, 'bone.selectPrompt')}
             </p>
-            {activeOverride && <Badge variant="default">已覆盖</Badge>}
+            {selected && (
+              activeOverride
+                ? <Badge variant="default">{t(lang, 'bone.overriddenBadge')}</Badge>
+                : <Badge variant="muted">{t(lang, 'bone.unoverriddenBadge')}</Badge>
+            )}
           </div>
 
           {selected && (
@@ -171,7 +190,7 @@ export function BoneSection() {
                     checked={symmetrical}
                     onCheckedChange={(checked) => motionStore.setBoneSymmetrical(checked === true)}
                   />
-                  对称联动
+                  {t(lang, 'bone.symmetrical')}
                 </label>
                 <label className="flex items-center gap-2 text-xs">
                   <Checkbox
@@ -187,7 +206,7 @@ export function BoneSection() {
                       )
                     }
                   />
-                  世界坐标（否则局部坐标）
+                  {t(lang, 'bone.spaceWorld')}
                 </label>
               </div>
 
@@ -283,10 +302,10 @@ export function BoneSection() {
                     )
                   }
                 >
-                  全部归零
+                  {t(lang, 'bone.zeroAll')}
                 </Button>
                 <Button variant="outline" size="sm" onClick={() => void motionStore.resetBoneOverride(selected.humanoidId)}>
-                  恢复默认值
+                  {t(lang, 'bone.resetSingle')}
                 </Button>
               </div>
             </>
@@ -295,8 +314,10 @@ export function BoneSection() {
       </div>
 
       {bone.overrides.length > 0 && (
-        <div className="rounded-lg border bg-background/40 p-2.5">
-          <p className="mb-1.5 text-xs font-semibold text-muted-foreground">活跃覆盖（{bone.overrides.length}）</p>
+        <div className="border-t border-border/60 pt-2.5">
+          <p className="mb-1.5 text-xs font-semibold text-muted-foreground">
+            {t(lang, 'bone.activeOverrides', { count: bone.overrides.length })}
+          </p>
           <div className="flex flex-wrap gap-1.5">
             {bone.overrides.map((entry) => (
               <button
@@ -311,6 +332,26 @@ export function BoneSection() {
           </div>
         </div>
       )}
+
+      <AlertDialog open={resetAllOpen} onOpenChange={setResetAllOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t(lang, 'bone.resetAllTitle')}</AlertDialogTitle>
+            <AlertDialogDescription>{t(lang, 'bone.resetAllDesc')}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t(lang, 'app.cancel')}</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                setResetAllOpen(false)
+                void motionStore.resetAllBoneOverrides()
+              }}
+            >
+              {t(lang, 'bone.resetAllConfirm')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }

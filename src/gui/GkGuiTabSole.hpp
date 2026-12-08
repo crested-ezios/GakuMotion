@@ -121,6 +121,19 @@ namespace GakuMotion
 
 	inline void GuiOverlay::DrawSoleTab(const GuiContext& ctx)
 	{
+		if (!(footGroundingReadback == ctx.footGroundingSettings))
+			footGroundingDraft = footGroundingReadback = ctx.footGroundingSettings;
+		ImGui::Checkbox("VMD 脚底接地 IK", &footGroundingDraft.enabled);
+		ImGui::Checkbox("接地诊断日志", &footGroundingDraft.diagnostics);
+		ImGui::SliderFloat("接地高度范围", &footGroundingDraft.contactHeightM, .005f, .15f, "%.3f m");
+		ImGui::SliderFloat("接地过渡时间", &footGroundingDraft.blendSeconds, 0.f, 1.f, "%.2f s");
+		ImGui::SliderFloat("髋部最大下降", &footGroundingDraft.maxHipsDropM, 0.f, .30f, "%.3f m");
+		ImGui::SliderFloat("脚底最大校正角度", &footGroundingDraft.maxSoleAngleDeg, 0.f, 90.f, "%.0f°");
+		if (ImGui::Button("应用并保存接地设置") && ctx.fnSetFootGrounding)
+			ctx.fnSetFootGrounding(ctx.self, footGroundingDraft);
+		if (!ctx.footGroundingNotice.empty()) ImGui::TextWrapped("%s", ctx.footGroundingNotice.c_str());
+		ImGui::Separator();
+
 		if (!soleDraftReady)
 		{
 			soleDraft = ctx.soleSettings;
@@ -132,7 +145,7 @@ namespace GakuMotion
 			soleDraft.planeCalibrated = false;
 			soleDraft.shoeCalibrated = false;
 		}
-		ImGui::TextWrapped("v2 仅测量和可视化：不改姿态，在培育 / MMD 场景使用。培育靴粗略代理来自咲季蓝色靴子的网格证据；换装后尺寸仍按这份档案计算，可用于观察适用边界。");
+		ImGui::TextWrapped("鞋底测量和可视化使用下方的独立参考平面。培育靴粗略代理来自咲季蓝色靴子的网格证据；换装后尺寸仍按这份档案计算，可用于观察适用边界。");
 		if (ImGui::Button("启用培育靴粗略代理") && ctx.fnSetSoleSettings)
 		{
 			soleDraft.enabled = true;

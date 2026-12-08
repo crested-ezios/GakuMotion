@@ -1,5 +1,6 @@
 import { setCameraControlMode } from '../../cameraMode'
-import type { ClockRunMode, ClockSource } from '../../protocol'
+import { t } from '../../i18n'
+import type { ClockSelectionMode, ClockSource } from '../../protocol'
 import { parseTransportFrame, parseTransportTime } from '../../time'
 import type { SliceBundle, StoreContext } from '../context'
 import { normalizeAudioEffectState, normalizeClockState } from '../normalizersCore'
@@ -47,6 +48,8 @@ export function createTransportSlice(ctx: StoreContext): SliceBundle<ReturnType<
       setPrecisionPanelOpen: (precisionPanelOpen: boolean): void => ctx.set({ precisionPanelOpen }),
 
       setPrecisionPanelPinned: (precisionPanelPinned: boolean): void => ctx.set({ precisionPanelPinned }),
+
+      setPrecisionJumpOpen: (precisionJumpOpen: boolean): void => ctx.set({ precisionJumpOpen }),
 
       setImportDialogOpen: (open: boolean): void => ctx.set({ importDialogOpen: open }),
 
@@ -127,22 +130,32 @@ export function createTransportSlice(ctx: StoreContext): SliceBundle<ReturnType<
       scrubCommit: (seconds: number): void => {
         const state = ctx.getState()
         if (!state.scrub.active) return
+        // 54yq: keep showing the committed time until the native player reaches it.
+        const scrub = { active: false, value: seconds, pending: true }
+        const finish = (): void => {
+          if (ctx.getState().scrub === scrub) ctx.set({ scrub: { active: false, value: 0 } })
+        }
         ctx.set({
-          scrub: { active: false, value: seconds },
+          scrub,
           probeScrubEnd: state.probeScrubEnd + 1,
           probeLastScrubValue: seconds,
         })
-        void ctx.client().request('player.scrubEnd', { seconds }).catch((error) => ctx.reportActionError(error))
+        window.setTimeout(finish, 2000)
+        void ctx.client().request('player.scrubEnd', { seconds }).catch((error) => {
+          finish()
+          ctx.reportActionError(error)
+        })
       },
 
       seekTime: async (input: string): Promise<void> => {
+        const lang = ctx.getState().language
         const seconds = parseTransportTime(input)
         if (seconds === null) {
-          ctx.set({ navigationError: '时间格式无效：请输入非负秒数或 mm:ss.mmm。' })
+          ctx.set({ navigationError: t(lang, 'err.seekTimeFormat') })
           return
         }
         if (seconds > ctx.getState().player.duration) {
-          ctx.set({ navigationError: '时间超出演出时长；可用动作帧输入检查末采样。' })
+          ctx.set({ navigationError: t(lang, 'err.seekTimeRange') })
           return
         }
         try {
@@ -166,14 +179,15 @@ export function createTransportSlice(ctx: StoreContext): SliceBundle<ReturnType<
       },
 
       seekFrame: async (input: string): Promise<void> => {
+        const lang = ctx.getState().language
         const frame = parseTransportFrame(input)
         if (frame === null) {
-          ctx.set({ navigationError: '帧号格式无效：请输入从 0 开始的非负整数。' })
+          ctx.set({ navigationError: t(lang, 'err.seekFrameFormat') })
           return
         }
         const { totalFrames } = ctx.getState().player
         if (totalFrames <= 0 || frame >= totalFrames) {
-          ctx.set({ navigationError: '帧号超出范围；末帧为总采样帧数减 1。' })
+          ctx.set({ navigationError: t(lang, 'err.seekFrameRange') })
           return
         }
         try {
@@ -254,7 +268,7 @@ export function createTransportSlice(ctx: StoreContext): SliceBundle<ReturnType<
         }
       },
 
-      setClockRunMode: async (runMode: ClockRunMode): Promise<void> => {
+      setClockRunMode: async (runMode: ClockSelectionMode): Promise<void> => {
         try {
           const next = await ctx.client().request('clock.setRunMode', { runMode })
           ctx.set({ clock: normalizeClockState(next), actionError: null })
@@ -264,6 +278,7 @@ export function createTransportSlice(ctx: StoreContext): SliceBundle<ReturnType<
       },
 
       configureClock: async (patch: {
+        auto?: boolean
         source?: ClockSource
         fpsNumerator?: number
         fpsDenominator?: number

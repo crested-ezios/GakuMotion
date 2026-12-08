@@ -8,8 +8,6 @@
 
 #include <string>
 #include <vector>
-#include <array>
-#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -27,6 +25,11 @@
 #include <windows.h>
 #include <commdlg.h>
 #include <objbase.h>
+#include <shlobj.h>
+#ifdef _MSC_VER
+#pragma comment(lib, "shell32.lib")
+#pragma comment(lib, "ole32.lib")
+#endif
 #undef near
 #undef far
 
@@ -47,7 +50,8 @@ namespace GakuMotion
 		Camera = 2,  // 镜头
 		Stage = 3,   // 舞台
 		Settings = 4,// 设置
-		Developer = 5// 开发（仅开发者模式显示）
+		Developer = 5, // 开发（仅开发者模式显示）
+		ExternalStage = 6
 	};
 
 	// -----------------------------------------------------------------------------
@@ -57,6 +61,8 @@ namespace GakuMotion
 	{
 		std::string id;            // 唯一标识（如文件夹名）
 		std::string title;         // 显示标题
+        std::string sourceVmd, libraryFolder;
+        bool externalFolder{false};
 		std::string motionFile;    // 动作文件（.vmd, .gkmotion, .gkclip）
 		std::string facialFile;    // 表情文件（.vmd 等）
 		std::string cameraFile;    // 镜头文件（.vmd, .gkcamera）
@@ -137,10 +143,7 @@ namespace GakuMotion
 		uint32_t eyeBoneFrames{0};
 		uint32_t morphFrames{0};
 		uint32_t cameraFrames{0};
-		bool hasRootOrigin{false};
-		float rootOriginX{0.0f};
-		float rootOriginY{0.0f};
-		float rootOriginZ{0.0f};
+		uint32_t bodyEndFrame{0}, morphEndFrame{0};
 
 		bool CanUseAsMotion() const { return valid && bodyBoneFrames > 0; }
 		bool CanUseAsFacial() const { return valid && (morphFrames > 0 || eyeBoneFrames > 0); }
@@ -215,75 +218,26 @@ namespace GakuMotion
 			return false;
 		};
 
-		struct RootBoneSample
+		const uint32_t scanCount = boneCount;
+		for (uint32_t i = 0; i < scanCount; ++i)
 		{
-			bool seen{false};
-			uint32_t minFrame{0};
-			float pos[3]{0.0f, 0.0f, 0.0f};
-			float rot[4]{0.0f, 0.0f, 0.0f, 1.0f};
-		};
-		struct RootBoneSpec
-		{
-			const char* bytes;
-			size_t len;
-		};
-		static constexpr RootBoneSpec kRootBones[5] = {
-			{"\x91\x53\x82\xC4\x82\xCC\x90\x65", 8}, // 全ての親
-			{"\x83\x5A\x83\x93\x83\x5E\x81\x5B", 8}, // センター
-			{"\x83\x4F\x83\x8B\x81\x5B\x83\x75", 8}, // グルーブ
-			{"\x8D\x98", 2},                         // 腰
-			{"\x89\xBA\x94\xBC\x90\x67", 6},         // 下半身
-		};
-		std::array<RootBoneSample, 5> rootSamples{};
+			char bname[16]{};
+			file.read(bname, 15);
+			if (!file) return info;
+			uint32_t frame = 0;
+			file.read(reinterpret_cast<char*>(&frame), 4);
+			if (!file) return info;
 
-		constexpr size_t kRecordBytes = 111;
-		constexpr uint32_t kChunkRecords = 512;
-		std::vector<char> chunkBuffer(
-			boneCount > 0 ? static_cast<size_t>((std::min)(boneCount, kChunkRecords)) * kRecordBytes : size_t{0});
-		uint32_t remainingBones = boneCount;
-		while (remainingBones > 0)
-		{
-			const uint32_t batch = (std::min)(remainingBones, kChunkRecords);
-			const std::streamsize bytesToRead =
-				static_cast<std::streamsize>(batch) * static_cast<std::streamsize>(kRecordBytes);
-			file.read(chunkBuffer.data(), bytesToRead);
-			if (!file || file.gcount() != bytesToRead) return info;
-
-			for (uint32_t i = 0; i < batch; ++i)
+			if (IsEyeBone(bname))
 			{
-				const char* rec = chunkBuffer.data() + static_cast<size_t>(i) * kRecordBytes;
-				char bname[16]{};
-				std::memcpy(bname, rec, 15);
-
-				if (IsEyeBone(bname))
-				{
-					++info.eyeBoneFrames;
-				}
-				else if (bname[0] != '\0')
-				{
-					++info.bodyBoneFrames;
-					size_t nameLen = 0;
-					while (nameLen < 15 && bname[nameLen] != '\0') ++nameLen;
-					for (size_t r = 0; r < 5; ++r)
-					{
-						if (nameLen == kRootBones[r].len &&
-						    std::memcmp(bname, kRootBones[r].bytes, kRootBones[r].len) == 0)
-						{
-							uint32_t frame = 0;
-							std::memcpy(&frame, rec + 15, 4);
-							if (!rootSamples[r].seen || frame < rootSamples[r].minFrame)
-							{
-								rootSamples[r].seen = true;
-								rootSamples[r].minFrame = frame;
-								std::memcpy(rootSamples[r].pos, rec + 19, 12);
-								std::memcpy(rootSamples[r].rot, rec + 31, 16);
-							}
-							break;
-						}
-					}
-				}
+				++info.eyeBoneFrames;
 			}
-			remainingBones -= batch;
+			else if (bname[0] != '\0')
+			{
+				++info.bodyBoneFrames;
+				info.bodyEndFrame = (std::max)(info.bodyEndFrame, frame);
+			}
+			file.seekg(92, std::ios::cur);
 		}
 
 		// 精确跳至骨骼记录块末尾
@@ -304,6 +258,15 @@ namespace GakuMotion
 				if (static_cast<uint64_t>(morphCount) <= remAfterMorphCount / 23ull)
 				{
 					info.morphFrames = morphCount;
+					for (uint32_t i = 0; i < morphCount; ++i)
+					{
+						file.seekg(15, std::ios::cur);
+						uint32_t frame = 0;
+						file.read(reinterpret_cast<char*>(&frame), 4);
+						if (!file) return VmdProbeInfo{};
+						info.morphEndFrame = (std::max)(info.morphEndFrame, frame);
+						file.seekg(4, std::ios::cur);
+					}
 					const auto morphBlockEnd = posAfterBones + 4 + static_cast<std::streamoff>(static_cast<uint64_t>(morphCount) * 23ull);
 					file.seekg(morphBlockEnd, std::ios::beg);
 				}
@@ -336,65 +299,6 @@ namespace GakuMotion
 		}
 
 		info.valid = true;
-		if (info.bodyBoneFrames > 0)
-		{
-			double worldPos[3]{0.0, 0.0, 0.0};
-			double worldRot[4]{0.0, 0.0, 0.0, 1.0};
-			for (size_t r = 0; r < 5; ++r)
-			{
-				if (!rootSamples[r].seen) continue;
-				const double lx = std::isfinite(rootSamples[r].pos[0]) ? -static_cast<double>(rootSamples[r].pos[0]) : 0.0;
-				const double ly = std::isfinite(rootSamples[r].pos[1]) ? static_cast<double>(rootSamples[r].pos[1]) : 0.0;
-				const double lz = std::isfinite(rootSamples[r].pos[2]) ? -static_cast<double>(rootSamples[r].pos[2]) : 0.0;
-
-				const double tx = 2.0 * (worldRot[1] * lz - worldRot[2] * ly);
-				const double ty = 2.0 * (worldRot[2] * lx - worldRot[0] * lz);
-				const double tz = 2.0 * (worldRot[0] * ly - worldRot[1] * lx);
-				worldPos[0] += lx + worldRot[3] * tx + (worldRot[1] * tz - worldRot[2] * ty);
-				worldPos[1] += ly + worldRot[3] * ty + (worldRot[2] * tx - worldRot[0] * tz);
-				worldPos[2] += lz + worldRot[3] * tz + (worldRot[0] * ty - worldRot[1] * tx);
-
-				const float rxRaw = rootSamples[r].rot[0];
-				const float ryRaw = rootSamples[r].rot[1];
-				const float rzRaw = rootSamples[r].rot[2];
-				const float rwRaw = rootSamples[r].rot[3];
-				if (std::isfinite(rxRaw) && std::isfinite(ryRaw) && std::isfinite(rzRaw) && std::isfinite(rwRaw))
-				{
-					const double rx = -static_cast<double>(rxRaw);
-					const double ry = static_cast<double>(ryRaw);
-					const double rz = -static_cast<double>(rzRaw);
-					const double rw = static_cast<double>(rwRaw);
-					const double n2 = rx * rx + ry * ry + rz * rz + rw * rw;
-					if (n2 > 1e-12)
-					{
-						const double inv = 1.0 / std::sqrt(n2);
-						const double lrx = rx * inv, lry = ry * inv, lrz = rz * inv, lrw = rw * inv;
-						const double nx = worldRot[3] * lrx + worldRot[0] * lrw + worldRot[1] * lrz - worldRot[2] * lry;
-						const double ny = worldRot[3] * lry + worldRot[1] * lrw + worldRot[2] * lrx - worldRot[0] * lrz;
-						const double nz = worldRot[3] * lrz + worldRot[2] * lrw + worldRot[0] * lry - worldRot[1] * lrx;
-						const double nw = worldRot[3] * lrw - worldRot[0] * lrx - worldRot[1] * lry - worldRot[2] * lrz;
-						const double mn2 = nx * nx + ny * ny + nz * nz + nw * nw;
-						if (mn2 > 1e-12)
-						{
-							const double minv = 1.0 / std::sqrt(mn2);
-							worldRot[0] = nx * minv;
-							worldRot[1] = ny * minv;
-							worldRot[2] = nz * minv;
-							worldRot[3] = nw * minv;
-						}
-					}
-				}
-			}
-			constexpr double kMmdToUnityScale = 0.07795;
-			auto cleanCoord = [](double v) -> float {
-				const float f = static_cast<float>(v * kMmdToUnityScale);
-				return (!std::isfinite(f) || f == 0.0f) ? 0.0f : f;
-			};
-			info.rootOriginX = cleanCoord(worldPos[0]);
-			info.rootOriginY = cleanCoord(worldPos[1]);
-			info.rootOriginZ = cleanCoord(worldPos[2]);
-			info.hasRootOrigin = true;
-		}
 		if (info.cameraFrames > 0 && info.bodyBoneFrames == 0 && info.morphFrames == 0)
 			info.tendency = VmdTendency::CameraOnly;
 		else if (info.bodyBoneFrames > 0 && info.morphFrames > 0)
@@ -449,7 +353,7 @@ namespace GakuMotion
 	// 非阻塞异步文件选择器 (Non-blocking Async File Dialog)
 	// -----------------------------------------------------------------------------
 	static const wchar_t kAllImportFilter[] =
-		L"演出文件 (*.vmd;*.gkcamera;*.wav;*.mp3;*.flac;*.ogg;*.m4a;*.aac;*.opus)\0*.vmd;*.gkcamera;*.wav;*.mp3;*.flac;*.ogg;*.oga;*.m4a;*.aac;*.opus\0所有文件 (*.*)\0*.*\0\0";
+		L"演出文件 (*.vmd;*.gkcamera;*.wav)\0*.vmd;*.gkcamera;*.wav\0所有文件 (*.*)\0*.*\0\0";
 
 	static const wchar_t kMotionFilter[] =
 		L"动作 VMD (*.vmd)\0*.vmd\0所有文件 (*.*)\0*.*\0\0";
@@ -461,7 +365,7 @@ namespace GakuMotion
 		L"镜头文件 (*.vmd;*.gkcamera)\0*.vmd;*.gkcamera\0所有文件 (*.*)\0*.*\0\0";
 
 	static const wchar_t kAudioFilter[] =
-		L"音频文件 (*.wav;*.mp3;*.flac;*.ogg;*.m4a;*.aac;*.opus)\0*.wav;*.mp3;*.flac;*.ogg;*.oga;*.m4a;*.aac;*.opus\0所有文件 (*.*)\0*.*\0\0";
+		L"WAV 无损音频 (*.wav)\0*.wav\0所有文件 (*.*)\0*.*\0\0";
 
 	class AsyncFileDialog
 	{
@@ -566,6 +470,23 @@ namespace GakuMotion
 			return true;
 		}
 
+        bool OpenFolder(int slot = -5, HWND owner = nullptr)
+        {
+            if (isRunning.load()) return false;
+            if (worker.joinable()) worker.join();
+            targetSlot=slot; ownerHwnd=owner; hasCompleted=false; pickedFiles.clear(); isRunning.store(true);
+            worker=std::thread([this] {
+                HRESULT hr=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+                BROWSEINFOW info{}; info.hwndOwner=ownerHwnd; info.lpszTitle=L"选择动作文件夹";
+                info.ulFlags=BIF_RETURNONLYFSDIRS|BIF_NEWDIALOGSTYLE;
+                auto* item=SHBrowseForFolderW(&info); std::vector<std::string> result;
+                if(item) { wchar_t path[32768]{}; if(SHGetPathFromIDListW(item,path)) result.push_back(WideToUtf8(path)); CoTaskMemFree(item); }
+                { std::lock_guard<std::mutex> lock(dataMutex); pickedFiles=std::move(result); hasCompleted=true; }
+                if(SUCCEEDED(hr)) CoUninitialize(); isRunning.store(false);
+            });
+            return true;
+        }
+
 		bool Poll(std::vector<std::string>& outFiles, int& outSlot)
 		{
 			if (!hasCompleted) return false;
@@ -645,7 +566,6 @@ namespace GakuMotion
 	{
 		std::string suggestedTitle;
 		std::string motionCandidate;
-		std::vector<std::string> motionCandidates;
 		std::string facialCandidate;
 		std::string cameraCandidate;
 		std::string audioCandidate;
@@ -678,14 +598,19 @@ namespace GakuMotion
 				VmdProbeInfo probe = ProbeCameraOrVmdFile(path);
 				vmdAndCamCandidates.push_back({path, probe});
 			}
-			else if (ext == ".wav" || ext == ".mp3" || ext == ".flac" || ext == ".ogg" ||
-			         ext == ".oga" || ext == ".m4a" || ext == ".aac" || ext == ".opus")
+			else if (ext == ".wav")
 			{
 				wavAudios.push_back(path);
 			}
+			else if (ext == ".mp3" || ext == ".ogg" || ext == ".flac" || ext == ".m4a")
+			{
+				// 不支持（导入链只接受 PCM WAV）。记下来只为了给出可读的提示，
+				// 绝不能被推荐成音频候选，否则用户会拿到一个必然失败的导入。
+				otherAudios.push_back(path);
+			}
 		}
 
-		// 优先选择支持的本地音频
+		// 只推荐原生 .wav 音频
 		if (!wavAudios.empty())
 			res.audioCandidate = wavAudios.front();
 		res.unsupportedAudioCount = static_cast<int>(otherAudios.size());
@@ -785,44 +710,21 @@ namespace GakuMotion
 		// 3. 动作分配：优先从仅动作/动作+表情中挑选，关键词为平手判定
 		std::vector<std::string> motionCandidatesPool = motionOnlyList;
 		motionCandidatesPool.insert(motionCandidatesPool.end(), motionAndFacialList.begin(), motionAndFacialList.end());
-		if (motionCandidatesPool.empty())
-		{
-			for (const auto& item : vmdAndCamCandidates)
-			{
-				if (item.probe.CanUseAsMotion()) motionCandidatesPool.push_back(item.path);
-			}
-		}
 
-		// Deduplicate and sort body motion candidates by filename for deterministic multi-VMD slot mapping.
-		for (const auto& path : motionCandidatesPool)
-		{
-			if (std::find(res.motionCandidates.begin(), res.motionCandidates.end(), path) == res.motionCandidates.end())
-			{
-				res.motionCandidates.push_back(path);
-			}
-		}
-		auto FileNameLower = [](const std::string& p) -> std::string
-		{
-			std::string name = WideToUtf8(std::filesystem::path(Utf8ToWide(p)).filename().wstring());
-			for (auto& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-			return name;
-		};
-		std::sort(res.motionCandidates.begin(), res.motionCandidates.end(),
-		          [&](const std::string& a, const std::string& b)
-		          {
-			          const std::string la = FileNameLower(a);
-			          const std::string lb = FileNameLower(b);
-			          if (la != lb) return la < lb;
-			          return a < b;
-		          });
-
-		if (!motionOnlyList.empty() || !motionAndFacialList.empty())
+		if (!motionCandidatesPool.empty())
 		{
 			res.motionCandidate = PickBest(motionCandidatesPool, HasMotionKeyword);
 		}
-		else if (!res.motionCandidates.empty())
+		else
 		{
-			res.motionCandidate = res.motionCandidates.front();
+			for (const auto& item : vmdAndCamCandidates)
+			{
+				if (item.probe.CanUseAsMotion())
+				{
+					res.motionCandidate = item.path;
+					break;
+				}
+			}
 		}
 
 		// 4. 若未匹配到独立表情文件，但动作文件自身携带表情（MotionAndFacial），则表情复用该文件

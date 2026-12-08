@@ -1,6 +1,5 @@
 import * as React from 'react'
 import {
-  RiEyeFill,
   RiOrderPlayFill,
   RiPauseFill,
   RiPlayFill,
@@ -14,8 +13,8 @@ import {
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
-import { PLAY_MODES } from '../protocol'
-import { motionStore, useMotionShallow, useMotionStore } from '../store'
+import { playModeLabel, t } from '../i18n'
+import { motionStore, useMotionLanguage, useMotionShallow, useMotionStore } from '../store'
 import { validTimeline } from '../time'
 import { AlbumCover } from './AlbumCover'
 import { CoverEditorModal } from './CoverEditorModal'
@@ -66,9 +65,10 @@ export function TransportBar() {
   const capabilities = useMotionStore((state) => state.capabilities)
   const seekStepSeconds = useMotionStore((state) => state.seekStepSeconds)
   const precisionOpen = useMotionStore((state) => state.precisionPanelOpen)
-  const precisionPinned = useMotionStore((state) => state.precisionPanelPinned)
+  const precisionJumpOpen = useMotionStore((state) => state.precisionJumpOpen)
   const scrubActive = useMotionStore((state) => state.scrub.active)
   const cameraModeIndex = useMotionStore(() => motionStore.cameraQuickModeIndex())
+  const lang = useMotionLanguage()
 
   const supports = React.useCallback((method: string) => capabilities.includes(method), [capabilities])
   const hasClip = validTimeline(player.totalFrames, player.fps)
@@ -101,13 +101,12 @@ export function TransportBar() {
       .join(' / ')
   }, [currentEntry?.subtitle])
 
-  const playModeLabels = PLAY_MODES
-  const normalizedPlayMode =
-    player.playMode >= 0 && player.playMode < playModeLabels.length ? player.playMode : 1
-  const currentPlayModeLabel = playModeLabels[normalizedPlayMode] ?? playModeLabels[0]
+  const normalizedPlayMode = player.playMode >= 0 && player.playMode < 4 ? player.playMode : 1
+  const currentPlayModeLabel = playModeLabel(lang, normalizedPlayMode)
   const PlayModeIcon = playModeIcon(normalizedPlayMode)
 
   const showSourceNotice = loaded.sourceMissing || loaded.sourceChanged
+  const displayTitle = loaded.motionKey ? player.title : t(lang, 'app.noTrack')
 
   return (
     <TooltipProvider delayDuration={300}>
@@ -123,17 +122,18 @@ export function TransportBar() {
           sourceMissing={loaded.sourceMissing}
           navigationError={navigationError}
           precisionOpen={precisionOpen}
+          precisionJumpOpen={precisionJumpOpen}
         />
 
         {/* Main 3-Zone Player Bar */}
         <div className="flex min-h-[72px] items-center justify-between gap-4 px-5 py-2.5">
-          {/* Left: Album cover + Title + Status + Time + Actor */}
+          {/* Left: Album cover + Title + Status */}
           <div className="flex min-w-0 flex-1 items-center gap-3">
             {currentEntry ? (
               <button
                 type="button"
-                title="点击编辑曲目封面"
-                aria-label={`编辑 ${currentEntry.title} 封面`}
+                title={t(lang, 'transport.editCoverTitle')}
+                aria-label={t(lang, 'transport.editCoverAria', { title: currentEntry.title })}
                 data-testid="transport-cover-button"
                 onClick={() => motionStore.openCoverEditorForTrack(currentEntry.id, 'transport')}
                 className={cn(
@@ -163,35 +163,35 @@ export function TransportBar() {
                   className="min-w-0 truncate text-base font-semibold leading-snug text-foreground"
                   data-testid="transport-title"
                 >
-                  {player.title}
+                  {displayTitle}
                 </div>
                 {clockRunMode === 'recording' && (
                   <span
                     data-testid="transport-recording-badge"
-                    className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-micro font-medium text-amber-600 dark:text-amber-400"
+                    className="shrink-0 rounded border border-warning/40 bg-warning/10 px-1.5 py-0.5 text-micro font-medium text-warning"
                   >
-                    供录制
+                    {t(lang, 'transport.recordingBadge')}
                   </span>
                 )}
                 {!supports('player.scrubBegin') && <PendingBadge />}
               </div>
               <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                 <span className="truncate">
-                  {currentSubtitle || (hasClip ? '演出已加载' : '')}
+                  {currentSubtitle || (hasClip ? t(lang, 'transport.loadedState') : '')}
                 </span>
               </div>
             </div>
           </div>
 
-          {/* Center: PlayMode hot-toggle + Rewind + Play/Pause + Fast-Forward + Stop */}
+          {/* Center: PlayMode hot-toggle + Rewind + Play/Pause + Fast-Forward + Preview First Frame */}
           <div className="flex shrink-0 items-center gap-1.5">
-            <IconTooltip label={`播放模式：${currentPlayModeLabel}（点击切换）`}>
+            <IconTooltip label={t(lang, 'transport.playModeTooltip', { mode: currentPlayModeLabel })}>
               <Button
                 type="button"
                 variant="ghost"
                 size="icon"
                 className="size-9 rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-                aria-label="切换播放模式"
+                aria-label={t(lang, 'transport.cyclePlayModeAria')}
                 data-testid="transport-playmode-toggle"
                 disabled={!supports('playlist.setMode')}
                 onClick={() => void motionStore.cyclePlayMode()}
@@ -200,13 +200,13 @@ export function TransportBar() {
               </Button>
             </IconTooltip>
 
-            <IconTooltip label={`快退 ${seekStepSeconds} 秒 (←)`}>
+            <IconTooltip label={t(lang, 'transport.rewindTooltip', { seconds: seekStepSeconds })}>
               <Button
                 type="button"
                 variant="ghost"
                 size="icon"
                 className="size-9 rounded-md text-foreground/85 hover:bg-accent"
-                aria-label="快退"
+                aria-label={t(lang, 'transport.rewindAria')}
                 disabled={!hasClip || !supports('player.seek')}
                 onClick={() => void motionStore.seekRelative(-seekStepSeconds)}
               >
@@ -214,13 +214,21 @@ export function TransportBar() {
               </Button>
             </IconTooltip>
 
-            <IconTooltip label={isPlaying ? '暂停 (Space / F9)' : isPaused || isPreview ? '继续播放 (Space / F9)' : '播放 (Space / F9)'}>
+            <IconTooltip
+              label={
+                isPlaying
+                  ? t(lang, 'transport.pauseTooltip')
+                  : isPaused || isPreview
+                    ? t(lang, 'transport.resumeTooltip')
+                    : t(lang, 'transport.playTooltip')
+              }
+            >
               <Button
                 type="button"
                 variant="default"
                 size="icon"
                 className="size-10 rounded-full shadow-sm transition-transform active:scale-95"
-                aria-label={isPlaying ? '暂停' : '播放'}
+                aria-label={isPlaying ? t(lang, 'transport.pause') : t(lang, 'transport.play')}
                 disabled={!hasClip || !transportSupported}
                 onClick={() => void (isPlaying ? motionStore.pause() : motionStore.play())}
               >
@@ -228,13 +236,13 @@ export function TransportBar() {
               </Button>
             </IconTooltip>
 
-            <IconTooltip label={`快进 ${seekStepSeconds} 秒 (→)`}>
+            <IconTooltip label={t(lang, 'transport.forwardTooltip', { seconds: seekStepSeconds })}>
               <Button
                 type="button"
                 variant="ghost"
                 size="icon"
                 className="size-9 rounded-md text-foreground/85 hover:bg-accent"
-                aria-label="快进"
+                aria-label={t(lang, 'transport.forwardAria')}
                 disabled={!hasClip || !supports('player.seek')}
                 onClick={() => void motionStore.seekRelative(seekStepSeconds)}
               >
@@ -242,30 +250,17 @@ export function TransportBar() {
               </Button>
             </IconTooltip>
 
-            <IconTooltip label="停止：归零并恢复游戏动作 (F10)">
+            <IconTooltip label={t(lang, 'transport.previewFirstFrameTooltip')}>
               <Button
                 type="button"
                 variant="ghost"
                 size="icon"
                 className="size-9 rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-                aria-label="停止"
-                disabled={!hasClip || !supports('player.stop')}
-                onClick={() => void motionStore.stop()}
-              >
-                <RiStopFill className="size-[18px]" />
-              </Button>
-            </IconTooltip>
-            <IconTooltip label="预览第一帧：暂停并定位到当前动作的起始帧">
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="size-8 rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-                aria-label="预览第一帧"
+                aria-label={t(lang, 'transport.previewFirstFrame')}
                 disabled={!hasClip || !supports('player.seekFrame') || scrubActive}
                 onClick={() => void motionStore.seekFrame('0')}
               >
-                <RiEyeFill className="size-4" />
+                <RiStopFill className="size-[18px]" />
               </Button>
             </IconTooltip>
             {!transportSupported && <PendingBadge />}
@@ -280,7 +275,7 @@ export function TransportBar() {
             musicVolumeSupport={musicVolumeSupport}
             musicVolumeNotice={musicVolumeNotice}
             precisionOpen={precisionOpen}
-            precisionPinned={precisionPinned}
+            precisionJumpOpen={precisionJumpOpen}
             navigationError={navigationError}
             supports={supports}
           />

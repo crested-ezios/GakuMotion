@@ -35,7 +35,19 @@ namespace GakuMotion
 		void (*reportFacialFit)(const char* component, const char* decision, const char* faceName){nullptr};
 		void (*reportMouthFit)(const char* decision, const char* faceName, const char* tableSha256, uint32_t qualityGrade){nullptr};
 
+		void* (*getNativeModel)(void* actor){nullptr};
+		bool (*isCurrentNativeModel)(void* actor, void* model){nullptr};
+		std::vector<int> (*nativeCorrectionSlots)(void* actor, void* model){nullptr};
+		bool (*finishNativeWeights)(void* actor, void* model, bool restoring){nullptr};
+		void (*correctNativeEyePitch)(void* actor){nullptr};
+
 		bool Ready() const { return getModel && getCount && getName && getWeight && setWeight; }
+		void* NativeModel(void* actor) const { return getNativeModel ? getNativeModel(actor) : nullptr; }
+		bool HasModel(void* actor, void* model, bool nativeBound) const
+		{
+			return model && (nativeBound && isCurrentNativeModel
+				? isCurrentNativeModel(actor, model) : getModel(actor) == model);
+		}
 	};
 
 	// Separate from morph ownership: even a body-only clip owns native talk
@@ -88,7 +100,7 @@ namespace GakuMotion
 		std::vector<std::string> ownedNames;
 		std::vector<float> ownedSavedWeights;
 		bool written{false};
-		bool ownsEyes{false};
+		bool ownsEyes{false}, boundNativePipeline{false};
 		bool boundIdleBlinkEnabled{false};
 		int idleBlinkIndex{-1};
 		std::chrono::steady_clock::time_point idleBlinkSince{};
@@ -164,22 +176,27 @@ namespace GakuMotion
 			if (blinkCaptured && api.writeBlink && api.writeBlink(facial, false, true)) blinkSuppressed = true;
 		}
 
-		void Restore(void* actor, const FaceApi& api, bool* highlightResult = nullptr)
+		void Restore(void* actor, const FaceApi& api, bool* derivedResult = nullptr)
 		{
-			if (highlightResult) *highlightResult = true;
+			if (derivedResult) *derivedResult = true;
 			// A costume/scene may destroy the previous model. Never write through
 			// a stale model pointer; restore only when the actor still owns it.
-			const bool liveModel = written && api.Ready() && api.getModel(actor) == model;
+			const bool liveModel = written && api.Ready() && api.HasModel(actor, model, boundNativePipeline);
 			if (liveModel)
 			{
 				for (size_t i = 0; i < ownedIndices.size(); ++i)
 					api.setWeight(model, ownedIndices[i], ownedSavedWeights[i]);
+				if (boundNativePipeline && api.finishNativeWeights)
+				{
+					const bool refreshed = api.finishNativeWeights(actor, model, true);
+					if (derivedResult) *derivedResult = refreshed;
+				}
 			}
 			RestoreBlink(actor, api);
 			if (liveModel && ownsEyes)
 			{
 				const bool refreshed = api.refreshHighlight && api.refreshHighlight(actor);
-				if (highlightResult) *highlightResult = refreshed;
+				if (derivedResult) *derivedResult &= refreshed;
 			}
 			const bool keepEnableBaseline = enableBaseline;
 			const float keepMultiplier = baselineMultiplier;
@@ -205,7 +222,7 @@ namespace GakuMotion
 			const auto previous = *this;
 			if (previous.written)
 			{
-				if (!api.Ready() || api.getModel(actor) != previous.model ||
+				if (!api.Ready() || !api.HasModel(actor, previous.model, previous.boundNativePipeline) ||
 					previous.ownedIndices.size() != previous.ownedSavedWeights.size() ||
 					previous.ownedIndices.size() != previous.ownedNames.size()) return {true, false};
 				const int count = api.getCount(previous.model);
@@ -213,11 +230,11 @@ namespace GakuMotion
 					if (previous.ownedIndices[i] < 0 || previous.ownedIndices[i] >= count ||
 						api.getName(previous.model, previous.ownedIndices[i]) != previous.ownedNames[i]) return {true, false};
 			}
-			bool highlightRestored = true;
-			Restore(actor, api, &highlightRestored);
+			bool derivedRestored = true;
+			Restore(actor, api, &derivedRestored);
 			if (previous.written)
 			{
-				result.confirmed = api.Ready() && api.getModel(actor) == previous.model &&
+				result.confirmed = api.Ready() && api.HasModel(actor, previous.model, previous.boundNativePipeline) &&
 					previous.ownedIndices.size() == previous.ownedSavedWeights.size();
 				if (result.confirmed)
 				{
@@ -240,9 +257,9 @@ namespace GakuMotion
 					!api.readBlink(previous.facial, useBlink, disabled) || useBlink != previous.savedUseBlink ||
 					disabled != previous.savedAutoDisabled) result.confirmed = false;
 			}
-			// Highlight refresh is a real mutation with no readable acknowledgement
-			// beyond its existing success callback. Require that callback when owned.
-			if (!highlightRestored) result.confirmed = false;
+			// Highlight and bind-vertex refresh report their managed invocation
+			// result. Restored weight readback cannot confirm these derived values.
+			if (!derivedRestored) result.confirmed = false;
 			if (!result.confirmed) *this = previous;
 			return result;
 		}
@@ -254,8 +271,11 @@ namespace GakuMotion
 		{
 			if (!api.Ready()) return;
 			facial_fit::Ensure();
-			void* current = api.getModel(actor);
-			if (current != model || boundClip != &clip || names != clip.blendshape_names || boundCharacterOverride != characterOverride ||
+			void* current = api.NativeModel(actor);
+			const bool nativePipeline = current != nullptr;
+			if (!current) current = api.getModel(actor);
+			if (nativePipeline != boundNativePipeline || current != model || boundClip != &clip ||
+				names != clip.blendshape_names || boundCharacterOverride != characterOverride ||
 				boundMikuMouthFit != enableMikuMouthFit || boundMikuEyeFit != enableMikuEyeFit ||
 				boundFacialFitAllowUnverified != facialFitAllowUnverified ||
 				boundFacialFitGeneration != facial_fit::generation || boundIdleBlinkEnabled != enableIdleBlink)
@@ -284,6 +304,13 @@ namespace GakuMotion
 				model = current;
 				boundClip = &clip;
 				boundIdleBlinkEnabled = enableIdleBlink;
+				boundNativePipeline = nativePipeline;
+				const auto correctionSlots = nativePipeline && api.nativeCorrectionSlots
+					? api.nativeCorrectionSlots(actor, model) : std::vector<int>{};
+				const auto isCorrection = [&](int index)
+				{
+					return std::find(correctionSlots.begin(), correctionSlots.end(), index) != correctionSlots.end();
+				};
 				names = clip.blendshape_names;
 				boundCharacterOverride = characterOverride;
 				boundMikuMouthFit = enableMikuMouthFit;
@@ -315,6 +342,7 @@ namespace GakuMotion
 				{
 					const std::string name = api.getName(model, j);
 					modelNames.push_back(name);
+					if (isCorrection(j)) continue;
 					auto found = std::find(names.begin(), names.end(), name);
 					if (found == names.end()) continue;
 					size_t i = static_cast<size_t>(found - names.begin());
@@ -357,7 +385,7 @@ namespace GakuMotion
 					if (enableMikuMouthFit && externalFit.mouthClaim) families |= 4;
 					if (enableMikuEyeFit && externalFit.eyeClaim) { families |= 3; ownsEyes = true; }
 				}
-				if (enableIdleBlink && !ownsEyes &&
+				if (enableIdleBlink && !nativePipeline && !ownsEyes &&
 				    std::count(modelNames.begin(), modelNames.end(), "b_eye.eye_001") == 1)
 				{
 					const bool authoredEyes = std::any_of(names.begin(), names.end(), [](const std::string& name) {
@@ -376,6 +404,7 @@ namespace GakuMotion
 				}
 				for (int j = 0; j < count; ++j)
 				{
+					if (isCorrection(j)) continue;
 					const auto found = std::find(names.begin(), names.end(), modelNames[j]);
 					const int slot = found == names.end() ? -1 : static_cast<int>(found - names.begin());
 					if (slot < 0 && !(families & ExpressionFamily(modelNames[j]))) continue;
@@ -435,9 +464,10 @@ namespace GakuMotion
 				}
 			}
 			if (!api.Ready()) return;
-			void* current = api.getModel(actor);
 			if (observe)
 			{
+				void* current = api.NativeModel(actor);
+				if (!current) current = api.getModel(actor);
 				diagnosticModel = current;
 				diagnosticStatus = current ? GAKU_FACE_COUNT_INVALID : GAKU_FACE_MODEL_MISSING;
 			}
@@ -508,12 +538,13 @@ namespace GakuMotion
 					d.before = api.getWeight(model, ownedIndices[i]);
 				}
 				api.setWeight(model, ownedIndices[i], target);
-				if (observe && diagnosticSlot < diagnosticChannels.size())
-					diagnosticChannels[diagnosticSlot].after = api.getWeight(model, ownedIndices[i]);
 				written = true;
 			}
-			// The actor may already have calculated its material before the host
-			// hook. Recalculate only the eye highlight from the final custom eyes.
+			if (written && boundNativePipeline && api.finishNativeWeights)
+				api.finishNativeWeights(actor, model, false);
+			if (observe)
+				for (auto& channel : diagnosticChannels)
+					if (channel.index >= 0) channel.after = api.getWeight(model, channel.index);
 			if (written && ownsEyes && api.refreshHighlight) api.refreshHighlight(actor);
 		}
 	};

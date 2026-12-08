@@ -21,12 +21,9 @@ namespace GakuMotion
 			if (ImGui::BeginTabItem("动作"))
 			{
 				DrawMotionExperiments(ctx);
-				bool muteSe = ctx.muteNativeSoundEffects;
-				if (ImGui::Checkbox("播放 MMD 时屏蔽游戏音效（默认开启）", &muteSe))
-				{
-					if (ctx.fnSetMuteNativeSoundEffects) ctx.fnSetMuteNativeSoundEffects(ctx.self, muteSe);
-				}
-				ImGui::TextWrapped("仅在 MMD 表演期间静音游戏 Se 音效（含界面音效），不影响动作歌曲；停止播放、离开场景或受保护拍照时自动恢复，修改会持久化保存。");
+				// Waist support and BeforeQuartz are internal (crested 21032db). The game SE
+				// mute and the lighting/video studio live in the Web Panel; this legacy
+				// overlay's GuiContext does not carry them.
 				ImGui::Spacing();
 				ImGui::Separator();
 				ImGui::Spacing();
@@ -105,12 +102,6 @@ namespace GakuMotion
 			{
 				ImGui::Spacing();
 				DrawStageLoadReplacementControl(ctx);
-				ImGui::EndTabItem();
-			}
-
-			if (ImGui::BeginTabItem("布光与视频"))
-			{
-				DrawStageStudio(overlay, ctx);
 				ImGui::EndTabItem();
 			}
 
