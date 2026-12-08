@@ -569,7 +569,7 @@ namespace GakuMotion::csharp_import
 			json += ",\"camera_fps\":";
 			json += cameraFpsBuffer;
 			char cameraScaleBuffer[64]{};
-			std::snprintf(cameraScaleBuffer, sizeof(cameraScaleBuffer), "%.6f", request.cameraScale > 0.0f ? request.cameraScale : 0.083f);
+			std::snprintf(cameraScaleBuffer, sizeof(cameraScaleBuffer), "%.6f", request.cameraScale > 0.0f ? request.cameraScale : 0.080f);
 			json += ",\"camera_scale\":";
 			json += cameraScaleBuffer;
 			json += ",\"camera_root_registration\":";

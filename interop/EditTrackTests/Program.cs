@@ -1305,11 +1305,11 @@ internal static unsafe class Program
                 JsonObject metaAuto = Info(trackAuto);
                 var posAuto = (JsonArray)metaAuto["positions"]!;
 
-                // MMD -> Unity: (-x, y, -z) * 0.07795
-                // origin1 = (-0.7795, 0.0, +0.38975)
-                // origin2 = (+0.7795, +0.007795, -0.38975) -> delta = (+1.559, 0.007795 snapped to 0, -0.7795)
-                // origin3 = (-0.7795, +0.07795, +0.38975)  -> delta = (0, +0.07795 >= 0.02 kept, 0)
-                const float scale = 0.07795f;
+                // MMD -> Unity: (-x, y, -z) * 0.080
+                // origin1 = (-0.80, 0.0, +0.40)
+                // origin2 = (+0.80, +0.008, -0.40) -> delta = (+1.60, 0.008 snapped to 0, -0.80)
+                // origin3 = (-0.80, +0.080, +0.40) -> delta = (0, +0.080 >= 0.02 kept, 0)
+                const float scale = 0.080f;
                 Require(Math.Abs(posAuto[0]!["x"]!.GetValue<float>()) < 1e-6f &&
                         Math.Abs(posAuto[0]!["y"]!.GetValue<float>()) < 1e-6f &&
                         Math.Abs(posAuto[0]!["z"]!.GetValue<float>()) < 1e-6f, "slot 1 must be clamped to origin");

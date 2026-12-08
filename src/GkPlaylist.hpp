@@ -50,7 +50,7 @@ namespace GakuMotion
 		std::string cameraVmd;
 		std::string cameraRootRegistration{"auto"}; // auto | off | required (camera root pairing)
 		float cameraFps{60.0f};
-		float cameraScale{0.083f};
+		float cameraScale{0.080f};
 		std::string editKey;      // Non-empty when editing an existing library entry (directory key)
 		std::string editDir;      // Filled by Core from editKey
 		bool disableMorph{false}; // True when user explicitly selects (留空) for facial track

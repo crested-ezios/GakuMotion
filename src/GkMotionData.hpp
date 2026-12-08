@@ -240,7 +240,7 @@ namespace GakuMotion
 		uint32_t total_frames{0};
 		float duration_seconds{0.0f};
 		uint32_t bone_count{0};
-		float root_scale{0.083f};
+		float root_scale{0.080f};
 
 		std::vector<BoneMeta> bones;
 		// Parent chain for gkclip playback: bone_parents[i] is the INDEX into

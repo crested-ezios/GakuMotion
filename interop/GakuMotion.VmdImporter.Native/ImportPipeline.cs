@@ -108,7 +108,7 @@ internal static partial class ImportPipeline
 
     private static readonly string[] EyeOnlyBones = { "両目", "左目", "右目" };
     private const double DefaultCameraFps = 60.0;
-    private const double DefaultCameraScale = 0.083;
+    private const double DefaultCameraScale = 0.080;
 
     private static string SlotDirectory(string trackRoot, int slot1Based) =>
         slot1Based <= 1 ? trackRoot : Path.Combine(trackRoot, "positions", $"slot_{slot1Based}");
