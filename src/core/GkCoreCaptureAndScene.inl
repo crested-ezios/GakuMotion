@@ -29,7 +29,8 @@ namespace GakuMotion
 	inline bool Core::SceneNodesAllowed() const
 	{
 		return controlActive && initialized && currentActor && !captureSuspended &&
-			InjectionAllowed() && !stageStoppedByTransport && player.state != PlaybackState::Stopped;
+			InjectionAllowed() && !stageStoppedByTransport && !stageManager.ExternalBackgroundOwned() &&
+			player.state != PlaybackState::Stopped;
 	}
 
 	inline void Core::RefreshSceneNodes()

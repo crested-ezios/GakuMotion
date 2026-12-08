@@ -57,7 +57,8 @@ namespace StageLoadOverride
     inline bool Allowed()
     {
         if (!enabled.load(std::memory_order_acquire) ||
-            !g_runtimeReady.load(std::memory_order_acquire) || !ProtectionOnUnityThread()) return false;
+            !g_runtimeReady.load(std::memory_order_acquire) || !ProtectionOnUnityThread() ||
+            StageInterop::OwnsPhotographyBackground()) return false;
         RefreshProtectedContext(true);
         return g_activeSceneVerified &&
             GakuMotion::stage_load::receipt.Context(SceneOwnerRuntime::cachedActiveScene,

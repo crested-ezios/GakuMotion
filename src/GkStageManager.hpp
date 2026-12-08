@@ -328,11 +328,46 @@ namespace GakuMotion
 			return false;
 		}
 
+		bool ExternalBackgroundOwned() const
+		{
+			std::lock_guard lock(stageMutex);
+			return externalBackgroundOwned;
+		}
+
+		bool BackgroundBusyForHandoff() const
+		{
+			std::lock_guard lock(stageMutex);
+			return !suspensionRestored || stageLoadRequested || stageUnloadRequested || !mountedStageKey.empty();
+		}
+
+		// Unity main thread only. Restore once before the external stage can
+		// snapshot the same scene and camera. Keep the user's settings for handback.
+		bool SyncExternalBackgroundOwnership(bool requested)
+		{
+			std::lock_guard lock(stageMutex);
+			if (externalBackgroundOwned == requested) return !requested || suspensionRestored;
+			if (requested && (stageLoadRequested || stageUnloadRequested || !mountedStageKey.empty()))
+				return false;
+			externalBackgroundOwned = requested;
+			if (!requested)
+			{
+				candidatesDiscovered = false;
+				visibilityRefreshRequested = true;
+				return true;
+			}
+			injectionEnabled = false;
+			sceneNodesAllowed_ = false;
+			sceneNodesReady_ = false;
+			suspensionRestored = RestoreForSuspension(nullptr);
+			return suspensionRestored;
+		}
+
 		// Unity main thread only. This does not edit the user's desired settings.
 		// Call false before a capture and use the return value as a capture gate.
 		bool SetInjectionEnabled(bool enabled, void* camera = nullptr)
 		{
 			std::lock_guard<std::mutex> lock(stageMutex);
+			if (externalBackgroundOwned) return !enabled && suspensionRestored;
 			if (enabled && !injectionEnabled && !suspensionRestored)
 			{
 				suspensionRestored = RestoreForSuspension(camera);
@@ -355,6 +390,7 @@ namespace GakuMotion
 		bool OnActorSetChanged(void* activeActor)
 		{
 			std::lock_guard<std::mutex> lock(stageMutex);
+			if (externalBackgroundOwned) return true;
 			injectionEnabled = false;
 			suspensionRestored = RestoreForSuspension(nullptr);
 			if (!suspensionRestored) return false;
@@ -644,6 +680,7 @@ namespace GakuMotion
 		void ReleaseCurrentSceneOverrides()
 		{
 			std::lock_guard<std::mutex> lock(stageMutex);
+			if (externalBackgroundOwned) return;
 			const auto nodeRestore = RestoreSceneNodesLeaseLocked();
 			if (nodeRestore != SceneNodesStatus::Ok && nodeRestore != SceneNodesStatus::StaleCatalog) return;
 			StageAccessScope access(api);
@@ -658,6 +695,7 @@ namespace GakuMotion
 
 		void ForceRestoreCameraClear(void* camera)
 		{
+			if (externalBackgroundOwned) return;
 			cameraRestoreRequested = true;
 			if (!camera && api.fnCameraGetMain)
 			{
@@ -676,6 +714,7 @@ namespace GakuMotion
 		void SyncCameraRange(void* camera, bool active, float targetDistance, bool disableOcclusion)
 		{
 			std::lock_guard<std::mutex> lock(stageMutex);
+			if (externalBackgroundOwned) return;
 			if (!active)
 			{
 				if (cameraRangeSaved)
@@ -965,6 +1004,7 @@ namespace GakuMotion
 		{
 			std::lock_guard<std::mutex> lock(stageMutex);
 			currentSceneName = sceneName;
+			if (externalBackgroundOwned) return;
 			if (!injectionEnabled)
 			{
 				suspensionRestored = RestoreForSuspension(mainCamera);
@@ -1251,6 +1291,8 @@ namespace GakuMotion
 		}
 
 	private:
+		bool externalBackgroundOwned{false}; // Under stageMutex.
+
 		bool RestoreForSuspension(void* camera)
 		{
 			const auto nodeRestore = RestoreSceneNodesLeaseLocked();
