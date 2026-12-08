@@ -1892,12 +1892,13 @@ static void TestCoverEditingScreenshotAndDuplicateTitleImport(ImportAttributionC
 			if (payload && payload->Find("importedKey"))
 			{
 				sawImportedKeyEvent = true;
-				Check(knownTrack && payload->Find("importedKey")->stringValue == expectedKey,
-					"import.progress reports the committed key");
+				Check(payload->Find("importedKey")->IsString() &&
+					payload->Find("importedKey")->stringValue == expectedKey,
+					"import.progress reports the committed key or an explicit empty key");
 			}
 		}
 	}
-	Check(sawImportedKeyEvent == knownTrack, "import.progress publishes a key only for an identified result");
+	Check(sawImportedKeyEvent, "successful import always publishes its attribution result");
 
 	// 3. Direct library.setCover set & clear on old entry
 	const uint64_t revBeforeCover = core.libraryRevision;

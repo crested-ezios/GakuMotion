@@ -212,6 +212,130 @@ describe('MotionStore library guards', () => {
   })
 })
 
+describe('MotionStore import transaction', () => {
+  it.each(['library-first', 'receipt-first', 'unattributed', 'legacy-single'] as const)(
+    'uses the import result to assign selection, preview and cover (%s)',
+    async (order) => {
+      const { bridge, store } = await startedStore()
+      try {
+        const library = store.getState().library
+        const track = (id: string) => ({
+          ...library.entries[0], id, title: id, directory: id, hasCover: false, hasAudio: false,
+        })
+        const actual = track('committed-track')
+        const other = track('unrelated-track')
+        const cover = 'data:image/png;base64,dGVzdA=='
+        const updateLibrary = (...entries: typeof library.entries) => bridge.push('library.changed', {
+          ...library, revision: store.getState().library.revision + 1, entries: [...entries, ...library.entries],
+        })
+
+        await store.openImportNew(['C:\\Drop\\Performance_motion.vmd'])
+        store.setImportCover('custom', cover)
+        const request = bridge.request.bind(bridge)
+        const spy = vi.spyOn(bridge, 'request').mockImplementation(((method, params, options) =>
+          method === 'library.import' ? Promise.resolve({ started: true }) : request(method, params, options)
+        ) as typeof bridge.request)
+        await store.submitImport()
+        expect(spy).toHaveBeenCalledWith('library.import', expect.anything())
+        const running = {
+          active: true, finished: false, succeeded: false, progress: 0.5,
+          stage: 'IMPORT', statusText: '', errorDetail: '',
+        }
+        if (order !== 'receipt-first') bridge.push('import.progress', running)
+        const complete = {
+          ...running, active: false, finished: true, succeeded: true, progress: 1,
+          ...(order === 'legacy-single' ? {} : { importedKey: order === 'unattributed' ? '' : actual.id }),
+        }
+
+        if (order === 'library-first' || order === 'unattributed') {
+          updateLibrary(other, actual)
+          expect(store.getState().selectedLibraryKey).toBeNull()
+        }
+        bridge.push('import.progress', complete)
+        if (order === 'receipt-first') {
+          updateLibrary(other)
+          expect(store.getState().selectedLibraryKey).toBeNull()
+          updateLibrary(other, actual)
+        } else if (order === 'legacy-single') {
+          updateLibrary(actual)
+        }
+
+        if (order === 'unattributed') {
+          expect(store.getState().selectedLibraryKey).toBeNull()
+          expect(store.getState().coverCache[actual.id]).toBeUndefined()
+          expect(spy.mock.calls.some(([method]) => method === 'library.select')).toBe(false)
+        } else {
+          await vi.waitFor(() => expect(store.getState().loaded.motionKey).toBe(actual.id))
+          expect(store.getState().selectedLibraryKey).toBe(actual.id)
+          expect(store.getState().coverCache[actual.id]).toBe(cover)
+        }
+        expect(store.getState().coverCache[other.id]).toBeUndefined()
+      } finally {
+        store.reset()
+        bridge.close()
+      }
+    },
+  )
+
+  it('ignores a rejected submission from a closed draft and lets the new draft submit', async () => {
+    const { bridge, store } = await startedStore()
+    try {
+      await store.openImportNew(['C:\\Drop\\Old_motion.vmd'])
+      let rejectImport!: (error: Error) => void
+      vi.spyOn(bridge, 'request').mockImplementationOnce(() =>
+        new Promise((_, reject) => { rejectImport = reject }),
+      )
+      const stale = store.submitImport()
+      store.closeImportForm()
+      await store.openImportNew(['C:\\Drop\\Current_motion.vmd'])
+      store.setImportTitle('Current Draft')
+
+      rejectImport(new Error('Previous draft import failed'))
+      await stale
+      expect(store.getState().importForm).toMatchObject({ open: true, title: 'Current Draft' })
+      expect(store.getState().actionError).toBeNull()
+      await store.submitImport()
+      expect(store.getState().importForm.open).toBe(false)
+    } finally {
+      store.reset()
+      bridge.close()
+    }
+  })
+
+  it('keeps the current draft waiting when an older stop request fails', async () => {
+    const { bridge, store } = await startedStore()
+    try {
+      const key = 'hikari-no-saki'
+      await store.selectMotion(key, true)
+      await store.openImportEdit(key)
+      const request = bridge.request.bind(bridge)
+      const rejectStops: Array<(error: Error) => void> = []
+      vi.spyOn(bridge, 'request').mockImplementation(((method, params, options) =>
+        method === 'player.stop'
+          ? new Promise((_, reject) => { rejectStops.push(reject) })
+          : request(method, params, options)
+      ) as typeof bridge.request)
+      const previous = store.stopPlaybackAndSave()
+      store.closeImportForm()
+      await store.openImportEdit(key)
+      const current = store.stopPlaybackAndSave()
+
+      rejectStops[0](new Error('Previous stop failed'))
+      await previous
+      expect(store.getState().importForm.pendingStopAndSave).toBe(true)
+      expect(store.getState().actionError).toBeNull()
+
+      rejectStops[1](new Error('Current stop failed'))
+      await current
+      expect(store.getState().importForm.pendingStopAndSave).toBe(false)
+      expect(store.getState().actionError).toBe('Current stop failed')
+    } finally {
+      store.reset()
+      bridge.close()
+    }
+  })
+})
+
 describe('MotionStore camera and stage', () => {
   it('runs the draft-expected-pending camera acknowledgement', async () => {
     const { bridge, store } = await startedStore()

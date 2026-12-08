@@ -93,6 +93,12 @@ immediate after commands), `permission.changed`, `library.changed`,
 Permission loss / injection-session change finishes an in-flight native scrub
 through the queue (the frontend drops its scrub without sending `scrubEnd`).
 
+A successful regular `import.progress` event includes `importedKey`. An empty
+string means the runtime could not identify the committed track. The event can
+arrive before or after `library.changed`. A client with a nonempty key should
+wait for the corresponding library entry before selecting it or caching its
+cover. Older hosts may omit the field.
+
 ## Known boundaries
 
 - `stage.set` keeps the ImGui cross-domain side effects (lighting →

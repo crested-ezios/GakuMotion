@@ -5,7 +5,9 @@ import { emptyCoverEditor } from '../types'
 export function createCoverEditorSlice(
   ctx: StoreContext,
   invalidateCoverCacheKey: (key: string) => void,
-): SliceBundle<ReturnType<typeof buildActions>> {
+): SliceBundle<ReturnType<typeof buildActions>> & { getGeneration: () => number } {
+  let generation = 0
+  const getGeneration = (): number => generation
   const actions = buildActions()
 
   function buildActions() {
@@ -15,6 +17,7 @@ export function createCoverEditorSlice(
         const entry = state.library.entries.find((item) => item.id === key)
         if (!entry) return
         const cached = state.coverCache[key] ?? ''
+        generation += 1
         ctx.set({
           coverEditor: {
             ...emptyCoverEditor(),
@@ -50,6 +53,7 @@ export function createCoverEditorSlice(
                 ? form.audioProbe.coverDataUri
                 : form.coverDataUri
               : ''
+        generation += 1
         ctx.set({
           coverEditor: {
             ...emptyCoverEditor(),
@@ -66,6 +70,7 @@ export function createCoverEditorSlice(
       },
 
       closeCoverEditor: (): void => {
+        generation += 1
         ctx.set({ coverEditor: emptyCoverEditor() })
         ctx.store.syncDropTarget()
       },
@@ -225,31 +230,27 @@ export function createCoverEditorSlice(
       },
 
       loadCoverPreviewFromPath: async (path: string): Promise<void> => {
-        if (!path) return
+        if (!path || !ctx.getState().coverEditor.open) return
         if (!ctx.supports('library.readImagePreview')) {
           actions.setCoverEditorError(t(ctx.getState().language, 'err.coverPreviewUnsupported'))
           return
         }
+        const previewGeneration = getGeneration()
         try {
           const { dataUri } = await ctx.client().request('library.readImagePreview', { path })
-          if (dataUri) actions.setCoverEditorImageUri(dataUri)
+          if (previewGeneration === getGeneration() && ctx.getState().coverEditor.open && dataUri) {
+            actions.setCoverEditorImageUri(dataUri)
+          }
         } catch (error) {
-          if (ctx.getState().coverEditor.open) {
-            ctx.set({
-              coverEditor: {
-                ...ctx.getState().coverEditor,
-                error: error instanceof Error ? error.message : String(error),
-              },
-            })
-          } else {
-            ctx.reportActionError(error)
+          if (previewGeneration === getGeneration()) {
+            actions.setCoverEditorError(error instanceof Error ? error.message : String(error))
           }
         }
       },
     }
   }
 
-  return { actions }
+  return { actions, getGeneration }
 }
 
 export type CoverEditorActions = ReturnType<typeof createCoverEditorSlice>['actions']

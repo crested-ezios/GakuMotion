@@ -40,6 +40,7 @@ export function createImportFormSlice(
   maybeAutoSubmitAfterStop: () => void
 } {
   const actions = buildActions()
+  let submissionSession: number | null = null
 
   const maybeAutoSubmitAfterStop = (): void => {
     const form = ctx.getState().importForm
@@ -522,8 +523,8 @@ export function createImportFormSlice(
       },
 
       submitImport: async (): Promise<void> => {
-        if (actions.importFormError()) return
         const state = ctx.getState()
+        if (!state.importForm.open || submissionSession !== null || state.importUi.visible || actions.importFormError()) return
         if (actions.isEditingActiveTrack()) {
           ctx.set({
             importForm: {
@@ -536,20 +537,24 @@ export function createImportFormSlice(
         const session = helpers.getSession()
         const formSnapshot = state.importForm
         const request = actions.buildImportRequest()
+        submissionSession = session
         progressHooks.setPendingOutcome({
           editKey: formSnapshot.mode === 'edit' ? formSnapshot.editKey : '',
           existingIds: new Set(state.library.entries.map((entry) => entry.id)),
           coverMode: formSnapshot.coverMode,
           coverDataUri: request.coverDataUri ?? '',
-          succeededKey: null,
         })
         try {
           await ctx.client().request('library.import', { request })
         } catch (error) {
+          if (submissionSession !== session) return
+          submissionSession = null
           progressHooks.setPendingOutcome(null)
-          ctx.reportActionError(error)
+          if (helpers.isOpenSession(session)) ctx.reportActionError(error)
           return
         }
+        if (submissionSession !== session) return
+        submissionSession = null
         const now = Date.now()
         const submittedDraftIsOpen = helpers.isOpenSession(session)
         if (submittedDraftIsOpen) helpers.advanceSession()
@@ -564,22 +569,25 @@ export function createImportFormSlice(
             displayStatus: t(state.language, 'err.importStarting'),
             lastProgress: ctx.getState().importProgress,
           },
-          actionError: null,
+          ...(submittedDraftIsOpen ? { actionError: null } : {}),
         })
         progressHooks.startImportUiTimer()
       },
 
       stopPlaybackAndSave: async (): Promise<void> => {
-        if (!actions.isEditingActiveTrack()) return
-        ctx.set({ importForm: { ...ctx.getState().importForm, pendingStopAndSave: true } })
+        const form = ctx.getState().importForm
+        if (!form.open || form.pendingStopAndSave || !actions.isEditingActiveTrack()) return
+        const session = helpers.getSession()
+        ctx.set({ importForm: { ...form, pendingStopAndSave: true } })
         try {
           await ctx.client().request('player.stop')
         } catch (error) {
+          if (!helpers.isOpenSession(session)) return
           ctx.set({ importForm: { ...ctx.getState().importForm, pendingStopAndSave: false } })
           ctx.reportActionError(error)
           return
         }
-        maybeAutoSubmitAfterStop()
+        if (helpers.isOpenSession(session)) maybeAutoSubmitAfterStop()
       },
     }
   }
@@ -587,7 +595,10 @@ export function createImportFormSlice(
   return {
     actions,
     maybeAutoSubmitAfterStop,
-    reset: () => { helpers.advanceSession() },
+    reset: () => {
+      helpers.advanceSession()
+      submissionSession = null
+    }
   }
 }
 

@@ -213,6 +213,84 @@ describe('LibraryPage', () => {
     await waitFor(() => expect(motionStore.importFormPicks().motion).toBe('C:\\Sample\\NewDance_motion.vmd'))
   })
 
+  it.each(['success', 'error'])('ignores a late native cover preview (%s) after reopening import', async (outcome) => {
+    const user = userEvent.setup()
+    const previousImage = 'C:\\Images\\previous_cover.png'
+    const request = bridge.request.bind(bridge)
+    let releasePreview!: () => void
+    const gate = new Promise<void>((resolve) => { releasePreview = resolve })
+    let previousRead: Promise<unknown> | undefined
+    const spy = vi.spyOn(bridge, 'request').mockImplementation(((method, params, options) => {
+      if (method !== 'library.readImagePreview') return request(method, params, options)
+      previousRead = gate.then(() => {
+        if (outcome === 'error') throw new Error('Previous cover could not be read')
+        return request(method, params, options)
+      })
+      return previousRead
+    }) as typeof bridge.request)
+
+    render(<LibraryPage />)
+    const add = () => user.click(screen.getByRole('button', { name: '添加到曲库' }))
+    await add()
+    const previous = await screen.findByTestId('import-dialog')
+    await user.click(within(previous).getByTestId('import-edit-cover-btn'))
+    const previousEditor = await screen.findByTestId('cover-editor-modal')
+    bridge.simulateFileDrop([previousImage])
+    await waitFor(() => expect(spy).toHaveBeenCalledWith('library.readImagePreview', { path: previousImage }))
+    await user.click(within(previousEditor).getByRole('button', { name: '取消' }))
+    await user.click(within(previous).getByRole('button', { name: '取消' }))
+
+    await add()
+    const current = await screen.findByTestId('import-dialog')
+    await user.click(within(current).getByTestId('import-edit-cover-btn'))
+    await screen.findByTestId('cover-editor-modal')
+    await act(async () => {
+      releasePreview()
+      await previousRead?.catch(() => undefined)
+    })
+
+    expect(motionStore.getState().coverEditor).toMatchObject({ open: true, sourceImageUri: '', error: '' })
+    expect(motionStore.getState().actionError).toBeNull()
+  })
+
+  it('discards a native cover picked for an earlier opening of the same editor', async () => {
+    const user = userEvent.setup()
+    const request = bridge.request.bind(bridge)
+    let releasePicker!: () => void
+    const gate = new Promise<void>((resolve) => { releasePicker = resolve })
+    let firstPoll: Promise<unknown> | undefined
+    const spy = vi.spyOn(bridge, 'request').mockImplementation(((method, params, options) => {
+      const reply = request(method, params, options)
+      if (method !== 'dialog.poll' || firstPoll) return reply
+      firstPoll = Promise.all([gate, reply]).then(([, result]) => result)
+      return firstPoll
+    }) as typeof bridge.request)
+
+    render(<LibraryPage />)
+    await user.click(screen.getByRole('button', { name: '添加到曲库' }))
+    const importDialog = await screen.findByTestId('import-dialog')
+    const openEditor = () => user.click(within(importDialog).getByTestId('import-edit-cover-btn'))
+    await openEditor()
+    const previous = await screen.findByTestId('cover-editor-modal')
+    await user.click(within(previous).getByTestId('cover-pick-file-btn'))
+    await waitFor(() => expect(spy).toHaveBeenCalledWith('dialog.poll', expect.anything()))
+    await user.click(within(previous).getByRole('button', { name: '取消' }))
+
+    await openEditor()
+    const current = await screen.findByTestId('cover-editor-modal')
+    const browse = within(current).getByTestId('cover-pick-file-btn')
+    await act(async () => {
+      releasePicker()
+      await firstPoll
+    })
+
+    await waitFor(() => expect(browse).toBeEnabled())
+    expect(spy.mock.calls.some(([method]) => method === 'library.readImagePreview')).toBe(false)
+    expect(motionStore.getState().coverEditor.sourceImageUri).toBe('')
+    await user.click(browse)
+    await waitFor(() => expect(motionStore.getState().coverEditor.sourceImageUri).toMatch(/^data:image\//))
+  })
+
   it('imports a performance through full mock dialog & progress pipeline', async () => {
     const user = userEvent.setup()
     render(<LibraryPage />)

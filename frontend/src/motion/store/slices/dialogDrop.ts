@@ -22,9 +22,15 @@ function sameDropPeek(a: DropPeek, b: DropPeek): boolean {
 export function createDialogDropSlice(
   ctx: StoreContext,
   getImportSession: () => number,
+  getCoverEditorGeneration: () => number,
 ): SliceBundle<ReturnType<typeof buildActions>> {
   let dialogTimer: ReturnType<typeof setInterval> | null = null
-  let activeDialog: { id: number; target: DialogTarget; session: number | null; polling: boolean } | null = null
+  let activeDialog: {
+    id: number
+    target: DialogTarget
+    isTargetCurrent: () => boolean
+    polling: boolean
+  } | null = null
   let dropTimer: ReturnType<typeof setTimeout> | null = null
   let dropWatchRunning = false
   let dropTickInFlight = false
@@ -66,8 +72,6 @@ export function createDialogDropSlice(
     }
   }
 
-  const matchesImportSession = (session: number | null): boolean => session === null || session === getImportSession()
-
   const finishDialog = (): void => {
     activeDialog = null
     if (dialogTimer) {
@@ -88,14 +92,14 @@ export function createDialogDropSlice(
     } catch (error) {
       if (activeDialog !== dialog) return
       finishDialog()
-      if (matchesImportSession(dialog.session)) ctx.reportActionError(error)
+      if (dialog.isTargetCurrent()) ctx.reportActionError(error)
       return
     }
     if (activeDialog !== dialog) return
     dialog.polling = false
     if (result.state === 'pending') return
     finishDialog()
-    if (!matchesImportSession(dialog.session)) return
+    if (!dialog.isTargetCurrent()) return
     try {
       if (result.state === 'accepted' && result.paths.length > 0) {
         const { target } = dialog
@@ -116,7 +120,7 @@ export function createDialogDropSlice(
         ctx.set({ actionError: result.notice })
       }
     } catch (error) {
-      if (matchesImportSession(dialog.session)) ctx.reportActionError(error)
+      if (dialog.isTargetCurrent()) ctx.reportActionError(error)
     }
   }
 
@@ -207,14 +211,19 @@ export function createDialogDropSlice(
         const multiple = target === 'library-add' || target === 'append'
         const belongsToImport = target !== 'video' &&
           (target !== 'cover-image' || ctx.getState().coverEditor.owner === 'import')
-        const session = belongsToImport ? getImportSession() : null
+        const importSession = belongsToImport ? getImportSession() : null
+        const coverGeneration = target === 'cover-image' ? getCoverEditorGeneration() : null
+        const isTargetCurrent = (): boolean =>
+          (importSession === null || importSession === getImportSession()) &&
+          (coverGeneration === null ||
+            (coverGeneration === getCoverEditorGeneration() && ctx.getState().coverEditor.open))
         try {
           const picked = await ctx.client().request('dialog.pickFile', { kind, multiple })
-          activeDialog = { id: picked.dialogId, target, session, polling: false }
+          activeDialog = { id: picked.dialogId, target, isTargetCurrent, polling: false }
           ctx.set({ dialogBusy: true })
           dialogTimer = setInterval(() => void pollDialog(), 200)
         } catch (error) {
-          if (matchesImportSession(session)) ctx.reportActionError(error)
+          if (isTargetCurrent()) ctx.reportActionError(error)
         }
       },
 

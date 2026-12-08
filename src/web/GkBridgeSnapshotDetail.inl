@@ -25,7 +25,7 @@ namespace GakuMotion::webpanel
 			",\"stage\":" + JString(progress.stage) +
 			",\"statusText\":" + JString(progress.statusText) +
 			",\"errorDetail\":" + JString(progress.errorDetail);
-		if (progress.finished && progress.succeeded && !core_.lastImportedKey.empty())
+		if (progress.finished && progress.succeeded && progress.stage != "REBAKE")
 		{
 			json += ",\"importedKey\":" + JString(core_.lastImportedKey);
 		}

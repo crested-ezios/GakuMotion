@@ -117,7 +117,7 @@ export class MotionStore {
     const importProgress = createImportProgressSlice(ctx)
     const importPositions = createImportPositionsSlice(ctx, importHelpers)
     const importForm = createImportFormSlice(ctx, importHelpers, importProgress)
-    const dialogDrop = createDialogDropSlice(ctx, importHelpers.getSession)
+    const dialogDrop = createDialogDropSlice(ctx, importHelpers.getSession, coverEditor.getGeneration)
     const devTools = createDevToolsSlice(ctx)
     const soleStudio = createSoleStudioSlice(ctx)
 
