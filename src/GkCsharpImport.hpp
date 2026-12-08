@@ -791,9 +791,12 @@ namespace GakuMotion::csharp_import
 				progress->finished = true;
 				progress->succeeded = true;
 				progress->progress = 1.0f;
-				if (!rebakedLibrary) progress->statusText = "导入完成";
+				if (!rebakedLibrary)
+				{
+					progress->statusText = "导入完成";
+					progress->committedDirectory = dir;
+				}
 			}
-			(void)dir;
 			return 1;
 		}
 

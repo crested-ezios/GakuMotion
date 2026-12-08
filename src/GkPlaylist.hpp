@@ -78,6 +78,7 @@ namespace GakuMotion
 		std::string stage;
 		std::string statusText;
 		std::string errorDetail;
+		std::string committedDirectory;
 		uint64_t rebakeRunId{0};
 		std::vector<std::string> rebakeFailedTracks;
 		bool rebakeFailedTracksTruncated{false};
