@@ -386,6 +386,23 @@ static void TestCameraCoreWorkflow(const std::string& repoRoot)
 		Check(mockFarClip == 85.0f && !mockOcclusion &&
 		      farClipWrites == farClipBeforeHandoff + 1 && occlusionWrites == occlusionBeforeHandoff + 1,
 		      "Motion leaves the externally owned camera untouched during playback and repeated ticks");
+		static unsigned nodeWrites = 0;
+		sm.api.fnSetActive = [](void*, bool) { ++nodeWrites; return true; };
+		StageCandidate node{};
+		node.gameObject = reinterpret_cast<void*>(0xD00D);
+		node.name = "Backdrop";
+		node.originalActive = node.currentlyActive = true;
+		sm.candidates = {node};
+		sm.candidatesDiscovered = true;
+		auto manual = desired;
+		manual.customNodeControl = true;
+		sm.ApplySettings(manual);
+		const auto writesBeforeToggle = nodeWrites;
+		sm.ToggleCandidate(0, false);
+		sm.RescanCandidates(nullptr);
+		Check(nodeWrites == writesBeforeToggle && sm.candidatesDiscovered,
+		      "manual toggle and rescan leave the externally owned background untouched");
+		sm.ApplySettings(desired);
 
 		// The external provider restores the native baseline before releasing ownership.
 		mockFarClip = 50.0f;
@@ -400,6 +417,15 @@ static void TestCameraCoreWorkflow(const std::string& repoRoot)
 		mockFailRestore = true;
 		Check(!sm.SyncExternalBackgroundOwnership(true) && !sm.SetInjectionEnabled(true, fakeCamera),
 		      "camera restoration failure declines the handoff and keeps Motion suspended");
+		mockFailRestore = false;
+		Check(sm.SyncExternalBackgroundOwnership(true) && sm.ExternalBackgroundOwned() &&
+		      mockFarClip == 50.0f && mockOcclusion,
+		      "the next handoff acknowledgement retries an incomplete restoration");
+		Check(sm.SyncExternalBackgroundOwnership(false) && sm.SetInjectionEnabled(true, fakeCamera),
+		      "Motion can resume after releasing a retried handoff");
+		sm.SyncCameraRange(fakeCamera, true, 125.0f, true);
+		mockFailRestore = true;
+		Check(!sm.SyncExternalBackgroundOwnership(true), "the new handoff has its own restoration result");
 		mockFailRestore = false;
 		Check(sm.SyncExternalBackgroundOwnership(false) && sm.SetInjectionEnabled(true, fakeCamera) &&
 		      mockFarClip == 50.0f && mockOcclusion,

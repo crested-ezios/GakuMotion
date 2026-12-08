@@ -17,12 +17,18 @@ namespace StageInterop
 	}
 
 	// The caller holds the Motion state lock and runs on the Unity thread.
-	bool SyncBackgroundOwnership(GakuMotion::Core& core)
+	bool SyncBackgroundOwnership(GakuMotion::Core& core, bool requested)
 	{
-		const bool requested = OwnsPhotographyBackground();
 		const bool wasExternal = core.stageManager.ExternalBackgroundOwned();
-		if (requested && !wasExternal && StageLoader::orphanedStages.Pending())
-			return false;
+		if (requested)
+		{
+			const auto& activeName = SceneOwnerRuntime::cachedActiveScene;
+			const bool photography = g_activeSceneVerified && g_verifiedOwnerSceneName == "Photography" &&
+				g_sceneOwner.AllowedContext() == GakuMotion::injection::Context::Photography &&
+				(activeName == "Photography" || activeName.starts_with("env_3d_"));
+			if (!photography || core.injectionPolicy.Read().captureDepth != 0 ||
+				StageLoader::orphanedStages.Pending()) return false;
+		}
 		const bool ready = core.stageManager.SyncExternalBackgroundOwnership(requested);
 		if (wasExternal != core.stageManager.ExternalBackgroundOwned())
 			GakuMotion::host::Info("[GakuMotion][GakuStage] photography background %s",
@@ -37,9 +43,14 @@ namespace StageInterop
 		if (!ProtectionOnUnityThread() || !g_runtimeReady.load(std::memory_order_acquire)) return false;
 		try
 		{
-			RefreshProtectedContext();
 			auto& core = GakuMotion::Core::Instance();
 			std::lock_guard lock(core.stateMutex);
+			const bool requested = OwnsPhotographyBackground();
+			RefreshProtectedContext(requested && (!core.stageManager.ExternalBackgroundOwned() ||
+				core.stageManager.BackgroundBusyForHandoff()));
+			// A direct Stage mount can see the Photography scene active even when
+			// Motion cannot supply the legacy additive-background sample below.
+			if (!SyncBackgroundOwnership(core, requested)) return false;
 			const auto photo = StudioRuntime::Current();
 			const bool admitted = photo.allowed && photo.activeScene != photo.owner.sceneHandle &&
 				photo.activeName.starts_with("env_3d_");
@@ -48,9 +59,6 @@ namespace StageInterop
 				photographyOwner = {};
 				return true;
 			}
-			// Stage calls this before hiding the native background, regardless of
-			// the relative order of the plugins' frame callbacks.
-			if (!SyncBackgroundOwnership(core)) return false;
 			if (!photographyOwner.SameOwner(photo.owner))
 			{
 				photographyOwner = photo.owner;

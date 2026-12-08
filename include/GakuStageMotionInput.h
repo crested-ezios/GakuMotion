@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <type_traits>
 
-// Binary contract shared with 54yq/GakuStage v1.0.14.
+// Binary contract shared with GakuStage.
 inline constexpr char kGakuStageMotionInputService[] = "gakumotion.stage-input/v1";
 inline constexpr uint32_t kGakuStageMotionInputVersion = 1;
 inline constexpr char kGakuStageSceneOwnershipService[] = "gakustage.scene-ownership/v1";
@@ -27,6 +27,8 @@ struct GakuStageMotionInput {
 struct GakuStageMotionInputV1 {
     uint32_t abiVersion;
     uint32_t structSize;
+    // Unity thread only. If Stage requests background ownership, false means
+    // Motion has not confirmed restoration. An empty sample can still be ready.
     bool (*read)(GakuStageMotionInput* output);
 };
 
