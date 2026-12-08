@@ -27,10 +27,17 @@ namespace GakuMotion
 
 		if (!InjectionAllowed())
 		{
+			if (experimentalSoleIk.enabled) ClearSoleIk();
 			config.ClearCommands();
 			return;
 		}
-		if (player.state != PlaybackState::Stopped && !PrepareInjection()) return;
+		if (player.state != PlaybackState::Stopped && !PrepareInjection())
+		{
+			if (experimentalSoleIk.enabled) ClearSoleIk();
+			return;
+		}
+
+		if (experimentalSoleIk.enabled && !SoleIkReady()) ClearSoleIk();
 
 		// 2. 骨骼覆盖集合始终指向最新合成结果，并刷新主锚点世界姿态
 		RefreshFormationAnchorPose();
@@ -209,9 +216,11 @@ namespace GakuMotion
 		}
 
 		player.controller.ClearReferenceAnchor();
+		const auto priorFootPoseSerial = player.controller.footPoseWriteStamp.serial;
 		player.Tick(deltaTime, actor, animator, playableDirector, advanceClock);
 		ObserveSoles(actor); // Read-only Unity queries, on the same main-thread frame.
-		ApplyExperimentalSolePitch(actor); // Opt-in demo, separate from #078 evidence.
+		if (experimentalSoleIk.enabled) ApplyExperimentalSoleIk(actor, priorFootPoseSerial);
+		else ApplyExperimentalSolePitch(actor); // Opt-in demo, separate from #078 evidence.
 		WriteRequestedSolePitchSnapshot(actor);
 		if (advanceClock && player.finished)
 		{

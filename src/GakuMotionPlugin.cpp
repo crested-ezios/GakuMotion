@@ -28,6 +28,9 @@
 #include "GkBurstBridgeClient.hpp"
 #include "GkBurstBridgeMultiClient.hpp"
 #include "GkFallbackPhysics.hpp"
+#ifdef GKMOTION_ENABLE_SOLE_IK_DEVELOPER_EXPERIMENT
+#include "GkOzzTwoBoneIk.hpp"
+#endif
 #include "GakuPhysicsDiagnostics.h"
 #include "plugin/GkAutoToolsAdapter.hpp"
 #include <windows.h>

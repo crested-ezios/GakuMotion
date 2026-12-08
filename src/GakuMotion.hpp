@@ -18,6 +18,8 @@
 #include "GkDataLayout.hpp"
 #include "GkControlRequests.hpp"
 #include "GkStageFormation.hpp"
+#include "GkSoleContactRig.hpp"
+#include "GkSoleIk.hpp"
 #include "GakuMotionActor.h"
 #include "../include/GakuMotionClock.h"
 #include "../include/GakuMotionStageState.h"
@@ -160,6 +162,23 @@ namespace GakuMotion
 		std::string soleNotice;
 		void* soleObservedActor{nullptr};
 		uint64_t soleCalibrationGeneration{0};
+#ifdef GKMOTION_ENABLE_SOLE_IK_DEVELOPER_EXPERIMENT
+		static constexpr bool SoleIkDeveloperExperimentAvailable = true;
+#else
+		static constexpr bool SoleIkDeveloperExperimentAvailable = false;
+#endif
+		foot_ik::SolveFn fnSolveSoleIk{nullptr};
+		foot_ik::Settings experimentalSoleIk;
+		std::array<foot_ik::Trace, 2> soleIkTraces{};
+		void* soleIkActor{nullptr};
+		std::array<void*, 2> soleIkFeet{};
+		uint64_t soleIkMotionGeneration{}, soleIkSceneSession{}, soleIkPlaybackCalibration{};
+		foot_ik::ContactRig soleIkRig;
+		foot_ik::ContactPlan soleIkPlan;
+		std::array<std::vector<float>, 2> soleIkBlockedTimes;
+		Vector3 soleIkPlacementOffset;
+		float soleIkPlacementYaw{}, soleIkReachGuardSeconds{};
+		bool soleIkPlanAttempted{}, soleIkPlanReady{};
 		using PendingImportCover = detail::CorePendingImportCover;
 
 		bool importBusy{false};
@@ -417,6 +436,11 @@ namespace GakuMotion
 		void WriteRequestedSolePitchSnapshot(void* actor);
 		void ObserveSoles(void* actor);
 		void ApplyExperimentalSolePitch(void* actor);
+		bool SoleIkReady() const;
+		void ClearSoleIk();
+		bool SetSoleIkSettings(const foot_ik::Settings& settings);
+		bool BuildSoleIkPlan(void* actor);
+		void ApplyExperimentalSoleIk(void* actor, uint64_t priorPoseSerial);
 		bool LoadSoleSettings();
 		bool SaveSoleSettings();
 		bool LoadMusicVolume();
@@ -511,6 +535,7 @@ namespace GakuMotion
 #include "core/GkCoreLibraryImport.inl"
 #include "core/GkCoreClock.inl"
 #include "core/GkCoreSoles.inl"
+#include "core/GkCoreSoleIk.inl"
 #include "core/GkCoreSettingsStageCam.inl"
 #include "core/GkCoreSettingsMedia.inl"
 #include "core/GkCoreConfigSync.inl"

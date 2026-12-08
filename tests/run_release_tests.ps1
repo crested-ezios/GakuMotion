@@ -142,6 +142,18 @@ $mikuRunnerArgs = @('-nologo', '/std:c++20', '/utf-8', '/O2', '/EHsc', '/MT', '/
 & $compiler @mikuRunnerArgs
 if ($LASTEXITCODE -ne 0) { throw "Miku fit JSONL runner build failed (exit=$LASTEXITCODE)" }
 
+$ozzDir = Join-Path $RepoRoot 'deps\ozz-animation'
+$ozzTestExe = Join-Path $buildDir 'test_ozz_two_bone.exe'
+$ozzArgs = @('-nologo', '/std:c++20', '/utf-8', '/O2', '/EHsc', '/MT', '/W3',
+    "/I$srcDir", "/I$incDir", "/I$KineTextureInclude", "/I$(Join-Path $ozzDir 'include')",
+    (Join-Path $PSScriptRoot 'test_ozz_two_bone.cpp'), (Join-Path $srcDir 'GkOzzTwoBoneIk.cpp'),
+    "/Tp$(Join-Path $ozzDir 'src\animation\runtime\ik_two_bone_job.cc')",
+    "/Fe:$ozzTestExe", "/Fo$objDir/")
+& $compiler @ozzArgs
+if ($LASTEXITCODE -ne 0) { throw "ozz two-bone IK test build failed (exit=$LASTEXITCODE)" }
+& $ozzTestExe
+if ($LASTEXITCODE -ne 0) { throw "ozz two-bone IK test failed (exit=$LASTEXITCODE)" }
+
 Write-Host "=== [2/4] Standalone AutoTools adapter compile & contract proof ===" -ForegroundColor Cyan
 $standaloneExe = Join-Path $buildDir 'test_autotools_adapter_standalone.exe'
 $standaloneArgs = @('-nologo', '/std:c++20', '/utf-8', '/EHsc', '/MT', '/W4', '/D_CRT_SECURE_NO_WARNINGS',

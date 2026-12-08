@@ -45,6 +45,19 @@ Retain `candidate/csharp/THIRD_PARTY_NOTICES.md` and
 `candidate/csharp/third_party/numpy/LICENSE.txt` with relevant source and any
 derived binaries. No NumPy binary or Python runtime is included here.
 
+## ozz-animation two-bone IK
+
+The optional sole IK developer build compiles the `IKTwoBoneJob` implementation and its header
+dependency closure from ozz-animation 0.16.0, revision
+`6cbdc790123aa4731d82e255df187b3a8a808256`.
+The imported files match the pinned upstream bytes recorded in
+`deps/ozz-animation/UPSTREAM.json`.
+Retain `deps/ozz-animation/LICENSE.md` (MIT, Guillaume Blanc) and the original
+source copyright and license headers.
+
+Upstream release
+[ozz-animation 0.16.0](https://github.com/guillaumeblanc/ozz-animation/releases/tag/0.16.0).
+
 ## Bundled Web UI runtime packages (`GakuMotion.UI`)
 
 The compiled WebView2 frontend (`GakuMotion.UI/assets/*.js`) bundles open-source

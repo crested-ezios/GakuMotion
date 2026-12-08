@@ -426,6 +426,8 @@ namespace GakuMotion::webpanel
 		bool lastExpPlaying_{false};
 		bool lastExpBeforeQuartz_{false};
 		bool lastExpMuteSe_{false};
+		foot_ik::Settings lastExpSoleIk_;
+		bool lastExpSoleIkReady_{false};
 		std::string lastExpNotice_;
 
 		AudioEffectState lastAudioEffectState_;

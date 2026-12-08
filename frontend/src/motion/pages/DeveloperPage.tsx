@@ -47,6 +47,51 @@ function ColorField({ label, value, disabled, onChange }: {
   )
 }
 
+function SoleIkOptions() {
+  const lang = useMotionLanguage()
+  const { settings, soleIkAvailable, soleIkReady } = useMotionStore((state) => state.experiments)
+  const canSet = useMotionStore((state) => state.capabilities.includes('experiments.set'))
+  if (!soleIkAvailable) return null
+  const { soleIkEnabled, soleIkHorizontal, soleIkVertical } = settings
+  return (
+    <PropertySection title={t(lang, 'dev.soleIk')}>
+      <PropertyRow
+        label={t(lang, 'dev.soleIkEnable')}
+        description={!soleIkReady ? t(lang, 'dev.soleIkNeedsCalibration') : undefined}
+      >
+        <Switch
+          aria-label={t(lang, 'dev.soleIkEnable')}
+          checked={soleIkEnabled}
+          disabled={!canSet || (!soleIkEnabled && (!soleIkReady || (!soleIkHorizontal && !soleIkVertical)))}
+          onCheckedChange={(checked) => void motionStore.setExperiment({ soleIkEnabled: checked })}
+        />
+      </PropertyRow>
+      <PropertyRow label={t(lang, 'dev.soleIkHorizontal')}>
+        <Switch
+          aria-label={t(lang, 'dev.soleIkHorizontal')}
+          checked={soleIkHorizontal}
+          disabled={!canSet}
+          onCheckedChange={(checked) => void motionStore.setExperiment({
+            soleIkHorizontal: checked,
+            soleIkEnabled: soleIkEnabled && (checked || soleIkVertical),
+          })}
+        />
+      </PropertyRow>
+      <PropertyRow label={t(lang, 'dev.soleIkVertical')}>
+        <Switch
+          aria-label={t(lang, 'dev.soleIkVertical')}
+          checked={soleIkVertical}
+          disabled={!canSet}
+          onCheckedChange={(checked) => void motionStore.setExperiment({
+            soleIkVertical: checked,
+            soleIkEnabled: soleIkEnabled && (checked || soleIkHorizontal),
+          })}
+        />
+      </PropertyRow>
+    </PropertySection>
+  )
+}
+
 function ExperimentsTab() {
   const lang = useMotionLanguage()
   const experiments = useMotionStore((state) => state.experiments)
@@ -540,7 +585,10 @@ export function DeveloperPage() {
         </TabsList>
         <TabsContent value="motion" className="mt-3"><ExperimentsTab /></TabsContent>
         <TabsContent value="telemetry" className="mt-3"><TelemetryTab /></TabsContent>
-        <TabsContent value="sole" className="mt-3"><SoleTab /></TabsContent>
+        <TabsContent value="sole" className="mt-3 space-y-3">
+          <SoleIkOptions />
+          <SoleTab />
+        </TabsContent>
         <TabsContent value="pitch" className="mt-3"><SolePitchTab /></TabsContent>
         <TabsContent value="replacement" className="mt-3">
           <PropertySection title={t(lang, 'dev.tab.replacement')} divided={false} bodyClassName="p-3.5">

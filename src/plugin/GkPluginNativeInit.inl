@@ -133,6 +133,9 @@ bool InitializeMotion()
 	};
 	core.SetGameRoot(ResolvePluginGameRootUtf8());
 	core.Initialize(localRoot, &selected);
+#ifdef GKMOTION_ENABLE_SOLE_IK_DEVELOPER_EXPERIMENT
+	core.fnSolveSoleIk = &GakuMotion::foot_ik::SolveOzzTwoBone;
+#endif
 	g_portraitCache.Configure(core.configRoot, core.gameRoot);
 	g_trackCoverCache.Configure(WebPanelGetTrackCoverDataUri);
 	HelperAudioSetVolume(player.musicVolume);

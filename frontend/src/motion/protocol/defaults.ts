@@ -255,6 +255,9 @@ export const DEFAULT_EXPERIMENT_SETTINGS: ExperimentSettings = {
   beforeQuartz: true,
   muteNativeSoundEffects: true,
   sleeveCorrection: true,
+  soleIkEnabled: false,
+  soleIkHorizontal: true,
+  soleIkVertical: false,
 }
 
 export function defaultSoleSettings(): SoleSettings {

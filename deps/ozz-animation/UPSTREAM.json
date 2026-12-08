@@ -1,0 +1,24 @@
+{
+  "upstream": "https://github.com/guillaumeblanc/ozz-animation",
+  "version": "0.16.0",
+  "commit": "6cbdc790123aa4731d82e255df187b3a8a808256",
+  "sha256": {
+    "LICENSE.md": "3ddd93e9888fe70b9d61675ceb1c4278a579dc67171678f015de114efe815852",
+    "include/ozz/animation/runtime/export.h": "fd91a6bb8557fb861d223b23feb986ad35cbdd21c01cca2252e9e9857d8767f7",
+    "include/ozz/animation/runtime/ik_two_bone_job.h": "14e50614e56b4e433cb0ab0c767e575693f513d410f5a1ec43f40c866850c999",
+    "include/ozz/base/export.h": "c1997aa78110eb63b865f4746631fefa40e80cd4defc812f767b779a96438527",
+    "include/ozz/base/log.h": "16972f571c0ebb3c48b0292e8753fdb7a3042032c5c543db9de74ab0791de0d6",
+    "include/ozz/base/maths/internal/simd_math_config.h": "e8c9b1ecdfdbfb5151c2fb66795b29af7103e6a60f0a5889ace329594c8c0a7d",
+    "include/ozz/base/maths/internal/simd_math_ref-inl.h": "c76d23565df23162c4f04b20cbb2acfc7e6f6265ddad2c38774c172dda35ff3a",
+    "include/ozz/base/maths/internal/simd_math_sse-inl.h": "fa4bd8bd1219948106a51dc9e7b7f1056bbdebbe2c80da3aaaef023e958490f4",
+    "include/ozz/base/maths/math_constant.h": "51f6d37079f80f88be1d6732bd61df6ee508195d1aafda77017a1c28582c3e06",
+    "include/ozz/base/maths/math_ex.h": "29d8ec67aef29921257e43d2b54366ebea874dd9dfa819c6a4665296c4eb614d",
+    "include/ozz/base/maths/quaternion.h": "87458fd7ebc93d997b6dc0b81acca429a6e09a602589df6ea0f2458e81a85564",
+    "include/ozz/base/maths/simd_math.h": "fa785adf3f92dd5f5499d4790fb0584fa7d1ef14190c373751a4eb7a10d40adc",
+    "include/ozz/base/maths/simd_quaternion.h": "1b787ee4b8fe17e9431ab8138b7b9024febc8011a3c9e97a8efae604b39b16ff",
+    "include/ozz/base/maths/transform.h": "5138b6c4cc9131be7696a6e7f7e0af9f0b743d561b6575fa8b55d741c32407ed",
+    "include/ozz/base/maths/vec_float.h": "b5848c8bc6d955e7af02b49f6865c0bd673c0f4393a2d9c0316a396837ccbef9",
+    "include/ozz/base/platform.h": "0a4496ec61ab4884b96fedfbdd6626286c9a91180953f58528bcd892b8f4ced6",
+    "src/animation/runtime/ik_two_bone_job.cc": "536b2388884765fa474c7775830b0058cbf306113a872141edad7f348b644187"
+  }
+}

@@ -12,7 +12,8 @@ param(
     [string]$DotNet = 'dotnet',
     [ValidateSet('Auto', 'Ci', 'Install', 'Skip')]
     [string]$FrontendDependencies = 'Auto',
-    [switch]$LegacyImGui
+    [switch]$LegacyImGui,
+    [switch]$SoleIkDeveloperExperiment
 )
 $ErrorActionPreference = 'Stop'
 $repo = $PSScriptRoot
@@ -22,6 +23,9 @@ if ([string]::IsNullOrWhiteSpace($OutputRoot)) {
 $OutputRoot = [IO.Path]::GetFullPath($OutputRoot)
 $runtimeInputs = @('GakuMotion.vcxproj', 'src/GakuMotionPlugin.cpp',
     'deps/KineTexture/src/KineTexture/Math.hpp')
+if ($SoleIkDeveloperExperiment) {
+    $runtimeInputs += @('src/GkOzzTwoBoneIk.cpp', 'deps/ozz-animation/src/animation/runtime/ik_two_bone_job.cc')
+}
 if ($LegacyImGui) {
     $runtimeInputs += 'deps/imgui/imgui.cpp'
 }
@@ -94,6 +98,13 @@ if ($Target -eq 'Runtime' -or $Target -eq 'All') {
             'include/minhook/src/hook.c', 'include/minhook/src/trampoline.c',
             'include/minhook/src/hde/hde32.c', 'include/minhook/src/hde/hde64.c')
         $imguiArgs = @()
+        $soleIkArgs = @()
+        if ($SoleIkDeveloperExperiment) {
+            $sources += 'src/GkOzzTwoBoneIk.cpp'
+            $soleIkArgs = @('/DGKMOTION_ENABLE_SOLE_IK_DEVELOPER_EXPERIMENT',
+                "/I$(Join-Path $repo 'deps/ozz-animation/include')",
+                "/Tp$(Join-Path $repo 'deps/ozz-animation/src/animation/runtime/ik_two_bone_job.cc')")
+        }
         if ($LegacyImGui) {
             $sources += @('deps/imgui/imgui.cpp', 'deps/imgui/imgui_draw.cpp',
                 'deps/imgui/imgui_widgets.cpp', 'deps/imgui/imgui_tables.cpp')
@@ -103,7 +114,7 @@ if ($Target -eq 'Runtime' -or $Target -eq 'All') {
         $args = @('/nologo', '/LD', '/std:c++20', '/utf-8', '/O2', '/EHsc', '/MT', '/W3',
             '/DWIN32', '/DNDEBUG', '/D_WINDOWS', '/D_USRDLL',
             "/I$(Join-Path $repo 'include')", "/I$(Join-Path $repo 'src')",
-            "/I$(Join-Path $repo 'deps/KineTexture/src')") + $imguiArgs + @(
+            "/I$(Join-Path $repo 'deps/KineTexture/src')") + $imguiArgs + $soleIkArgs + @(
             "/Fo$nativeObjects\") + $sources + @('winmm.lib', 'user32.lib', 'comdlg32.lib', 'windowscodecs.lib', 'ole32.lib', 'bcrypt.lib',
             '/link', "/OUT:$(Join-Path $nativeOutput 'GakuMotion.dll')", '/SUBSYSTEM:WINDOWS', '/OPT:REF', '/OPT:ICF')
         & $compiler @args
@@ -128,7 +139,7 @@ if ($Target -eq 'Runtime' -or $Target -eq 'All') {
         # literal quote and reports MSB1008 "only one project can be specified".
         & $msbuild (Join-Path $repo 'GakuMotion.vcxproj') "/p:Configuration=$configName" '/p:Platform=x64' "/p:PlatformToolset=$toolset" `
             "/p:OutDir=$nativeOutput/" "/p:IntDir=$nativeObjects/" "/p:ImGuiIncludeDir=$(Join-Path $repo 'deps\imgui')" `
-            "/p:KineTextureIncludeDir=$(Join-Path $repo 'deps\KineTexture\src')" '/p:GkCaptureDiagnostics=false' '/nologo' '/verbosity:minimal'
+            "/p:KineTextureIncludeDir=$(Join-Path $repo 'deps\KineTexture\src')" '/p:GkCaptureDiagnostics=false' "/p:GkSoleIkDeveloperExperiment=$($SoleIkDeveloperExperiment.IsPresent)" '/nologo' '/verbosity:minimal'
         if ($LASTEXITCODE -ne 0) { throw ('Runtime build failed: ' + $LASTEXITCODE) }
     }
 }

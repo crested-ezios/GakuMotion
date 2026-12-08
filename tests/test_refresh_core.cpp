@@ -2644,6 +2644,8 @@ static void TestOrderedPlaybackCommands()
 #include "test_runtime_mouth_source.hpp"
 #include "test_rinha_facial_fit.hpp"
 #include "test_scene_actor_selection.hpp"
+#include "test_sole_contact.hpp"
+#include "test_sole_ik.hpp"
 #include "test_waist_support.hpp"
 #include "test_waist_support_core.hpp"
 #include "test_waist_support_integration.hpp"
@@ -3278,6 +3280,8 @@ int main(int argc, char** argv)
  TestEnsemblePlacement();
  TestPhotographyEnsembleProbe();
  TestClipGroundAnchor();
+ TestAutomaticSoleContacts();
+ TestExperimentalSoleIkTarget();
  TestClipSwitchKeepsActorRest();
  TestPreviewWaitsForHumanoid();
  TestSceneIsolation();

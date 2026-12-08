@@ -164,6 +164,8 @@ export function createInitialMockState(capabilityProfile: MockCapabilityProfile)
     experiments: {
       settings: { ...DEFAULT_EXPERIMENT_SETTINGS },
       sleeveCorrectionAvailable: true,
+      soleIkAvailable: capabilityProfile === 'full',
+      soleIkReady: capabilityProfile === 'full',
       mouthFitStatus: '已适配（合成预览）',
       eyeFitStatus: '已适配（合成预览）',
       fittedFaceLabel: '咲季 · Standard',

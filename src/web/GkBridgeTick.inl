@@ -906,6 +906,7 @@ namespace GakuMotion::webpanel
 				const bool expPlaying = core_.player.state != PlaybackState::Stopped;
 				const bool expBeforeQuartz = physicsBackend == 2;
 				const bool expMuteSe = core_.guiMuteNativeSoundEffects.load();
+				const bool soleIkReady = core_.SoleIkReady();
 				experimentsDirty = coldCache ||
 					mikuSnap != lastExpMikuSnapshot_ ||
 					core_.config.facialMikuMouthFit != lastExpMikuMouth_ ||
@@ -917,6 +918,7 @@ namespace GakuMotion::webpanel
 					expPlaying != lastExpPlaying_ ||
 					expBeforeQuartz != lastExpBeforeQuartz_ ||
 					expMuteSe != lastExpMuteSe_ ||
+					core_.experimentalSoleIk != lastExpSoleIk_ || soleIkReady != lastExpSoleIkReady_ ||
 					experimentsNotice_ != lastExpNotice_;
 				if (experimentsDirty)
 				{
@@ -930,6 +932,8 @@ namespace GakuMotion::webpanel
 					lastExpPlaying_ = expPlaying;
 					lastExpBeforeQuartz_ = expBeforeQuartz;
 					lastExpMuteSe_ = expMuteSe;
+					lastExpSoleIk_ = core_.experimentalSoleIk;
+					lastExpSoleIkReady_ = soleIkReady;
 					lastExpNotice_ = experimentsNotice_;
 					experiments = ExperimentsJsonLocked();
 				}

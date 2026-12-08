@@ -308,11 +308,16 @@ namespace GakuMotion::webpanel
 			",\"waistSupport\":true" +
 			",\"beforeQuartz\":" + JBool(core_.guiPhysicsBackend.load() == 2) +
 			",\"sleeveCorrection\":" + JBool(core_.sleeveCorrectionEnabled) +
+			",\"soleIkEnabled\":" + JBool(core_.experimentalSoleIk.enabled) +
+			",\"soleIkHorizontal\":" + JBool(core_.experimentalSoleIk.allowHorizontal) +
+			",\"soleIkVertical\":" + JBool(core_.experimentalSoleIk.allowFloorLift) +
 			",\"muteNativeSoundEffects\":" + JBool(core_.guiMuteNativeSoundEffects.load()) + "}";
 		return "{\"settings\":" + settingsJson +
 #ifdef GKMOTION_ENABLE_SLEEVE_CORRECTION
 			",\"sleeveCorrectionAvailable\":" + JBool(core_.sleeveCorrectionAvailable) +
 #endif
+			",\"soleIkAvailable\":" + JBool(Core::SoleIkDeveloperExperimentAvailable) +
+			",\"soleIkReady\":" + JBool(core_.SoleIkReady()) +
 			",\"mouthFitStatus\":" + JString(mouthFitStatus) +
 			",\"eyeFitStatus\":" + JString(eyeFitStatus) +
 			",\"fittedFaceLabel\":" + JString(fittedFaceLabel) +

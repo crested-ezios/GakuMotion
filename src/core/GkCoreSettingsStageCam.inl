@@ -22,6 +22,7 @@ namespace GakuMotion
 			soleNotice = "鞋底测量设置无效，保留已应用设置";
 			return false;
 		}
+		if (experimentalSoleIk.enabled && !(soleSettings == settings)) ClearSoleIk();
 		soleSettings = settings;
 		soleSnapshot = {};
 		soleNotice = "已应用测量设置（姿态不变，尚未保存）";

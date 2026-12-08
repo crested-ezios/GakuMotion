@@ -27,6 +27,8 @@ GakuMotion 由 C++ 插件 `GakuMotion.dll`、C# NativeAOT 导入器 `GakuMotion.
 
 将配套的 `GakuMotion.dll`、`GakuMotion.VmdImporter.Native.dll` 与 `GakuMotion.UI/` 目录一同放入 `GakuLoader/plugins/`，并正常退出、重新启动游戏才能加载新版。
 
+鞋底 IK 实验使用 `build.ps1 -Target Runtime -SoleIkDeveloperExperiment` 构建，入口在开发页的「鞋底测量 v2」。加载单人动作，确认当前角色鞋底和舞台地面校准，再启用水平稳足或竖直防穿地。总开关默认关闭，角色、曲目或摄影场景变更会清除本次启用状态。配套的 Web Panel 开发版契约可用 `tests/run_web_panel_tests.ps1 -SoleIkDeveloperExperiment` 验证。
+
 ## 独立前端预览与 WebStorm 配置
 
 可在不启动游戏和 `GakuLoader` 的情况下在浏览器中预览 GakuMotion React 界面（由 `frontend/src/motion/mock.ts` 驱动）：

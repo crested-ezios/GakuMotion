@@ -1129,6 +1129,52 @@ static void TestExperimentsTelemetry()
 	std::filesystem::remove(sleevePath);
 }
 
+static void TestSoleIkDeveloperOptions()
+{
+	BeginTest("sole_ik_developer_options");
+	Fixture f;
+	const auto get = [&] { return f.ReqJson("experiments.get"); };
+	const auto baseline = get();
+	Check(!baseline.BoolPath("result.settings.soleIkEnabled", true) &&
+		baseline.BoolPath("result.settings.soleIkHorizontal", false) &&
+		!baseline.BoolPath("result.settings.soleIkVertical", true), "sole IK starts disabled");
+	if constexpr (!Core::SoleIkDeveloperExperimentAvailable)
+	{
+		Check(!baseline.BoolPath("result.soleIkAvailable", true) &&
+			f.ErrorCode(f.Req("experiments.set", R"({"patch":{"soleIkEnabled":true}})")) == "unsupported",
+			"standard builds cannot enable the experiment");
+		return;
+	}
+	Check(baseline.BoolPath("result.soleIkAvailable", false) &&
+		f.ErrorCode(f.Req("experiments.set", R"({"patch":{"soleIkEnabled":true}})")) == "unavailable",
+		"developer build requires a calibrated solo clip");
+	Check(f.ErrorCode(f.Req("experiments.set", R"({"patch":{"soleIkVertical":1}})")) == "invalid_params",
+		"developer switch validates the boolean type");
+	Check(f.Ok(f.Req("experiments.set", R"({"patch":{"soleIkHorizontal":false,"soleIkVertical":true}})")) &&
+		get().BoolPath("result.settings.soleIkVertical", false) &&
+		!get().BoolPath("result.settings.soleIkEnabled", true), "axis choices do not enable IK");
+	f.core.fnSolveSoleIk = +[](const SoleFootPose&, const Quaternion&, const Quaternion&, const Vector3&,
+		const Vector3&, Quaternion&, Quaternion&, bool&) noexcept { return false; };
+	int actor = 0;
+	f.core.player.state = PlaybackState::Paused;
+	f.core.player.controller.targetActor = &actor;
+	f.core.soleSnapshot.actor = &actor;
+	f.core.soleSnapshot.calibrated = true;
+	auto& clip = f.core.player.clip;
+	clip.version = 2;
+	clip.fps = 30;
+	clip.total_frames = 3;
+	clip.bone_count = 1;
+	clip.bones.resize(1);
+	clip.bone_rotations.resize(3);
+	clip.root_positions.resize(3);
+	Check(f.Ok(f.Req("experiments.set", R"({"patch":{"soleIkEnabled":true}})")) &&
+		get().BoolPath("result.settings.soleIkEnabled", false), "calibrated solo enables the selected correction");
+	f.core.formation.active = true;
+	f.core.ApplyExperimentalSoleIk(&actor, 0);
+	Check(!get().BoolPath("result.settings.soleIkEnabled", true), "entering a formation clears the active experiment");
+}
+
 static void TestDropPeek()
 {
 	BeginTest("drop_peek");
@@ -2395,6 +2441,7 @@ int main()
 	TestGazeSettings();
 	TestSoleStudio();
 	TestExperimentsTelemetry();
+	TestSoleIkDeveloperOptions();
 	TestDropPeek();
 	TestClockAudioEffectsAndCovers();
 	TestAudioPluginClientQueryCopiesStruct();
