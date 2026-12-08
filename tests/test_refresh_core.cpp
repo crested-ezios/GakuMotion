@@ -3273,6 +3273,7 @@ int main(int argc, char** argv)
  TestBurstBridgeMultiClient();
  EnsemblePhysicsRuntimeFixture::TestSwappingNativeSlots();
  EnsemblePhysicsRuntimeFixture::TestSoloToEnsembleClearsLegacyBridge();
+ EnsemblePhysicsRuntimeFixture::TestPausedSixActorPreReleaseAndDepartedCleanup();
 #endif
  TestEnsemblePlacement();
  TestPhotographyEnsembleProbe();
