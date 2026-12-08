@@ -12,6 +12,7 @@
 //   generation counter that forces a binding rebuild once the provider appears.
 #include "GakuCharaAdapter.h"
 #include "GakuMouthFit.h"
+#include "GakuVmdSourceMorph.h"
 #include <algorithm>
 #include <chrono>
 #include <iterator>
@@ -24,6 +25,7 @@ namespace GakuMotion::facial_fit
     inline GakuCharaAdapterService adapter{};
     inline RinhaFacialFitService adapterFit{};
     inline GakuMouthFitService mouthService{};
+    inline GakuVmdSourceMorphService sourceMorphService{};
     // Bumped on every successful lookup; bindings compare their bound value so
     // a provider that appears mid-session rebinds without a clip change.
     inline unsigned generation{0};
@@ -55,6 +57,18 @@ namespace GakuMotion::facial_fit
     inline void Lookup()
     {
         if (!host.queryService) return;
+        if (!sourceMorphService.findFace)
+        {
+            GakuVmdSourceMorphService candidate{};
+            if (host.queryService(host.hostContext, GAKU_VMD_SOURCE_MORPH_SERVICE, GAKU_VMD_SOURCE_MORPH_VERSION,
+                sizeof(candidate), &candidate) == GAKU_OK &&
+                candidate.abiVersion == GAKU_VMD_SOURCE_MORPH_VERSION && candidate.structSize >= sizeof(candidate) &&
+                candidate.findFace && candidate.evaluate)
+            {
+                sourceMorphService = candidate;
+                ++generation;
+            }
+        }
         if (!mouthService.findFace)
         {
             GakuMouthFitService candidate{};
@@ -98,6 +112,7 @@ namespace GakuMotion::facial_fit
         adapter = {};
         adapterFit = {};
         mouthService = {};
+        sourceMorphService = {};
         nextAttempt = std::chrono::steady_clock::now() + kRetryInterval;
         Lookup();
     }
@@ -105,7 +120,7 @@ namespace GakuMotion::facial_fit
     // One branch in the steady state; a throttled re-query until it succeeds.
     inline void Ensure()
     {
-        if ((adapter.resolveFace && available && mouthService.findFace) || !host.queryService) return;
+        if ((adapter.resolveFace && available && mouthService.findFace && sourceMorphService.findFace) || !host.queryService) return;
         const auto now = std::chrono::steady_clock::now();
         if (now < nextAttempt) return;
         nextAttempt = now + kRetryInterval;

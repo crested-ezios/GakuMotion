@@ -420,7 +420,7 @@ namespace GakuMotion
 				fitRole = 0;
 				if (const auto* compiled = FindMikuMouthFace(boundFaceName))
 					fitRole = static_cast<unsigned>(compiled - kMikuMouthFits.data()) + 1;
-				else if (externalFit.face || publishedMouthFit.face)
+				else if (externalFit.face || publishedMouthFit.HasProfile())
 					fitRole = static_cast<unsigned>(kMikuMouthFits.size()) + 1;
 				if (api.beginBinding) api.beginBinding();
 			}
@@ -486,7 +486,7 @@ namespace GakuMotion
 			auto adapted = EvaluateFacialAdapter(clip.blendshape_names, weights, ownedNames,
 			                                         activeProfile, enableBaseline, baselineMultiplier);
 			mikuFitDecision = enableMikuMouthFit
-				? (publishedMouthFit.face
+				? (publishedMouthFit.HasProfile()
 					? TryApplyPublishedMouthFit(publishedMouthFit, weights, characterOverride, ownedNames, adapted)
 					: externalFit.mouthPresent
 					? TryApplyExternalMouthFit(externalFit, clip.blendshape_names, weights, characterOverride,
@@ -503,9 +503,9 @@ namespace GakuMotion
 			if (enableMikuMouthFit && api.reportFacialFit && !(mikuReportedDecisions & decisionBit))
 			{
 				api.reportFacialFit("mouth", MikuFitDecisionName(mikuFitDecision), boundFaceName.c_str());
-				if (publishedMouthFit.face && api.reportMouthFit)
+				if (publishedMouthFit.HasProfile() && api.reportMouthFit)
 					api.reportMouthFit(MikuFitDecisionName(mikuFitDecision), boundFaceName.c_str(),
-						publishedMouthFit.face->tableSha256, publishedMouthFit.face->qualityGrade);
+						publishedMouthFit.DataSha256(), publishedMouthFit.QualityGrade());
 				mikuReportedDecisions |= decisionBit;
 			}
 			const uint32_t eyeDecisionBit = 1u << static_cast<unsigned>(mikuEyeDecision);

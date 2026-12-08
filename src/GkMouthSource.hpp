@@ -18,6 +18,7 @@ namespace GakuMotion::mouth_source
     inline Reader reader{};
     inline Reader extraReader{};
     inline Reader v2Reader{};
+    inline Reader customReader{};
     inline void (*report)(const char*, const char*){};
 
     inline bool HasFamily(const MotionClip& clip, size_t first, size_t count)
@@ -122,8 +123,10 @@ namespace GakuMotion::mouth_source
     {
         const bool embedded = HasFamily(clip, 8, 10);
         const bool v2Embedded = HasNamedFamily(clip, V2Names);
+        bool hasCustom = HasNamedFamily(clip, CustomNames);
         if ((embedded || v2Embedded) && (!v2Reader || v2Embedded) &&
-            (!extraReader || HasExtras(clip) || v2Embedded)) return "embedded";
+            (!extraReader || HasExtras(clip) || v2Embedded) &&
+            (!customReader || !v2Embedded || hasCustom)) return "embedded";
         if (clip.blendshape_names.empty()) return "no_facial_tracks";
         std::error_code error;
         const auto root = MotionPathFromUtf8(directory);
@@ -154,7 +157,14 @@ namespace GakuMotion::mouth_source
                 static_cast<int32_t>(samples.size())) == 0)
                 hasV2 = AppendNamedFamily(clip, samples, V2Names, V2Present);
         }
-        if (!embedded && reader)
+        if (hasV2 && customReader && !hasCustom)
+        {
+            std::vector<float> samples(static_cast<size_t>(frames) * CustomNames.size());
+            if (customReader(sourcePath.c_str(), sourceFps, clip.fps, frames, samples.data(),
+                static_cast<int32_t>(samples.size())) == 0)
+                hasCustom = AppendNamedFamily(clip, samples, CustomNames, CustomPresent);
+        }
+        if (!embedded && !v2Embedded && reader)
         {
             std::vector<float> samples(static_cast<size_t>(frames) * Names.size());
             const int32_t status = reader(sourcePath.c_str(), sourceFps, clip.fps, frames,
@@ -170,6 +180,7 @@ namespace GakuMotion::mouth_source
                 static_cast<int32_t>(extras.size())) == 0) AppendExtras(clip, extras);
         }
         return (embedded ? "embedded source=" : "restored_from_vmd_in_memory source=") + sourcePath +
-            " source_fps=" + std::to_string(sourceFps) + (hasV2 ? " mouth_v2=available" : HasExtras(clip) ? " extras=available" : "");
+            " source_fps=" + std::to_string(sourceFps) + (hasV2 ? " mouth_v2=available" : HasExtras(clip) ? " extras=available" : "") +
+            (hasCustom ? " custom_mouth=available" : "");
     }
 }

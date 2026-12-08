@@ -8,13 +8,15 @@ internal static class MouthSourceReader
     internal const int ChannelCount = 18;
     internal const int ExtraChannelCount = 4;
     internal const int V2ChannelCount = 14;
+    internal const int CustomChannelCount = 5;
 
-    internal enum Layout { Legacy, Extra, V2 }
+    internal enum Layout { Legacy, Extra, V2, Custom }
 
     internal static int Count(Layout layout) => layout switch
     {
         Layout.Extra => ExtraChannelCount,
         Layout.V2 => V2ChannelCount,
+        Layout.Custom => CustomChannelCount,
         _ => ChannelCount
     };
 
@@ -79,6 +81,7 @@ internal static class MouthSourceReader
         var channels = new Dictionary<string, float[]>(StringComparer.Ordinal);
         var map = GakumasMorphMap.Default;
         if (layout == Layout.V2) MikuRawMouthSource.AppendV2(channels, sourceSamples, map, frames);
+        else if (layout == Layout.Custom) MikuRawMouthSource.AppendCustom(channels, sourceSamples, map, frames);
         else
         {
             if (layout == Layout.Legacy) MikuRawSource.Append(channels, sourceSamples, map, frames, out _, out _, out _);
@@ -90,6 +93,7 @@ internal static class MouthSourceReader
         {
             Layout.Extra => MikuRawMouthSource.ExtraNames,
             Layout.V2 => MikuRawMouthSource.V2Names,
+            Layout.Custom => MikuRawMouthSource.CustomNames,
             _ => MikuRawSource.Names.Concat(MikuRawMouthSource.Names).ToArray()
         };
         for (int channel = 0; channel < names.Length; channel++)

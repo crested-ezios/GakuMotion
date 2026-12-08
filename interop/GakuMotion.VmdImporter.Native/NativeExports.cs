@@ -99,6 +99,16 @@ internal static unsafe class NativeExports
         ReadMouthSourceChannels(sourceUtf8, sourceFps, clipFps, frames, outputFrameMajor, outputFloats,
             MouthSourceReader.Layout.V2);
 
+    [UnmanagedCallersOnly(EntryPoint = "GkMouthSourceCustom_AbiVersion")]
+    public static int MouthSourceCustomAbiVersion() => 1;
+
+    /// <summary>Returns present, 絶望, 怒り口, おーい and residual unsupported values in frame-major order.</summary>
+    [UnmanagedCallersOnly(EntryPoint = "GkMouthSourceCustom_Read")]
+    public static int ReadMouthSourceCustom(byte* sourceUtf8, float sourceFps, float clipFps,
+        int frames, float* outputFrameMajor, int outputFloats) =>
+        ReadMouthSourceChannels(sourceUtf8, sourceFps, clipFps, frames, outputFrameMajor, outputFloats,
+            MouthSourceReader.Layout.Custom);
+
     private static int ReadMouthSourceChannels(byte* sourceUtf8, float sourceFps, float clipFps,
         int frames, float* outputFrameMajor, int outputFloats, MouthSourceReader.Layout layout)
     {

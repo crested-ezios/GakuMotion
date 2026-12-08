@@ -13,6 +13,10 @@ internal static class MikuRawMouthSource
     internal static readonly string[] V2Names = InputNames
         .Concat(new[] { "smirk", "corner_down", "smile", "wide_open", "present", "unsupported", "native_authored" })
         .Select(name => V2Prefix + name).ToArray();
+    private const string CustomPrefix = "miku.rawmouth.custom.v1.";
+    private static readonly string[] CustomInputNames = { "絶望", "怒り口", "おーい" };
+    internal static readonly string[] CustomNames = new[] { "present" }.Concat(CustomInputNames)
+        .Append("unsupported").Select(name => CustomPrefix + name).ToArray();
     // Distinct authored gestures can feed the same output slot. They combine
     // by max, while multiple spellings of one gesture are rejected.
     private static readonly int[] V2OutputSlots = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 9, 5, 5, 9, 10, 10, 9, 1 };
@@ -126,13 +130,23 @@ internal static class MikuRawMouthSource
     }
 
     internal static void AppendV2(Dictionary<string, float[]> channels,
-        Dictionary<string, float[]> sourceSamples, GakumasMorphMap map, int frames)
+        Dictionary<string, float[]> sourceSamples, GakumasMorphMap map, int frames) =>
+        AppendExpanded(channels, sourceSamples, map, frames, includeCustom: false);
+
+    internal static void AppendCustom(Dictionary<string, float[]> channels,
+        Dictionary<string, float[]> sourceSamples, GakumasMorphMap map, int frames) =>
+        AppendExpanded(channels, sourceSamples, map, frames, includeCustom: true);
+
+    private static void AppendExpanded(Dictionary<string, float[]> channels,
+        Dictionary<string, float[]> sourceSamples, GakumasMorphMap map, int frames, bool includeCustom)
     {
         const int present = 11, unsupported = 12, nativeAuthored = 13;
         // Stored VMD weights and interpolation can leave tiny errors at 0
         // and 1. Keep a narrow tolerance for supported actions only.
         const float endpointTolerance = 1e-6f;
-        var groups = Enumerable.Range(0, V2OutputSlots.Length).Select(_ => new List<float[]>()).ToArray();
+        int v2InputCount = V2OutputSlots.Length;
+        int inputCount = v2InputCount + (includeCustom ? CustomInputNames.Length : 0);
+        var groups = Enumerable.Range(0, inputCount).Select(_ => new List<float[]>()).ToArray();
         var blocked = new List<float[]>();
         bool authored = false;
         foreach (var pair in sourceSamples)
@@ -158,24 +172,33 @@ internal static class MikuRawMouthSource
                     _ => -1
                 };
             }
+            if (input < 0 && includeCustom)
+            {
+                int custom = Array.IndexOf(CustomInputNames, pair.Key);
+                if (custom >= 0) input = v2InputCount + custom;
+            }
             if (input >= 0) groups[input].Add(pair.Value);
             else if (normalized is not ("照れ" or "眉太" or "キリッ" or "ｷﾘｯ" or "瞳小" or
                          "右ウィンク" or "しいたけ" or "ウィンク右2" or "ウィンク右２" or "見開き") &&
                      !IsNonMouth(pair.Key, normalized) && BlocksUnmappedInput(pair.Key, map))
                 blocked.Add(pair.Value);
         }
-        if (!groups.Any(group => group.Count != 0)) return;
+        int firstRequiredInput = includeCustom ? v2InputCount : 0;
+        if (!groups.Skip(firstRequiredInput).Any(group => group.Count != 0)) return;
 
         var residual = new float[frames];
         foreach (float[] track in blocked)
             for (int frame = 0; frame < frames; frame++)
                 residual[frame] = Math.Max(residual[frame], float.IsFinite(track[frame])
                     ? Math.Clamp(Math.Abs(track[frame]), 0f, 1f) : 1f);
-        var values = Enumerable.Range(0, present).Select(_ => new float[frames]).ToArray();
+        int outputCount = includeCustom ? CustomInputNames.Length : present;
+        var values = Enumerable.Range(0, outputCount).Select(_ => new float[frames]).ToArray();
         for (int input = 0; input < groups.Length; input++)
         {
             var group = groups[input];
-            float[] output = values[V2OutputSlots[input]];
+            float[]? output = includeCustom
+                ? (input >= v2InputCount ? values[input - v2InputCount] : null)
+                : values[V2OutputSlots[input]];
             foreach (float[] track in group)
             {
                 for (int frame = 0; frame < frames; frame++)
@@ -188,10 +211,22 @@ internal static class MikuRawMouthSource
                     }
                     value = Math.Clamp(value, 0f, 1f);
                     if (group.Count > 1) residual[frame] = Math.Max(residual[frame], value);
-                    else output[frame] = Math.Max(output[frame], value);
+                    else if (output != null) output[frame] = Math.Max(output[frame], value);
                 }
             }
         }
+        if (includeCustom)
+        {
+            // The v2 reader protects native tracks through its authored marker.
+            // Preserve that protection when the VMD has only custom gestures.
+            if (authored && !groups.Take(v2InputCount).Any(group => group.Count != 0))
+                Array.Fill(residual, 1f);
+            channels[CustomNames[0]] = Enumerable.Repeat(1f, frames).ToArray();
+            for (int input = 0; input < values.Length; input++) channels[CustomNames[input + 1]] = values[input];
+            channels[CustomNames[^1]] = residual;
+            return;
+        }
+
         for (int input = 0; input < values.Length; input++) channels[V2Names[input]] = values[input];
         channels[V2Names[present]] = Enumerable.Repeat(1f, frames).ToArray();
         channels[V2Names[unsupported]] = residual;

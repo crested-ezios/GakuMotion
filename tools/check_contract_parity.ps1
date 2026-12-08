@@ -8,6 +8,7 @@
 #
 #   include/GakuCharaAdapter.h             <- the character adapter contract
 #   include/RinhaFacialFit.h                <- the facial fit contract
+#   include/GakuVmdSourceMorph.h           <- named VMD morph consumer contract
 #   tools/vmd2gkmotion/miku_raw_eye_keys.json <- the importer's key projection
 #
 # GakuMotion cannot reference RinhaReplacement (separate plugins, separate
@@ -17,7 +18,7 @@
 #
 # Usage:
 #   powershell -NoProfile -File tools\check_contract_parity.ps1
-#   powershell -NoProfile -File tools\check_contract_parity.ps1 -RinhaRoot D:\path\to\RinhaReplacement
+#   powershell -NoProfile -File tools\check_contract_parity.ps1 -RinhaRoot D:\path\to\ActorReplacement
 #
 [CmdletBinding()]
 param(
@@ -35,25 +36,23 @@ if ([string]::IsNullOrWhiteSpace($RepoRoot)) {
 }
 
 if ([string]::IsNullOrWhiteSpace($RinhaRoot)) {
-    # Probe sibling checkouts under git-work/ and legacy-2/ from either
+    # Probe the sibling checkout from either
     # git-work/GakuMotion/<branch> or a single-level GakuMotion checkout.
     $candidates = @(
-        [IO.Path]::GetFullPath((Join-Path $RepoRoot '..\..\RinhaReplacement')),
-        [IO.Path]::GetFullPath((Join-Path $RepoRoot '..\..\..\legacy-2\RinhaReplacement')),
-        [IO.Path]::GetFullPath((Join-Path $RepoRoot '..\RinhaReplacement')),
-        [IO.Path]::GetFullPath((Join-Path $RepoRoot '..\..\legacy-2\RinhaReplacement'))
+        [IO.Path]::GetFullPath((Join-Path $RepoRoot '..\..\ActorReplacement')),
+        [IO.Path]::GetFullPath((Join-Path $RepoRoot '..\ActorReplacement'))
     )
     $RinhaRoot = ($candidates | Where-Object { Test-Path -LiteralPath $_ -PathType Container } | Select-Object -First 1)
     if ([string]::IsNullOrWhiteSpace($RinhaRoot)) {
-        $RinhaRoot = $candidates[1]
+        $RinhaRoot = $candidates[0]
     }
 }
 
 Write-Host "GakuMotion : $RepoRoot"
-Write-Host "Rinha      : $RinhaRoot"
+Write-Host "Provider   : $RinhaRoot"
 
 if (-not (Test-Path -LiteralPath $RinhaRoot)) {
-    Write-Host "  SKIP: RinhaReplacement checkout not found; nothing to compare against." -ForegroundColor Yellow
+    Write-Host "  SKIP: ActorReplacement checkout not found; nothing to compare against." -ForegroundColor Yellow
     exit 0
 }
 
@@ -62,6 +61,8 @@ $pairs = @(
        Theirs = 'include\GakuCharaAdapter.h' },
     @{ Name = 'service contract'; Mine = 'include\RinhaFacialFit.h';
        Theirs = 'include\RinhaFacialFit.h' },
+    @{ Name = 'VMD source morph contract'; Mine = 'include\GakuVmdSourceMorph.h';
+       Theirs = 'include\GakuVmdSourceMorph.h' },
     @{ Name = 'eye key projection'; Mine = 'tools\vmd2gkmotion\miku_raw_eye_keys.json';
        Theirs = 'data\facial_fit\runtime\krnh_v1.eye_keys.json' }
 )

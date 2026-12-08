@@ -101,6 +101,12 @@ namespace GakuMotion::csharp_import
 			return function;
 		}
 
+		inline MouthSourceFn& MouthSourceCustomRead()
+		{
+			static MouthSourceFn function{nullptr};
+			return function;
+		}
+
 		inline std::string& Detail()
 		{
 			static std::string detail;
@@ -300,6 +306,9 @@ namespace GakuMotion::csharp_import
 				auto mouthV2Abi = reinterpret_cast<AbiFn>(GetProcAddress(module, "GkMouthSourceV2_AbiVersion"));
 				MouthSourceV2Read() = mouthV2Abi && mouthV2Abi() == 2
 					? reinterpret_cast<MouthSourceFn>(GetProcAddress(module, "GkMouthSourceV2_Read")) : nullptr;
+				auto customAbi = reinterpret_cast<AbiFn>(GetProcAddress(module, "GkMouthSourceCustom_AbiVersion"));
+				MouthSourceCustomRead() = customAbi && customAbi() == 1
+					? reinterpret_cast<MouthSourceFn>(GetProcAddress(module, "GkMouthSourceCustom_Read")) : nullptr;
 				const size_t slash = candidate.find_last_of(L"/\\");
 				ModuleDir() = slash == std::wstring::npos ? std::wstring() : candidate.substr(0, slash);
 				ModuleDirUtf8() = Utf8(ModuleDir());
@@ -353,6 +362,14 @@ namespace GakuMotion::csharp_import
 		std::lock_guard<std::mutex> lock(detail::Mutex());
 		if (!detail::LoadLocked(detail::PluginsRoot()) || !detail::MouthSourceV2Read()) return 5;
 		return detail::MouthSourceV2Read()(path, sourceFps, clipFps, frames, output, outputFloats);
+	}
+
+	inline int32_t ReadMouthSourceCustom(const char* path, float sourceFps, float clipFps,
+		int32_t frames, float* output, int32_t outputFloats)
+	{
+		std::lock_guard<std::mutex> lock(detail::Mutex());
+		if (!detail::LoadLocked(detail::PluginsRoot()) || !detail::MouthSourceCustomRead()) return 5;
+		return detail::MouthSourceCustomRead()(path, sourceFps, clipFps, frames, output, outputFloats);
 	}
 
 	inline bool Busy()

@@ -149,11 +149,15 @@ var curves = new Dictionary<string, IReadOnlyList<MorphKeyframe>>
     ["∧"] = new[] { new MorphKeyframe("∧", 0, .04f), new MorphKeyframe("∧", 2, .08f) },
     ["口角上げ"] = new[] { new MorphKeyframe("口角上げ", 0, .5f) },
     ["にやり２"] = new[] { new MorphKeyframe("にやり２", 0, 0f), new MorphKeyframe("にやり２", 2, .6f) },
-    ["口角下げ"] = new[] { new MorphKeyframe("口角下げ", 0, 0f), new MorphKeyframe("口角下げ", 2, .2f) }
+    ["口角下げ"] = new[] { new MorphKeyframe("口角下げ", 0, 0f), new MorphKeyframe("口角下げ", 2, .2f) },
+    ["絶望"] = new[] { new MorphKeyframe("絶望", 0, 0f), new MorphKeyframe("絶望", 2, .4f) },
+    ["怒り口"] = new[] { new MorphKeyframe("怒り口", 0, 0f), new MorphKeyframe("怒り口", 2, .3f) },
+    ["おーい"] = new[] { new MorphKeyframe("おーい", 0, 0f), new MorphKeyframe("おーい", 2, .2f) }
 };
 var sampled = MouthSourceReader.Sample(curves, 30, 60, 7);
 var sampledExtra = MouthSourceReader.Sample(curves, 30, 60, 7, MouthSourceReader.Layout.Extra);
 var sampledV2 = MouthSourceReader.Sample(curves, 30, 60, 7, MouthSourceReader.Layout.V2);
+var sampledCustom = MouthSourceReader.Sample(curves, 30, 60, 7, MouthSourceReader.Layout.Custom);
 Require(sampled.Length == 7 * 18 && Math.Abs(sampled[2 * 18] - .55f) < 1e-6f && sampled[6 * 18] == .9f,
     "runtime source resampling uses source/clip fps, last duplicate, and endpoint hold");
 Require(sampled[2 * 18 + 8] == sampled[2 * 18] && Math.Abs(sampled[2 * 18 + 13] - .06f) < 1e-6f,
@@ -161,14 +165,50 @@ Require(sampled[2 * 18 + 8] == sampled[2 * 18] && Math.Abs(sampled[2 * 18 + 13] 
 Require(sampled[15] == 1 && sampled[16] == 0 && sampled[17] == 0 && sampled[6] != 0,
     "runtime markers distinguish legacy and expanded source support");
 Require(sampled[2 * 18 + 16] == .3f && sampledExtra.Length == 7 * 4 &&
-    sampledExtra.AsSpan(2 * 4, 4).SequenceEqual(new[] { 1f, .3f, .1f, 0f }),
+    sampledExtra.AsSpan(2 * 4, 4).SequenceEqual(new[] { 1f, .3f, .1f, .2f }),
     "extra frame-major order and resampling preserve the original aggregate marker");
 Require(MikuRawMouthSource.V2Names.SequenceEqual(new[]
     { "a", "i", "u", "e", "o", "∧", "口角上げ", "smirk", "corner_down", "smile", "wide_open", "present",
         "unsupported", "native_authored" }.Select(name => V2 + name)) &&
     sampledV2.Length == 7 * 14 && Math.Abs(sampledV2[2 * 14] - .55f) < 1e-6f &&
-    sampledV2.AsSpan(2 * 14 + 6, 8).SequenceEqual(new[] { .5f, .3f, .1f, 0f, 0f, 1f, 0f, 0f }),
+    sampledV2.AsSpan(2 * 14 + 6, 8).SequenceEqual(new[] { .5f, .3f, .1f, 0f, 0f, 1f, .2f, 0f }),
     "mouth v2 has the exact 14-column frame-major name and value order");
+const string Custom = "miku.rawmouth.custom.v1.";
+Require(MikuRawMouthSource.CustomNames.SequenceEqual(new[]
+    { "present", "絶望", "怒り口", "おーい", "unsupported" }.Select(name => Custom + name)) &&
+    sampledCustom.Length == 7 * 5 &&
+    sampledCustom.AsSpan(2 * 5, 5).SequenceEqual(new[] { 1f, .2f, .15f, .1f, 0f }),
+    "custom mouth sideband keeps exact gesture names and five frame-major columns");
+Require(!Translate(("あ", new float[3]), ("絶望", new[] { .4f, .5f, .6f }))
+    .Keys.Any(name => name.StartsWith(Custom, StringComparison.Ordinal)),
+    "translation does not add custom source metadata to baked clips");
+
+var customOnly = new Dictionary<string, IReadOnlyList<MorphKeyframe>> { ["絶望"] = curves["絶望"] };
+Require(MouthSourceReader.Sample(customOnly, 30, 30, 3, MouthSourceReader.Layout.Custom)
+    .AsSpan(5, 5).SequenceEqual(new[] { 1f, .2f, 0f, 0f, 0f }) &&
+    MouthSourceReader.Sample(customOnly, 30, 30, 3, MouthSourceReader.Layout.V2).All(value => value == 0),
+    "custom-only tracks set the custom marker and leave v2 output unchanged");
+customOnly["b_mouth.mouth_028"] = new[] { new MorphKeyframe("b_mouth.mouth_028", 0, 0f) };
+Require(MouthSourceReader.Sample(customOnly, 30, 30, 3, MouthSourceReader.Layout.Custom)[4] == 1,
+    "custom-only source protects explicit native mouth authorship without a v2 marker");
+
+var customResidual = new Dictionary<string, float[]>();
+MikuRawMouthSource.AppendCustom(customResidual, new Dictionary<string, float[]>
+{
+    ["絶望"] = new[] { .3f, -.1f, .2f, .5f },
+    [" 絶望"] = new[] { .2f, 0f, 0f, 0f },
+    ["にやり2"] = new[] { 0f, 0f, .35f, 0f },
+    ["にやり２"] = new[] { 0f, 0f, 0f, 0f },
+    ["おーい"] = new[] { 0f, 0f, 0f, float.NaN },
+    ["謎の口型"] = new[] { 0f, 0f, 0f, .6f }
+}, GakumasMorphMap.Default, 4);
+Require(customResidual[Custom + "絶望"].SequenceEqual(new[] { .3f, 0f, .2f, .5f }) &&
+    customResidual[Custom + "unsupported"].SequenceEqual(new[] { .2f, 1f, .35f, 1f }),
+    "custom residual retains other, out-of-range, and duplicate v2 source activity");
+Require(MouthSourceReader.Sample(new Dictionary<string, IReadOnlyList<MorphKeyframe>>
+    { ["あ"] = curves["あ"] }, 30, 30, 3, MouthSourceReader.Layout.Custom).All(value => value == 0),
+    "v2-only clips leave the optional sideband absent");
+
 var cornerOnly = MouthSourceReader.Sample(new Dictionary<string, IReadOnlyList<MorphKeyframe>>
     { ["口角上げ"] = curves["口角上げ"] }, 30, 30, 3);
 Require(Enumerable.Range(0, 3).All(frame => cornerOnly[frame * 18 + 5] == 0 && cornerOnly[frame * 18 + 15] == 1),
@@ -253,6 +293,20 @@ try
             Require(readV2(pathPointer, 30, 60, 7, outputPointer, output.Length) == 0 &&
                 output.AsSpan(0, sampledV2.Length).SequenceEqual(sampledV2) && output[^1] == -123f,
                 "v2 reader writes only the exact 14 frame-major channels");
+        }
+
+        delegate* unmanaged<int> customVersion = &NativeExports.MouthSourceCustomAbiVersion;
+        delegate* unmanaged<byte*, float, float, int, float*, int, int> readCustom = &NativeExports.ReadMouthSourceCustom;
+        output = Enumerable.Repeat(-123f, sampledCustom.Length + 1).ToArray();
+        Require(customVersion() == 1, "custom mouth source reader ABI version");
+        fixed (byte* pathPointer = sourceUtf8)
+        fixed (float* outputPointer = output)
+        {
+            Require(readCustom(pathPointer, 30, 60, 7, outputPointer, sampledCustom.Length - 1) == 3 &&
+                output.All(value => value == -123f), "custom reader refuses short buffers without writes");
+            Require(readCustom(pathPointer, 30, 60, 7, outputPointer, output.Length) == 0 &&
+                output.AsSpan(0, sampledCustom.Length).SequenceEqual(sampledCustom) && output[^1] == -123f,
+                "custom reader writes only the exact five frame-major channels");
         }
     }
     Require(File.ReadAllBytes(sourcePath).SequenceEqual(expectedSource) && Directory.GetFiles(sourceDirectory).Length == 1,
