@@ -57,6 +57,10 @@
 #ifdef GKMOTION_ENABLE_SLEEVE_VOLUME_TRIAL
 #include "sleeve/GkUpperTwistTrial.hpp"
 #include "sleeve/GkSleeveVolumeTrialMath.hpp"
+#include "sleeve/GkSleeveGeometryProfile.hpp"
+#endif
+#ifdef GKMOTION_ENABLE_SLEEVE_CORRECTION
+#include "sleeve/GkSleeveCorrection.hpp"
 #endif
 
 namespace
@@ -115,6 +119,9 @@ namespace
 #endif
 #ifdef GKMOTION_ENABLE_SLEEVE_VOLUME_TRIAL
 #include "sleeve/GkSleeveMeshBinding.inl"
+#ifdef GKMOTION_ENABLE_SLEEVE_CORRECTION
+#include "sleeve/GkSleeveCorrectionRuntime.inl"
+#endif
 #include "sleeve/GkSleeveVolumeTrial.inl"
 #endif
 #include "plugin/GkPluginAuxPoseProbe.inl"
@@ -285,6 +292,9 @@ void MotionShutdown(void*)
 	// Join native jobs before plugin code disappears. NativeAOT stays loaded
 	// for the process lifetime; unloading its runtime is unsupported.
 	g_trackCoverCache.Stop();
+#ifdef GKMOTION_ENABLE_SLEEVE_CORRECTION
+	SleeveCorrectionRuntime::JoinWorkers();
+#endif
 	GakuMotion::csharp_import::Shutdown();
 	ClearSecondaryPhysics();
 	const bool multiShutdown = g_multiBurstBridge.Shutdown();

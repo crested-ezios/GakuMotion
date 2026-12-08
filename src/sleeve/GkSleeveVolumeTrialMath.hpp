@@ -76,4 +76,59 @@ namespace GakuMotion::SleeveVolume
 		result = {Dot(delta,bc)/determinant,Dot(delta,Cross(c,a))/determinant,Dot(delta,Cross(a,b))/determinant};
 		return IsFinite(result);
 	}
+
+	struct TwistTransfer
+	{
+		size_t donor;
+		Matrix carrier;
+		std::span<const float> weights;
+		float strength;
+	};
+
+	// A Blender armature can add an influence directly. In Unity, use the
+	// original palette and find bind positions that yield the same posed
+	// vertices. Apply the transfer to the already volume-corrected positions.
+	inline bool ComposeCorrectedBind(std::span<const Vertex> original,
+		std::span<const Matrix> skin, std::span<const Vec3> volumeTarget,
+		std::span<const TwistTransfer> transfers, std::vector<Vec3>& bind,
+		size_t& changed, float& maxShift)
+	{
+		bind.resize(original.size());
+		changed = 0;
+		maxShift = 0.f;
+		for (size_t i = 0; i < original.size(); ++i)
+		{
+			const auto& vertex = original[i];
+			bind[i] = vertex.bind;
+			const bool volume = !volumeTarget.empty() && !vertex.forearmAnchor;
+			const auto active = [i](const TwistTransfer& t) {
+				return t.strength > 0.f && t.weights[i] > 0.f;
+			};
+			if (!volume && std::none_of(transfers.begin(), transfers.end(), active))
+				continue;
+			const auto affine = LinearDeform(vertex, skin);
+			Vec3 delta{};
+			if (volume)
+				delta = volumeTarget[i] - affine.Apply(vertex.bind);
+			if (std::any_of(transfers.begin(), transfers.end(), active))
+			{
+				Vec3 offset{};
+				if (Dot(delta, delta) >= 1.e-14f && !InverseSkinOffset(affine, delta, offset))
+					return false;
+				const auto corrected = vertex.bind + offset;
+				for (const auto& transfer : transfers)
+					if (active(transfer))
+						delta += (transfer.carrier.Apply(corrected) -
+							skin[transfer.donor].Apply(corrected)) * (transfer.strength * transfer.weights[i]);
+			}
+			const float square = Dot(delta, delta);
+			if (square < 1.e-14f) continue;
+			Vec3 offset{};
+			if (!InverseSkinOffset(affine, delta, offset)) return false;
+			bind[i] = vertex.bind + offset;
+			++changed;
+			maxShift = (std::max)(maxShift, std::sqrt(square));
+		}
+		return true;
+	}
 }

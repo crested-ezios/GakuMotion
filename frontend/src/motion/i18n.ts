@@ -594,6 +594,8 @@ const ZH_CN = {
 
   // Developer Page
   'dev.title': '开发者选项',
+  'dev.sleeveCorrection': '袖肘变形修正',
+  'dev.sleeveCorrectionUnavailable': '当前无兼容的修正数据',
   'dev.tab.motion': '动作',
   'dev.tab.telemetry': '遥测与诊断',
   'dev.tab.sole': '鞋底测量 v2',
@@ -1328,6 +1330,8 @@ const ZH_TW: Record<I18nKey, string> = {
   'settings.ps.search': '聚焦曲庫搜尋框',
 
   'dev.title': '開發者選項',
+  'dev.sleeveCorrection': '袖肘變形修正',
+  'dev.sleeveCorrectionUnavailable': '目前無相容的修正資料',
   'dev.tab.motion': '動作',
   'dev.tab.telemetry': '遙測與診斷',
   'dev.tab.sole': '鞋底測量 v2',
@@ -2058,6 +2062,8 @@ const EN: Record<I18nKey, string> = {
   'settings.ps.search': 'Focus library search',
 
   'dev.title': 'Developer options',
+  'dev.sleeveCorrection': 'Elbow sleeve correction',
+  'dev.sleeveCorrectionUnavailable': 'No compatible correction data',
   'dev.tab.motion': 'Motion',
   'dev.tab.telemetry': 'Telemetry',
   'dev.tab.sole': 'Sole v2',
@@ -2788,6 +2794,8 @@ const JA: Record<I18nKey, string> = {
   'settings.ps.search': '検索欄へフォーカス',
 
   'dev.title': '開発者オプション',
+  'dev.sleeveCorrection': '袖の肘部分の変形補正',
+  'dev.sleeveCorrectionUnavailable': '対応する補正データがありません',
   'dev.tab.motion': 'モーション',
   'dev.tab.telemetry': 'テレメトリ',
   'dev.tab.sole': '足裏計測 v2',

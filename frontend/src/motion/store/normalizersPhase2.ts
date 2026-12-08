@@ -98,7 +98,10 @@ export function normalizeExperimentsState(raw: unknown): ExperimentsState {
         s.muteNativeSoundEffects,
         DEFAULT_EXPERIMENT_SETTINGS.muteNativeSoundEffects,
       ),
+      sleeveCorrection: asBool(s.sleeveCorrection, DEFAULT_EXPERIMENT_SETTINGS.sleeveCorrection),
     },
+    sleeveCorrectionAvailable:
+      typeof obj.sleeveCorrectionAvailable === 'boolean' ? obj.sleeveCorrectionAvailable : undefined,
     mouthFitStatus: asStr(obj.mouthFitStatus, '尚未接管'),
     eyeFitStatus: asStr(obj.eyeFitStatus, '尚未接管'),
     fittedFaceLabel: asStr(obj.fittedFaceLabel),

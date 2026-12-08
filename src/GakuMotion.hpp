@@ -245,6 +245,8 @@ namespace GakuMotion
 		std::atomic<bool> guiBeforeQuartzExperiment{true};
 		std::atomic<bool> guiExperimentalWaistSupport{true};
 		std::atomic<bool> guiMuteNativeSoundEffects{true};
+		bool sleeveCorrectionEnabled{true};
+		bool sleeveCorrectionAvailable{false};
 
 		using GuiCommand = detail::CoreGuiCommand;
 

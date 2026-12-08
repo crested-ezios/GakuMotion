@@ -22,6 +22,10 @@ namespace GakuMotion
             std::filesystem::create_directories(MotionPathFromUtf8(motionsRoot), libraryError);
             if (libraryError) LogWarn("[GakuMotion][Paths] Cannot create library: " + libraryError.message());
 		configRoot = dataLayout.configs;
+		jsonlite::Value sleeveSettings;
+		std::string sleeveSettingsError;
+		if (jsonlite::ParseFile(configRoot + "/sleeve_correction.json", sleeveSettings, sleeveSettingsError))
+			sleeveCorrectionEnabled = sleeveSettings.BoolPath("enabled", true);
 		logsRoot = dataLayout.logs;
 		diagnosticsRoot = dataLayout.managed ? logsRoot + "/diagnostics" : configRoot;
 		transactionRoot = dataLayout.managed ? dataLayout.temp + "/transactions" : "";

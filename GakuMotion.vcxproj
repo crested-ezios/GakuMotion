@@ -302,9 +302,9 @@
     <None Include="build.ps1" />
     <None Include="tests\run_tests.ps1" />
   </ItemGroup>
-  <ItemDefinitionGroup Condition="'$(GkSleeveVolumeTrial)'=='true'">
+  <ItemDefinitionGroup Condition="'$(GkSleeveVolumeTrial)'!='false'">
     <ClCompile>
-      <PreprocessorDefinitions>GKMOTION_ENABLE_SLEEVE_VOLUME_TRIAL;GKMOTION_ENABLE_WRIST_MESH_PROBE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>GKMOTION_ENABLE_SLEEVE_CORRECTION;GKMOTION_ENABLE_SLEEVE_VOLUME_TRIAL;GKMOTION_ENABLE_WRIST_MESH_PROBE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
   </ItemDefinitionGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

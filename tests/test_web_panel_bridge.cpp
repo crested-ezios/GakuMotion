@@ -1084,6 +1084,24 @@ static void TestExperimentsTelemetry()
 	const auto updatedExperiments = f.ReqJson("experiments.get");
 	Check(!updatedExperiments.Find("result")->Find("settings")->Find("muteNativeSoundEffects")->boolValue,
 		"experiments.get reflects updated muteNativeSoundEffects");
+
+	const auto sleevePath = std::filesystem::temp_directory_path() /
+		("gkm-sleeve-options-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+	std::filesystem::create_directory(sleevePath);
+	f.core.configRoot = MotionPathToUtf8(sleevePath);
+	Check(expResult->BoolPath("settings.sleeveCorrection", false), "sleeve correction is enabled by default");
+	Check(f.ErrorCode(f.Req("experiments.set", R"({"patch":{"sleeveCorrection":0}})")) == "invalid_params",
+		"sleeve correction requires a boolean");
+	Check(f.Ok(f.Req("experiments.set", R"({"patch":{"sleeveCorrection":false}})")) &&
+		!f.core.sleeveCorrectionEnabled, "sleeve correction can be turned off");
+	jsonlite::Value persisted;
+	std::string persistError;
+	Check(jsonlite::ParseFile(MotionPathToUtf8(sleevePath / "sleeve_correction.json"), persisted, persistError) &&
+		!persisted.BoolPath("enabled", true), "sleeve correction preference is persisted");
+	Check(f.Ok(f.Req("experiments.set", R"({"patch":{"sleeveCorrection":true}})")) &&
+		f.core.sleeveCorrectionEnabled, "sleeve correction can be turned back on");
+	std::filesystem::remove(sleevePath / "sleeve_correction.json");
+	std::filesystem::remove(sleevePath);
 }
 
 static void TestDropPeek()

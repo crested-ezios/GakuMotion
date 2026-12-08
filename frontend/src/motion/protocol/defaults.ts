@@ -254,6 +254,7 @@ export const DEFAULT_EXPERIMENT_SETTINGS: ExperimentSettings = {
   waistSupport: true,
   beforeQuartz: true,
   muteNativeSoundEffects: true,
+  sleeveCorrection: true,
 }
 
 export function defaultSoleSettings(): SoleSettings {

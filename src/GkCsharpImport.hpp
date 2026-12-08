@@ -14,6 +14,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -30,6 +31,7 @@ namespace GakuMotion::csharp_import
 	using RunFn = int32_t (*)(const char* requestUtf8Json, char* responseUtf8Json, int32_t responseCapacity);
 	using AbiFn = int32_t (*)();
 	using MouthSourceFn = int32_t (*)(const char*, float, float, int32_t, float*, int32_t);
+	using ArmTwistSourceFn = int32_t (*)(const char*, float, float, int32_t, const float*, float*, int32_t);
 
 	namespace detail
 	{
@@ -73,6 +75,12 @@ namespace GakuMotion::csharp_import
 		{
 			static RunFn fn{nullptr};
 			return fn;
+		}
+
+		inline ArmTwistSourceFn& ArmTwistSourceRead()
+		{
+			static ArmTwistSourceFn function{nullptr};
+			return function;
 		}
 
 		inline MouthSourceFn& MouthSourceRead()
@@ -280,6 +288,9 @@ namespace GakuMotion::csharp_import
 				auto cameraAbi = reinterpret_cast<AbiFn>(GetProcAddress(module, "GkCameraImporter_AbiVersion"));
 				CameraRun() = cameraAbi && cameraAbi() == 1
 					? reinterpret_cast<RunFn>(GetProcAddress(module, "GkCameraImport_Run")) : nullptr;
+				auto armTwistAbi = reinterpret_cast<AbiFn>(GetProcAddress(module, "GkArmTwistSource_AbiVersion"));
+				ArmTwistSourceRead() = armTwistAbi && armTwistAbi() == 1
+					? reinterpret_cast<ArmTwistSourceFn>(GetProcAddress(module, "GkArmTwistSource_Read")) : nullptr;
 				auto mouthAbi = reinterpret_cast<AbiFn>(GetProcAddress(module, "GkMouthSource_AbiVersion"));
 				MouthSourceRead() = mouthAbi && mouthAbi() == 1
 					? reinterpret_cast<MouthSourceFn>(GetProcAddress(module, "GkMouthSource_Read")) : nullptr;
@@ -348,6 +359,29 @@ namespace GakuMotion::csharp_import
 	{
 		std::lock_guard<std::mutex> lock(detail::Mutex());
 		return detail::Current().active;
+	}
+
+	// Call on a worker. The DLL remains pinned, so parsing can run after releasing the import mutex.
+	// Axes are canonical parent-local XYZ vectors in order [left upper, left lower, right upper, right lower].
+	// On success `values` holds four signed degrees per frame, including zeros for unkeyed channels.
+	inline bool ReadArmTwistSource(const std::string& sourceVmdUtf8, float sourceFps, float clipFps,
+		int32_t clipFrames, const std::array<float, 12>& axes, std::vector<float>& values)
+	{
+		if (sourceVmdUtf8.empty() || clipFrames <= 0 || clipFrames > 4'000'000 ||
+			!std::isfinite(sourceFps) || sourceFps <= 0.0f || !std::isfinite(clipFps) || clipFps <= 0.0f)
+			return false;
+		ArmTwistSourceFn read = nullptr;
+		{
+			std::lock_guard<std::mutex> lock(detail::Mutex());
+			if (detail::LoadLocked(detail::PluginsRoot())) read = detail::ArmTwistSourceRead();
+		}
+		if (!read) return false;
+
+		std::vector<float> result(static_cast<size_t>(clipFrames) * 4);
+		if (read(sourceVmdUtf8.c_str(), sourceFps, clipFps, clipFrames, axes.data(), result.data(),
+			static_cast<int32_t>(result.size())) != 0) return false;
+		values.swap(result);
+		return true;
 	}
 
 	inline bool CameraBusy()

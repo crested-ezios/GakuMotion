@@ -45,7 +45,7 @@ namespace SleeveVolumeTrial
 		if (g_hostContext.logWarn) g_hostContext.logWarn("[GakuMotion][SleeveVolumeTrial] %s",info.c_str());
 	}
 
-	inline bool Release(uint64_t token)
+	inline bool ReleaseLegacy(uint64_t token)
 	{
 		const auto it = actors.find(token);
 		if (it == actors.end()) return true;
@@ -61,16 +61,36 @@ namespace SleeveVolumeTrial
 		return true;
 	}
 
-	inline bool ReleaseAll()
+	inline bool ReleaseAllLegacy()
 	{
 		bool ok = true;
 		for (auto it=actors.begin(); it!=actors.end();)
 		{
 			const auto token = it->first;
 			++it;
-			if (!Release(token)) ok = false;
+			if (!ReleaseLegacy(token)) ok = false;
 		}
 		return ok;
+	}
+
+	inline bool Release(uint64_t token)
+	{
+		const bool ok = ReleaseLegacy(token);
+#ifdef GKMOTION_ENABLE_SLEEVE_CORRECTION
+		return SleeveCorrectionRuntime::Release(token) && ok;
+#else
+		return ok;
+#endif
+	}
+
+	inline bool ReleaseAll()
+	{
+		const bool ok = ReleaseAllLegacy();
+#ifdef GKMOTION_ENABLE_SLEEVE_CORRECTION
+		return SleeveCorrectionRuntime::ReleaseAll() && ok;
+#else
+		return ok;
+#endif
 	}
 
 	inline void PollSettings(const GakuMotion::Core& core)
@@ -288,43 +308,14 @@ namespace SleeveVolumeTrial
 			// in-chain Blender bone. Read the pose without writing its hierarchy.
 			upperTwistSkin=Compose(AxisRotation(shoulder,axis,.8f*phase[0]),skin[rightJoint[0]]);
 		}
-		std::vector<Vec3> newBind(original.size());
-		size_t changed=0;
-		float maxShift=0;
-		for (size_t i=0;i<original.size();++i)
+		std::vector<Vec3> newBind;
+		size_t changed = 0;
+		float maxShift = 0.f;
+		const TwistTransfer transfer{upperTwistDonor, upperTwistSkin, upperTwistWeights, upperStrength};
+		if (!ComposeCorrectedBind(original, skin, target, std::span(&transfer, 1), newBind, changed, maxShift))
 		{
-			const auto& vertex=original[i];
-			newBind[i]=vertex.bind;
-			const float transfer=upperStrength>0.f ? upperStrength*upperTwistWeights[i] : 0.f;
-			if ((!useVolume || vertex.forearmAnchor) && transfer<=0.f) continue;
-			const auto affine=LinearDeform(vertex,skin);
-			Vec3 delta{};
-			if (useVolume && !vertex.forearmAnchor)
-				delta=target[i]-affine.Apply(vertex.bind);
-			if (transfer>0.f)
-			{
-				// Apply the weight transfer to the position already prepared by
-				// the volume trial, then upload through the original four slots.
-				Vec3 volumeOffset{};
-				if (Dot(delta,delta)>=1.e-14f && !InverseSkinOffset(affine,delta,volumeOffset))
-				{
-					error="singular original skin transform";
-					return false;
-				}
-				const auto p=vertex.bind+volumeOffset;
-				delta+=(upperTwistSkin.Apply(p)-skin[upperTwistDonor].Apply(p))*transfer;
-			}
-			const float square=Dot(delta,delta);
-			if (square<1.e-14f) continue;
-			Vec3 inverse{};
-			if (!InverseSkinOffset(affine,delta,inverse))
-			{
-				error="singular original skin transform";
-				return false;
-			}
-			++changed;
-			maxShift=(std::max)(maxShift,std::sqrt(square));
-			newBind[i]=vertex.bind+inverse;
+			error = "singular original skin transform";
+			return false;
 		}
 		if (!state.mesh.Apply(newBind,error)) return false;
 		if ((state.lastTime<0.f || state.applied!=settings || state.lastTime!=at) && g_hostContext.logInfo &&
@@ -338,6 +329,15 @@ namespace SleeveVolumeTrial
 	{
 		if (!ProtectionOnUnityThread()) return;
 		PollSettings(core);
+#ifdef GKMOTION_ENABLE_SLEEVE_CORRECTION
+		if (settings.mode == Mode::Off && !settings.upperTwist)
+		{
+			if (ReleaseAllLegacy())
+				SleeveCorrectionRuntime::Tick(core, actor, frame);
+			return;
+		}
+		if (!SleeveCorrectionRuntime::ReleaseAll()) return;
+#endif
 		if ((settings.mode==Mode::Off && !settings.upperTwist) || !core.InjectionAllowed() ||
 			core.player.state==GakuMotion::PlaybackState::Stopped)
 		{

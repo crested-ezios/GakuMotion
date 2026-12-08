@@ -94,7 +94,7 @@ namespace SleeveMesh
 	struct Methods
 	{
 		Method alive{}, instantiate{}, setShared{}, submeshes{}, blendShapes{}, topology{}, indexCount{},
-		       baseVertex{}, indexStart{}, getIndices{}, attributeDimension{}, setSubmeshes{}, vertices{}, normals{}, tangents{},
+		       baseVertex{}, indexStart{}, getIndices{}, attributeDimension{}, attributeFormat{}, setSubmeshes{}, vertices{}, normals{}, tangents{},
 		       uv0{}, uv1{}, colors{}, triangles{}, bindposes{}, getBindposes{}, weights{}, bounds{},
 		       setBounds{}, markDynamic{}, setName{};
 		void* (*newArray)(void*, uintptr_t) = nullptr;
@@ -127,6 +127,7 @@ namespace SleeveMesh
 			indexStart = Find(mesh, "GetIndexStart", "System.UInt32", {"System.Int32"});
 			getIndices = Find(mesh, "GetIndices", "System.Int32[]", {"System.Int32", "System.Boolean"});
 			attributeDimension = Find(mesh, "GetVertexAttributeDimension", "System.Int32", {"UnityEngine.Rendering.VertexAttribute"});
+			attributeFormat = Find(mesh, "GetVertexAttributeFormat", "UnityEngine.Rendering.VertexAttributeFormat", {"UnityEngine.Rendering.VertexAttribute"});
 			setSubmeshes = Find(mesh, "set_subMeshCount", "System.Void", {"System.Int32"});
 			vertices = Find(mesh, "SetVertices", "System.Void",
 			                {"UnityEngine.Vector3[]", "System.Int32", "System.Int32", "UnityEngine.Rendering.MeshUpdateFlags"});
@@ -266,6 +267,46 @@ namespace SleeveMesh
 		return InvokeVoid(setter, mesh, args, error);
 	}
 
+	inline bool MatchesGeometryLayout(void* source, const Volume::GeometryView& geometry, std::string& error)
+	{
+		const auto intClass = WristMeshProbe::IdentitySystemClass("Int32");
+		const auto uintClass = WristMeshProbe::IdentitySystemClass("UInt32");
+		int32_t value{};
+		if (!Scalar(Unity::getVertexCount, source, intClass, value, error) ||
+			value != static_cast<int32_t>(geometry.vertexCount) ||
+			!Scalar(methods.submeshes, source, intClass, value, error) ||
+			value != static_cast<int32_t>(geometry.submeshIndexCounts.size()) ||
+			!Scalar(methods.blendShapes, source, intClass, value, error) || value != 0 ||
+			(geometry.indexFormat >= 0 && (!Scalar(methods.getIndexFormat, source, methods.indexEnum, value, error) ||
+				value != geometry.indexFormat)))
+			return false;
+		const auto topologyClass = FindClass("UnityEngine.CoreModule.dll", "UnityEngine", "MeshTopology");
+		int32_t indexStart = 0;
+		for (int32_t s = 0; s < static_cast<int32_t>(geometry.submeshIndexCounts.size()); ++s)
+		{
+			void* args[] = {&s};
+			if (!Scalar(methods.topology, source, topologyClass, value, error, args) || value != 0 ||
+				!Scalar(methods.indexCount, source, uintClass, value, error, args) ||
+				value != static_cast<int32_t>(geometry.submeshIndexCounts[s]) ||
+				!Scalar(methods.baseVertex, source, uintClass, value, error, args) || value != 0 ||
+				!Scalar(methods.indexStart, source, uintClass, value, error, args) || value != indexStart)
+				return false;
+			indexStart += static_cast<int32_t>(geometry.submeshIndexCounts[s]);
+		}
+		return true;
+	}
+
+	inline bool PotentialGeometryMatch(void* renderer, const Volume::GeometryView& geometry, std::string& error)
+	{
+		if (!ProtectionOnUnityThread() || !methods.Resolve(error) ||
+			!Alive(renderer) || Unity::ObjectClass(renderer) != Unity::rendererClass)
+			return false;
+		Pin pinned(renderer);
+		Pin mesh(Unity::Invoke(Unity::getSharedMesh, pinned.Get(), nullptr, error));
+		return error.empty() && mesh.Get() && Unity::ObjectClass(mesh.Get()) == Unity::meshClass &&
+			MatchesGeometryLayout(mesh.Get(), geometry, error);
+	}
+
 	struct Binding
 	{
 		Binding() = default;
@@ -282,16 +323,34 @@ namespace SleeveMesh
 
 		bool Bind(void* targetRenderer, const Volume::Asset& asset, std::string& error)
 		{
+			const uint32_t indexCount = static_cast<uint32_t>(asset.indices.size());
+			const Volume::GeometryView geometry{asset.vertexCount, asset.boneCount, -1, {&indexCount, 1},
+				asset.indices, asset.colorRgba, asset.originalSlots, asset.positions, asset.normals,
+				asset.tangents, asset.uv0, asset.uv1, asset.weights, asset.bindPoses, asset.boneNames};
+			return BindImpl(targetRenderer, geometry, asset.meshName, "Geo_Body (local sleeve volume trial)", error);
+		}
+
+		bool BindGeometry(void* targetRenderer, const Volume::GeometryView& geometry, std::string& error)
+		{
+			return BindImpl(targetRenderer, geometry, {}, "Sleeve geometry (private)", error);
+		}
+
+	private:
+		bool BindImpl(void* targetRenderer, const Volume::GeometryView& asset, std::string_view expectedName,
+			const char* privateMeshName, std::string& error)
+		{
 			if (!ProtectionOnUnityThread() || Ready() || !methods.Resolve(error) || !Alive(targetRenderer))
 				return Fail(error, "sleeve renderer binding is unavailable");
 			renderer = std::make_unique<Pin>(targetRenderer);
 			void* target = Renderer();
-			if (Unity::ObjectClass(target) != Unity::rendererClass || Unity::Name(target) != asset.meshName)
+			if (Unity::ObjectClass(target) != Unity::rendererClass ||
+				(!expectedName.empty() && Unity::Name(target) != expectedName))
 				return Abort(error, "active Geo_Body renderer identity differs");
 			original = std::make_unique<Pin>(Unity::Invoke(Unity::getSharedMesh, target, nullptr, error));
 			transform = std::make_unique<Pin>(Unity::Invoke(Unity::getTransform, target, nullptr, error));
 			if (!original->Get() || !transform->Get() || Unity::ObjectClass(original->Get()) != Unity::meshClass ||
-			    Unity::Name(original->Get()) != asset.meshName || !ValidateSourceMetadata(asset, error))
+			    (!expectedName.empty() && Unity::Name(original->Get()) != expectedName) ||
+				!ValidateSourceMetadata(asset, error))
 				return Abort(error, "source Geo_Body metadata differs from the archive");
 			boneHandles.clear();
 			Pin originalBones(Unity::Invoke(Unity::getBones, target, nullptr, error));
@@ -329,7 +388,7 @@ namespace SleeveMesh
 				return Abort(error, "failed to construct an equivalent readable Geo_Body");
 			if (!InvokeVoid(methods.markDynamic, replacement->Get(), nullptr, error))
 				return Abort(error, "failed to mark the private mesh dynamic");
-			Pin name(StageLoader::stringNew("Geo_Body (local sleeve volume trial)"));
+			Pin name(StageLoader::stringNew(privateMeshName));
 			if (!name.Get()) return Abort(error, "failed to name the private mesh");
 			void* nameArgs[] = {name.Get()};
 			if (!InvokeVoid(methods.setName, replacement->Get(), nameArgs, error))
@@ -343,6 +402,7 @@ namespace SleeveMesh
 			return true;
 		}
 
+	public:
 		bool ReadPose(std::vector<Volume::Matrix>& matrices, std::string& error) const
 		{
 			if (!ProtectionOnUnityThread() || !transform || !Alive(Renderer()) || boneHandles.empty())
@@ -447,26 +507,17 @@ namespace SleeveMesh
 			bakeErrorMm = 0.f;
 		}
 
-		bool ValidateSourceMetadata(const Volume::Asset& asset, std::string& error)
+		bool ValidateSourceMetadata(const Volume::GeometryView& asset, std::string& error)
 		{
 			void* source = original->Get();
 			const auto intClass = WristMeshProbe::IdentitySystemClass("Int32");
-			const auto uintClass = WristMeshProbe::IdentitySystemClass("UInt32");
-			auto topologyClass = FindClass("UnityEngine.CoreModule.dll", "UnityEngine", "MeshTopology");
 			int32_t value = 0;
-			if (!Scalar(Unity::getVertexCount, source, intClass, value, error) || value != asset.vertexCount ||
-			    !Scalar(methods.submeshes, source, intClass, value, error) || value != 1 ||
-			    !Scalar(methods.blendShapes, source, intClass, value, error) || value != 0)
-				return false;
-			int32_t submesh = 0;
-			void* args[] = {&submesh};
-			if (!Scalar(methods.topology, source, topologyClass, value, error, args) || value != 0 ||
-			    !Scalar(methods.indexCount, source, uintClass, value, error, args) || value != asset.indices.size() ||
-			    !Scalar(methods.baseVertex, source, uintClass, value, error, args) || value != 0 ||
-			    !Scalar(methods.indexStart, source, uintClass, value, error, args) || value != 0)
-				return false;
+			if (!MatchesGeometryLayout(source, asset, error)) return false;
 			// Position, Normal, Tangent, Color, UV0, UV1, UV2–7, BlendWeight/Indices.
 			constexpr int32_t dimensions[] = {3,3,4,4,2,2,0,0,0,0,0,0,4,4};
+			constexpr int32_t formats[] = {0,0,0,2,1,1,0,0,0,0,0,0,0,10};
+			const auto formatClass = asset.indexFormat >= 0 ?
+				FindClass("UnityEngine.CoreModule.dll", "UnityEngine.Rendering", "VertexAttributeFormat") : nullptr;
 			for (int32_t channel = 0; channel < 14; ++channel)
 			{
 				void* channelArgs[] = {&channel};
@@ -475,6 +526,14 @@ namespace SleeveMesh
 				{
 					error = "live Geo_Body vertex attribute " + std::to_string(channel) +
 					        " dimension differs: " + std::to_string(value);
+					return false;
+				}
+				if (asset.indexFormat >= 0 && dimensions[channel] != 0 &&
+					(!methods.attributeFormat || !formatClass ||
+						!Scalar(methods.attributeFormat, source, formatClass, value, error, channelArgs) ||
+						value != formats[channel]))
+				{
+					error = "live mesh vertex attribute " + std::to_string(channel) + " format differs";
 					return false;
 				}
 			}
@@ -494,7 +553,7 @@ namespace SleeveMesh
 			return true;
 		}
 
-		bool ValidateSourceBake(const Volume::Asset& asset, const std::vector<Volume::Matrix>& pose,
+		bool ValidateSourceBake(const Volume::GeometryView& asset, const std::vector<Volume::Matrix>& pose,
 		                        std::string& error)
 		{
 			Pin scratch(Unity::api.objectNew(Unity::meshClass));
@@ -512,16 +571,21 @@ namespace SleeveMesh
 			if (!error.empty() || !bytes) return false;
 			// BakeMesh makes the evaluated topology readable even when the source
 			// resource has disabled CPU read access. Verify every source index.
-			int32_t submesh = 0;
-			bool applyBaseVertex = true;
-			void* topologyArgs[] = {&submesh, &applyBaseVertex};
-			Pin bakedIndices(Unity::Invoke(methods.getIndices, scratch.Get(), topologyArgs, error));
-			const auto* indexBytes = methods.indices.Payload(bakedIndices.Get(), asset.indices.size());
-			if (!error.empty() || !indexBytes ||
-			    std::memcmp(indexBytes, asset.indices.data(), 4 * asset.indices.size()) != 0)
+			size_t indexStart = 0;
+			for (int32_t s = 0; s < static_cast<int32_t>(asset.submeshIndexCounts.size()); ++s)
 			{
-				error = "live Geo_Body baked triangle order differs from the archive";
-				return false;
+				const auto count = asset.submeshIndexCounts[s];
+				bool applyBaseVertex = true;
+				void* topologyArgs[] = {&s, &applyBaseVertex};
+				Pin bakedIndices(Unity::Invoke(methods.getIndices, scratch.Get(), topologyArgs, error));
+				const auto* indexBytes = methods.indices.Payload(bakedIndices.Get(), count);
+				if (!error.empty() || !indexBytes ||
+					std::memcmp(indexBytes, asset.indices.data() + indexStart, 4 * count) != 0)
+				{
+					error = "live sleeve mesh baked triangle order differs from the archive";
+					return false;
+				}
+				indexStart += count;
 			}
 			std::vector<Volume::Matrix> skin(pose.size());
 			for (size_t i = 0; i < skin.size(); ++i)
@@ -563,7 +627,7 @@ namespace SleeveMesh
 			return true;
 		}
 
-		bool Rebuild(const Volume::Asset& asset, std::string& error)
+		bool Rebuild(const Volume::GeometryView& asset, std::string& error)
 		{
 			replacement = std::make_unique<Pin>(Unity::api.objectNew(Unity::meshClass));
 			void* mesh = replacement->Get();
@@ -606,17 +670,23 @@ namespace SleeveMesh
 					    }
 			    }, error))
 				return false;
-			Pin triangleIndices(methods.newArray(methods.indices.klass, asset.indices.size()));
-			auto* indexBytes = methods.indices.Payload(triangleIndices.Get(), asset.indices.size());
-			if (!indexBytes) return false;
-			std::memcpy(indexBytes, asset.indices.data(), 4 * asset.indices.size());
-			int32_t one = 1, zero = 0;
-			bool recalculate = false;
-			void* subCount[] = {&one};
-			void* trisArgs[] = {triangleIndices.Get(), &zero, &recalculate, &zero};
-			if (!InvokeVoid(methods.setSubmeshes, mesh, subCount, error) ||
-			    !InvokeVoid(methods.triangles, mesh, trisArgs, error))
-				return false;
+			int32_t submeshCount = static_cast<int32_t>(asset.submeshIndexCounts.size());
+			void* subCount[] = {&submeshCount};
+			if (!InvokeVoid(methods.setSubmeshes, mesh, subCount, error)) return false;
+			size_t indexStart = 0;
+			for (int32_t s = 0; s < submeshCount; ++s)
+			{
+				const auto count = asset.submeshIndexCounts[s];
+				Pin triangleIndices(methods.newArray(methods.indices.klass, count));
+				auto* indexBytes = methods.indices.Payload(triangleIndices.Get(), count);
+				if (!indexBytes) return false;
+				std::memcpy(indexBytes, asset.indices.data() + indexStart, 4 * count);
+				int32_t baseVertex = 0;
+				bool recalculate = false;
+				void* trisArgs[] = {triangleIndices.Get(), &s, &recalculate, &baseVertex};
+				if (!InvokeVoid(methods.triangles, mesh, trisArgs, error)) return false;
+				indexStart += count;
+			}
 			Pin oldBounds(Unity::Invoke(methods.bounds, original->Get(), nullptr, error));
 			void* boundsClass = FindClass("UnityEngine.CoreModule.dll", "UnityEngine", "Bounds");
 			uint32_t alignment = 0;

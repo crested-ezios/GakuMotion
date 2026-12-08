@@ -13,7 +13,7 @@ import { GAZE_MODES, STAGE_REPLACEMENT_OPTIONS, type RgbColor } from '../protoco
 import { motionStore, useMotionLanguage, useMotionStore } from '../store'
 import { DragFloat } from '../components/DragFloat'
 import { Vector3Field } from '../components/NumberField'
-import { PropertySection } from '../components/PropertyGroup'
+import { PropertyRow, PropertySection } from '../components/PropertyGroup'
 import { PendingBadge } from '../components/Unsupported'
 
 function ColorField({ label, value, disabled, onChange }: {
@@ -509,9 +509,26 @@ export function StudioTab() {
 
 export function DeveloperPage() {
   const lang = useMotionLanguage()
+  const sleeveCorrection = useMotionStore((state) => state.experiments.settings.sleeveCorrection)
+  const sleeveCorrectionAvailable = useMotionStore((state) => state.experiments.sleeveCorrectionAvailable)
+  const canSetExperiments = useMotionStore((state) => state.capabilities.includes('experiments.set'))
   return (
     <div className="mx-auto max-w-5xl space-y-4" data-testid="developer-page">
       <h1 className="text-title font-semibold tracking-tight text-foreground">{t(lang, 'dev.title')}</h1>
+      <PropertySection>
+        <PropertyRow
+          label={t(lang, 'dev.sleeveCorrection')}
+          htmlFor="sleeve-correction"
+          description={sleeveCorrectionAvailable === false ? t(lang, 'dev.sleeveCorrectionUnavailable') : undefined}
+        >
+          <Switch
+            id="sleeve-correction"
+            checked={sleeveCorrection}
+            disabled={!canSetExperiments || sleeveCorrectionAvailable === undefined}
+            onCheckedChange={(checked) => void motionStore.setExperiment({ sleeveCorrection: checked })}
+          />
+        </PropertyRow>
+      </PropertySection>
       <Tabs defaultValue="motion" className="space-y-3">
         <TabsList className="h-auto flex-wrap">
           <TabsTrigger value="motion">{t(lang, 'dev.tab.motion')}</TabsTrigger>

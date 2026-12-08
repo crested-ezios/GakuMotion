@@ -288,8 +288,12 @@ namespace GakuMotion::webpanel
 			",\"mikuFitAllowUnverified\":" + JBool(allow) +
 			",\"waistSupport\":true" +
 			",\"beforeQuartz\":" + JBool(core_.guiPhysicsBackend.load() == 2) +
+			",\"sleeveCorrection\":" + JBool(core_.sleeveCorrectionEnabled) +
 			",\"muteNativeSoundEffects\":" + JBool(core_.guiMuteNativeSoundEffects.load()) + "}";
 		return "{\"settings\":" + settingsJson +
+#ifdef GKMOTION_ENABLE_SLEEVE_CORRECTION
+			",\"sleeveCorrectionAvailable\":" + JBool(core_.sleeveCorrectionAvailable) +
+#endif
 			",\"mouthFitStatus\":" + JString(mouthFitStatus) +
 			",\"eyeFitStatus\":" + JString(eyeFitStatus) +
 			",\"fittedFaceLabel\":" + JString(fittedFaceLabel) +
