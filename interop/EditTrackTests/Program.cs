@@ -35,6 +35,7 @@ internal static unsafe class Program
         _root = Fixtures.NewTempRoot("edit-track");
         try
         {
+            Case("library body rebake preserves assets and continues after an atomic group failure", LibraryRebakePreservesAssets);
             Case("body clock detection ignores a late facial tail", () =>
             {
                 string dir = Path.Combine(_root, "clock-detection");
@@ -1524,6 +1525,150 @@ internal static unsafe class Program
     private static string Digest(string path) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
     private static Dictionary<string, string> Snapshot(string directory) => Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)
         .ToDictionary(p => Path.GetRelativePath(directory, p), Digest);
+    private static void LibraryRebakePreservesAssets()
+    {
+        string dir = Path.Combine(_root, "library-rebake");
+        string library = Path.Combine(dir, "motions");
+        string vmd = Fixtures.WriteSyntheticVmd(Path.Combine(dir, "input"), frames: 8);
+        string Import(string title, bool group = false)
+        {
+            var request = new JsonObject { ["motions_root"] = library, ["title"] = title,
+                ["source_fps"] = 30, ["fps"] = 30 };
+            if (group)
+                request["positions"] = new JsonArray(
+                    new JsonObject { ["slot"] = 1, ["motion_vmd"] = vmd },
+                    new JsonObject { ["slot"] = 2, ["motion_vmd"] = vmd });
+            else request["motion_vmd"] = vmd;
+            Result imported = RunRequest(request);
+            Require(imported.Ok, imported.Error);
+            return imported.Directory;
+        }
+
+        string broken = Import("A-broken", group: true);
+        string brokenPrimary = Path.Combine(broken, "motion.gkclip");
+        var brokenEdit = GkClipDecoder.Decode(File.ReadAllBytes(brokenPrimary));
+        brokenEdit.RootPositions[1].X = 5.25f;
+        File.WriteAllBytes(brokenPrimary, GkClipEncoder.Encode(brokenEdit));
+        File.WriteAllBytes(Path.Combine(broken, "positions", "slot_2", "motion.gkclip"), new byte[] { 1, 2, 3 });
+        var brokenBefore = Snapshot(broken);
+
+        string missingSource = Import("B-missing");
+        File.Delete(Path.Combine(missingSource, "source.vmd"));
+        var missingBefore = Snapshot(missingSource);
+
+        string group = Import("C-group", group: true);
+        string groupSecond = Path.Combine(group, "positions", "slot_2", "motion.gkclip");
+        byte[] groupExpected = File.ReadAllBytes(groupSecond);
+        var groupEdit = GkClipDecoder.Decode(groupExpected);
+        groupEdit.RootPositions[1].X = 3f;
+        File.WriteAllBytes(groupSecond, GkClipEncoder.Encode(groupEdit));
+        var groupBefore = Snapshot(group);
+
+        string legacy = Import("D-legacy");
+        string legacyPath = Path.Combine(legacy, "motion.gkclip");
+        var legacyClip = GkClipDecoder.Decode(File.ReadAllBytes(legacyPath));
+        int[] legacyBoneIndices = Enumerable.Range(0, legacyClip.Bones.Count)
+            .Where(index => !legacyClip.Bones[index].HeadSpaceEyeDelta).ToArray();
+        var legacyDeltas = new Quaternion[legacyClip.TotalFrames, legacyBoneIndices.Length];
+        for (int frame = 0; frame < legacyClip.TotalFrames; frame++)
+            for (int bone = 0; bone < legacyBoneIndices.Length; bone++)
+                legacyDeltas[frame, bone] = legacyClip.BoneDeltas[frame, legacyBoneIndices[bone]];
+        legacyClip.Bones = legacyBoneIndices.Select(index => legacyClip.Bones[index]).ToList();
+        legacyClip.BoneDeltas = legacyDeltas;
+        legacyClip.Version = 3;
+        legacyClip.BlendshapeNames.Clear();
+        legacyClip.BlendshapeWeights = null;
+        legacyClip.CameraFrames = new float[legacyClip.TotalFrames, 7];
+        legacyClip.CameraFrames[0, 2] = 1.75f;
+        var legacyRoot = legacyClip.RootPositions[1];
+        legacyClip.RootPositions[1].X = 2.5f;
+        byte[] legacyBefore = GkClipEncoder.Encode(legacyClip);
+        "GKCLIP\0\0"u8.CopyTo(legacyBefore);
+        File.WriteAllBytes(legacyPath, legacyBefore);
+
+        string good = Import("Z-good");
+        string goodPath = Path.Combine(good, "motion.gkclip");
+        var goodEdit = GkClipDecoder.Decode(File.ReadAllBytes(goodPath));
+        var expectedRoot = goodEdit.RootPositions[1];
+        goodEdit.RootPositions[1].X = 7.125f;
+        int eye = goodEdit.Bones.Count;
+        goodEdit.Version = 5;
+        goodEdit.Bones.Add(new GkClipBoneMeta(21, "test-eye", true, true));
+        var deltas = new Quaternion[goodEdit.TotalFrames, eye + 1];
+        for (int f = 0; f < goodEdit.TotalFrames; f++)
+        {
+            for (int b = 0; b < eye; b++) deltas[f, b] = goodEdit.BoneDeltas[f, b];
+            deltas[f, eye] = Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.27f);
+        }
+        goodEdit.BoneDeltas = deltas;
+        goodEdit.BlendshapeNames = new List<string> { "test-morph" };
+        goodEdit.BlendshapeWeights = new float[goodEdit.TotalFrames, 1];
+        goodEdit.BlendshapeWeights[1, 0] = .625f;
+        goodEdit.CameraFrames = new float[goodEdit.TotalFrames, 7];
+        goodEdit.CameraFrames[1, 2] = -1.75f;
+        byte[] authored = GkClipEncoder.Encode(goodEdit);
+        File.WriteAllBytes(goodPath, authored);
+        File.Copy(vmd, Path.Combine(good, "source_camera.vmd"));
+        File.WriteAllBytes(Path.Combine(good, "camera.gkcamera"), new byte[] { 10, 20, 30 });
+        File.WriteAllBytes(Path.Combine(good, "song.wav"), new byte[] { 40, 50, 60 });
+        File.WriteAllBytes(Path.Combine(good, "cover.png"), new byte[] { 70, 80, 90 });
+        string oldInfo = Path.Combine(good, "info.json");
+        var legacyInfo = Info(good);
+        legacyInfo.Remove("source_vmd_sha256");
+        legacyInfo.Remove("source_fps");
+        if (legacyInfo["positions"] is JsonArray positions)
+            foreach (JsonObject pos in positions.OfType<JsonObject>())
+            {
+                pos.Remove("source_vmd_sha256");
+                pos.Remove("source_fps");
+            }
+        File.WriteAllText(oldInfo, legacyInfo.ToJsonString());
+        var goodBefore = Snapshot(good);
+
+        string log = Path.Combine(dir, "rebake.log");
+        Result result = RunRequest(new JsonObject { ["motions_root"] = library,
+            ["rebake_library"] = true, ["log_path"] = log });
+        Require(result.Ok, result.Error);
+        Require(File.ReadAllText(log).Contains("@PROGRESS:100:REBAKE:重烘焙完成：成功 3，失败 2"),
+            "batch summary/counts are wrong: " + File.ReadAllText(log));
+        var failures = File.ReadLines(log).Where(line => line.StartsWith("@REBAKE_FAILED:", StringComparison.Ordinal));
+        Require(failures.SequenceEqual(new[] { "@REBAKE_FAILED:A-broken", "@REBAKE_FAILED:B-missing" }),
+            "the batch must report both failed tracks by name");
+        Same(brokenBefore, Snapshot(broken));
+        Same(missingBefore, Snapshot(missingSource));
+        byte[] legacyAfter = File.ReadAllBytes(legacyPath);
+        Require(legacyAfter.AsSpan(0, 8).SequenceEqual("GKCLIP\0\0"u8), "changed the legacy header magic");
+        GkClipFormat.MagicBytes.CopyTo(legacyAfter);
+        var legacyResult = GkClipDecoder.Decode(legacyAfter);
+        Require(legacyResult.Version == 3 && legacyResult.RootPositions[1] == legacyRoot &&
+            legacyResult.CameraFrames?[0, 2] == 1.75f, "legacy clip lost its clock, root or embedded camera");
+        Require(File.ReadAllBytes(groupSecond).AsSpan().SequenceEqual(groupExpected), "group slot 2 was not restored");
+        Require(groupBefore["info.json"] == Snapshot(group)["info.json"], "group placements or metadata changed");
+        var goodAfter = Snapshot(good);
+        foreach (string key in goodBefore.Keys)
+            if (key != "motion.gkclip") Require(goodBefore[key] == goodAfter[key], "changed retained resource " + key);
+
+        byte[] actual = File.ReadAllBytes(goodPath);
+        var beforeClip = GkClipDecoder.Decode(authored);
+        var afterClip = GkClipDecoder.Decode(actual);
+        Require(afterClip.RootPositions[1] == expectedRoot && afterClip.RootPositions[1] != beforeClip.RootPositions[1], "body root was not rebaked");
+        Require(afterClip.Version == 5 && afterClip.Bones[eye].HeadSpaceEyeDelta, "changed original eye track");
+        int payload = GkClipFormat.BoneTableOffset;
+        for (int b = 0; b < beforeClip.Bones.Count; b++) payload += 4 + authored[payload + 2];
+        int stride = 12 + 16 * beforeClip.Bones.Count;
+        for (int b = 0; b < beforeClip.Bones.Count; b++)
+        {
+            if (beforeClip.Bones[b].HumanoidId is not (21 or 22)) continue;
+            for (int frame = 0; frame < beforeClip.TotalFrames; frame++)
+            {
+                int rotation = payload + frame * stride + 12 + b * 16;
+                Require(actual.AsSpan(rotation, 16).SequenceEqual(authored.AsSpan(rotation, 16)), "changed original eye bytes");
+            }
+        }
+        int tail = payload + beforeClip.TotalFrames * stride;
+        Require(actual.AsSpan(tail).SequenceEqual(authored.AsSpan(tail)), "changed original embedded camera/facial bytes");
+    }
+
     private static void Same(Dictionary<string, string> a, Dictionary<string, string> b) =>
         Require(a.Count == b.Count && a.All(p => b.TryGetValue(p.Key, out string? value) && value == p.Value), "track changed on failure");
     private static void Require(bool test, string message) { if (!test) throw new Exception(message); }

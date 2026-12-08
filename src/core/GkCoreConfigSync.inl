@@ -265,7 +265,7 @@ namespace GakuMotion
 			solePitchSnapshotPending = true;
 		}
 
-		if (config.cmdPlay)
+		if (config.cmdPlay && !libraryRebakeActive)
 		{
 			stageStoppedByTransport = false;
 			player.Play();

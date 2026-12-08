@@ -379,6 +379,7 @@ namespace GakuMotion::webpanel
 		std::string lastImportStatusText_;
 		std::string lastImportErrorDetail_;
 		std::string lastImportKey_;
+		uint64_t lastImportRebakeRunId_{0};
 
 		int lastAppearanceTheme_{-1};
 		float lastAppearanceUiScale_{-1.0f};

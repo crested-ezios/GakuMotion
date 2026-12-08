@@ -127,7 +127,16 @@ namespace GakuMotion
 				importProgress.active = false;
 				importProgress.finished = true;
 				importProgress.succeeded = (state > 0);
-				if (state > 0)
+				if (libraryRebakeActive)
+				{
+					libraryRebakeActive = false;
+					importProgress.stage = "REBAKE";
+					// An interrupted batch may have published earlier tracks.
+					RefreshMotionLibrary();
+					if (state > 0) importProgress.progress = 1.0f;
+					else if (importProgress.errorDetail.empty()) importProgress.errorDetail = result;
+				}
+				else if (state > 0)
 				{
 					importProgress.progress = 1.0f;
 					if (importProgress.statusText.empty()) importProgress.statusText = "导入完成";

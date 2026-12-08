@@ -12,6 +12,8 @@ namespace GakuMotion::webpanel
 	{
 		std::lock_guard<std::recursive_mutex> lock(core_.stateMutex);
 		if (const auto guard = MutationGuardLocked(); !guard.ok) return guard;
+		if (requiresClip && core_.libraryRebakeActive)
+			return CmdResult::Err("busy", "动作库正在重烘焙。");
 		if (requiresClip && !core_.player.clip.total_frames)
 			return CmdResult::Err("not_ready", "No motion is loaded");
 		if (action == GuiAction::Pause &&

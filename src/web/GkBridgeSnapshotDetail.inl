@@ -29,6 +29,24 @@ namespace GakuMotion::webpanel
 		{
 			json += ",\"importedKey\":" + JString(core_.lastImportedKey);
 		}
+		if (progress.stage == "REBAKE" && progress.rebakeRunId != 0)
+		{
+			json += ",\"rebakeRunId\":" + std::to_string(progress.rebakeRunId);
+			if (progress.finished && !progress.rebakeFailedTracks.empty())
+			{
+				json += ",\"rebakeFailedTracks\":[";
+				bool first = true;
+				for (const auto& name : progress.rebakeFailedTracks)
+				{
+					if (!first) json.push_back(',');
+					first = false;
+					json += JString(name);
+				}
+				json.push_back(']');
+			}
+			if (progress.finished && progress.rebakeFailedTracksTruncated)
+				json += ",\"rebakeFailedTracksTruncated\":true";
+		}
 		json += "}";
 		return json;
 	}

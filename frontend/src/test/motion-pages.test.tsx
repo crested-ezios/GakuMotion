@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CameraPage } from '@/motion/pages/CameraPage'
@@ -6,6 +6,7 @@ import { DeveloperPage } from '@/motion/pages/DeveloperPage'
 import { StagePage } from '@/motion/pages/StagePage'
 import { SettingsPage } from '@/motion/pages/SettingsPage'
 import { MotionPage } from '@/motion/pages/MotionPage'
+import { ImportProgressModal } from '@/motion/components/ImportProgressModal'
 import { setMotionBridge } from '@/motion/bridge'
 import { MotionMockBridgeClient } from '@/motion/mock'
 import { motionStore } from '@/motion/store'
@@ -107,6 +108,64 @@ describe('DeveloperPage', () => {
 })
 
 describe('SettingsPage', () => {
+  it('lists failed migration tracks across pages and does not reopen an acknowledged result', async () => {
+    bridge.close()
+    bridge = new MotionMockBridgeClient({ rebakeScenario: 'failures' })
+    const subscriptions = vi.spyOn(bridge, 'on')
+    setMotionBridge(bridge)
+    motionStore.reset()
+    await motionStore.start()
+    const failureTitles = motionStore.getState().library.entries.slice(0, 2).map((entry) => entry.title)
+    expect(failureTitles).toHaveLength(2)
+    const user = userEvent.setup()
+    const { rerender } = render(<><SettingsPage /><ImportProgressModal /></>)
+
+    await user.click(screen.getByRole('button', { name: '一键重烘焙' }))
+    await user.click(screen.getByRole('button', { name: '开始重烘焙' }))
+    rerender(<><CameraPage /><ImportProgressModal /></>)
+
+    const dialog = await screen.findByRole('dialog', { name: '批量重烘焙结果' })
+    for (const title of failureTitles) expect(within(dialog).getByText(title)).toBeInTheDocument()
+    expect(within(dialog).getByText('建议手动删除这些曲目，再用原素材重新导入。')).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: '关闭' }))
+
+    const subscription = subscriptions.mock.calls.find(([event]) => event === 'import.progress')
+    const result = motionStore.getState().rebakeResult
+    if (!subscription || !result) throw new Error('Expected a batch result and its progress subscription')
+    await act(async () => subscription[1]({ ...result }))
+    expect(screen.queryByRole('dialog', { name: '批量重烘焙结果' })).not.toBeInTheDocument()
+
+    rerender(<><SettingsPage /><ImportProgressModal /></>)
+    await user.click(screen.getByRole('button', { name: '查看上次结果' }))
+    expect(screen.getByRole('dialog', { name: '批量重烘焙结果' })).toBeInTheDocument()
+  })
+
+
+  it('starts one batch rebake only after explicit confirmation', async () => {
+    const user = userEvent.setup()
+    const requests = vi.spyOn(bridge, 'request')
+    const selected = motionStore.getState().selectedLibraryKey
+    render(<SettingsPage />)
+
+    const rebake = screen.getByRole('button', { name: '一键重烘焙' })
+    await user.click(rebake)
+    expect(screen.getByRole('alertdialog', { name: '批量替换身体动作缓存？' })).toBeInTheDocument()
+    expect(screen.getByText('该操作不可逆')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '取消' }))
+    expect(requests).not.toHaveBeenCalledWith('library.rebakeAll', {})
+
+    await user.click(rebake)
+    await user.click(screen.getByRole('button', { name: '开始重烘焙' }))
+    expect(requests.mock.calls.filter(([method]) => method === 'library.rebakeAll')).toEqual([
+      ['library.rebakeAll', {}],
+    ])
+    expect(motionStore.getState().importUi.visible).toBe(true)
+    expect(motionStore.getState().selectedLibraryKey).toBe(selected)
+    expect(rebake).toBeDisabled()
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('批量重烘焙完成（模拟）'))
+    expect(motionStore.getState().selectedLibraryKey).toBe(selected)
+  })
+
   it('renders a top-level h1 title without decorative icons on secondary section headers', () => {
     const { container } = render(<SettingsPage />)
     expect(screen.getByRole('heading', { level: 1, name: '设置' })).toBeInTheDocument()

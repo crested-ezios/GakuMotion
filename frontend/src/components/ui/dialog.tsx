@@ -25,8 +25,8 @@ DialogOverlay.displayName = 'DialogOverlay'
 
 const DialogContent = React.forwardRef<
   HTMLDivElement,
-  React.ComponentPropsWithoutRef<typeof BaseDialog.Popup>
->(({ className, children, ...props }, ref) => (
+  React.ComponentPropsWithoutRef<typeof BaseDialog.Popup> & { showCloseButton?: boolean }
+>(({ className, children, showCloseButton = true, ...props }, ref) => (
   <DialogPortal>
     <DialogOverlay />
     <BaseDialog.Popup
@@ -38,10 +38,12 @@ const DialogContent = React.forwardRef<
       {...props}
     >
       {children}
-      <BaseDialog.Close className="absolute right-4 top-4 rounded-sm opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none">
-        <RiCloseLine className="size-4" />
-        <span className="sr-only">Close</span>
-      </BaseDialog.Close>
+      {showCloseButton && (
+        <BaseDialog.Close className="absolute right-4 top-4 rounded-sm opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none">
+          <RiCloseLine className="size-4" />
+          <span className="sr-only">Close</span>
+        </BaseDialog.Close>
+      )}
     </BaseDialog.Popup>
   </DialogPortal>
 ))

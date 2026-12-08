@@ -32,6 +32,14 @@ namespace GakuMotion
 				else ResetStudioSettings();
 				continue;
 			}
+			// Library maintenance has no actor or scene dependency.
+			if (cmd.action == GuiAction::Import && cmd.import.rebakeLibrary)
+			{
+				StartImport(cmd.import);
+				continue;
+			}
+			if (libraryRebakeActive && (cmd.action == GuiAction::Play || cmd.action == GuiAction::Resume))
+				continue;
 			// Never replay controls queued before a scene/capture boundary.
 			if (!InjectionAllowed()) continue;
 			const bool canStartInjection = cmd.action == GuiAction::Play || cmd.action == GuiAction::Resume ||

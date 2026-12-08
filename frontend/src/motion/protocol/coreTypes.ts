@@ -279,6 +279,9 @@ export interface ImportProgress {
   statusText: string
   errorDetail: string
   importedKey?: string
+  rebakeFailedTracks?: string[]
+  rebakeFailedTracksTruncated?: boolean
+  rebakeRunId?: number
 }
 
 export interface ScreenshotCapabilities {

@@ -146,6 +146,7 @@ internal static partial class ImportPipeline
 
     public static ImportOutcome Run(ImportRequest request, ImportLog log)
     {
+        if (request.RebakeLibrary) return RunRebakeLibrary(request, log);
         if (request.SourceFps != 0 && request.SourceFps is not (25.0f or 30.0f or 60.0f))
             return new ImportOutcome { Ok = false, Error = "源动作帧率只支持自动、25、30 或 60 fps", ErrorCode = "invalid_source_fps" };
         if (!string.IsNullOrEmpty(request.EditDir)) return RunEdit(request, log);

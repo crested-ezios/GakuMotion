@@ -13,8 +13,9 @@ import { classifyImportFiles } from '../../validation'
 import type { MockHandlerContext, MockHandlerMap } from '../context'
 import { MOCK_COVER_PNG, probeFromPath } from '../seed'
 
-export function createLibraryHandlers(ctx: MockHandlerContext): MockHandlerMap {
+export function createLibraryHandlers(ctx: MockHandlerContext, simulateRebakeFailures = false): MockHandlerMap {
   const { state } = ctx
+  let rebakeRunId = 0
   return {
     'library.refresh': () => {
       if (state.refreshing) throw new BridgeError('busy', '正在刷新曲库')
@@ -199,6 +200,40 @@ export function createLibraryHandlers(ctx: MockHandlerContext): MockHandlerMap {
         width: 1280,
         height: 720,
       }
+    },
+    'library.rebakeAll': () => {
+      ctx.requireCapability('library.rebakeAll')
+      if (state.player.state === 'playing' || state.player.state === 'paused') {
+        throw new BridgeError('protected', '请先停止播放')
+      }
+      if (state.refreshing) throw new BridgeError('busy', '正在刷新曲库')
+      const status = {
+        active: true,
+        finished: false,
+        succeeded: false,
+        progress: 0.1,
+        stage: 'REBAKE',
+        rebakeRunId: ++rebakeRunId,
+        statusText: '正在批量重烘焙',
+        errorDetail: '',
+      }
+      ctx.emit('import.progress', status)
+      const timer = setTimeout(() => {
+        if (state.closed) return
+        const failedTracks = simulateRebakeFailures ? state.entries.slice(0, 2).map((entry) => entry.title) : []
+        ctx.emit('import.progress', {
+          ...status,
+          active: false,
+          finished: true,
+          succeeded: state.entries.length > failedTracks.length || failedTracks.length === 0,
+          progress: 1,
+          statusText: failedTracks.length === 0 ? '批量重烘焙完成（模拟）' :
+            `成功 ${state.entries.length - failedTracks.length} 首，失败 ${failedTracks.length} 首（模拟）`,
+          rebakeFailedTracks: failedTracks,
+        })
+      }, 650)
+      state.importTimers.push(timer)
+      return { started: true }
     },
     'library.import': (p) => {
       ctx.requireCapability('library.import')

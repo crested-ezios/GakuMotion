@@ -333,6 +333,7 @@ namespace GakuMotion::webpanel
 		lastImportStatusText_.clear();
 		lastImportErrorDetail_.clear();
 		lastImportKey_.clear();
+		lastImportRebakeRunId_ = 0;
 		lastAppearanceTheme_ = -1;
 		lastAppearanceUiScale_ = -1.0f;
 		lastAppearanceLanguage_.clear();
@@ -553,7 +554,9 @@ namespace GakuMotion::webpanel
 				(permissionDirty && permission != lastPermission_) ||
 				(lastPermissionAllowed_ && !injectionAllowed) ||
 				(injectionSession != lastInjectionSession_ && lastInjectionSession_ != 0);
+			const uint64_t rebakeRunId = core_.importProgress.rebakeRunId;
 			const bool libraryOrImportChanged =
+				rebakeRunId != lastImportRebakeRunId_ ||
 				core_.libraryRevision != lastPolledLibraryRevision_ ||
 				core_.formation.revision != lastPolledFormationRevision_ ||
 				core_.importProgress.active != lastPolledImportActive_ ||
@@ -785,7 +788,8 @@ namespace GakuMotion::webpanel
 					imp.stage != lastImportStage_ ||
 					imp.statusText != lastImportStatusText_ ||
 					imp.errorDetail != lastImportErrorDetail_ ||
-					impKey != lastImportKey_;
+					impKey != lastImportKey_ ||
+					rebakeRunId != lastImportRebakeRunId_;
 				if (importProgressDirty)
 				{
 					lastImportActive_ = imp.active;
@@ -796,6 +800,7 @@ namespace GakuMotion::webpanel
 					lastImportStatusText_ = imp.statusText;
 					lastImportErrorDetail_ = imp.errorDetail;
 					lastImportKey_ = impKey;
+					lastImportRebakeRunId_ = rebakeRunId;
 					importProgress = ImportProgressJsonLocked();
 				}
 

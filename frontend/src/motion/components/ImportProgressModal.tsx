@@ -1,5 +1,5 @@
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Progress } from '@/components/ui/progress'
 import { t } from '../i18n'
 import { motionStore, useMotionLanguage, useMotionStore } from '../store'
@@ -8,7 +8,49 @@ import { motionStore, useMotionLanguage, useMotionStore } from '../store'
 // 550ms minimum display, 250ms stale-success guard, error detail box.
 export function ImportProgressModal() {
   const ui = useMotionStore((state) => state.importUi)
+  const rebakeResult = useMotionStore((state) => state.rebakeResultOpen ? state.rebakeResult : null)
   const lang = useMotionLanguage()
+  if (rebakeResult) {
+    const failedTracks = rebakeResult.rebakeFailedTracks ?? []
+    const truncated = rebakeResult.rebakeFailedTracksTruncated
+    return (
+      <Dialog open onOpenChange={(open) => { if (!open) motionStore.closeRebakeResult() }}>
+        <DialogContent
+          className="max-h-[calc(100%-2rem)] w-[calc(100%-2rem)] overflow-y-auto rounded-lg"
+          showCloseButton={false}
+        >
+          <DialogHeader>
+            <DialogTitle>{t(lang, 'settings.rebakeResultTitle')}</DialogTitle>
+            <DialogDescription>
+              {rebakeResult.statusText || t(lang, 'settings.rebakeResultFailed')}
+            </DialogDescription>
+          </DialogHeader>
+          {(failedTracks.length > 0 || truncated) && (
+            <div className="space-y-2">
+              {failedTracks.length > 0 && (
+                <>
+                  <h3 className="text-sm font-medium">{t(lang, 'settings.rebakeFailedTracks')}</h3>
+                  <ul className="max-h-40 list-disc space-y-1 overflow-auto rounded-md border bg-muted/40 py-2 pl-7 pr-3 text-sm [overflow-wrap:anywhere]">
+                    {failedTracks.map((track, index) => <li key={index}>{track}</li>)}
+                  </ul>
+                </>
+              )}
+              {truncated && <p className="text-sm text-muted-foreground">{t(lang, 'settings.rebakeMoreFailures')}</p>}
+              <p className="text-sm text-muted-foreground">{t(lang, 'settings.rebakeRecovery')}</p>
+            </div>
+          )}
+          {!failedTracks.length && !truncated && rebakeResult.errorDetail && (
+            <p className="max-h-28 overflow-auto whitespace-pre-wrap text-sm text-muted-foreground [overflow-wrap:anywhere]">
+              {rebakeResult.errorDetail}
+            </p>
+          )}
+          <DialogFooter>
+            <Button size="sm" onClick={() => motionStore.closeRebakeResult()}>{t(lang, 'app.close')}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    )
+  }
   const open = ui.visible || ui.errorModalOpen
   if (!open) return null
   const isError = ui.errorModalOpen

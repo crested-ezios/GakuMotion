@@ -153,7 +153,7 @@ namespace GakuMotion::webpanel
 		"player.setSpeed", "player.setVolume", "player.saveVolume", "player.reload",
 		"playlist.setMode",
 		"library.refresh", "library.select", "library.delete", "library.openFolder",
-		"library.import", "library.probeFiles", "library.startEdit",
+		"library.import", "library.rebakeAll", "library.probeFiles", "library.startEdit",
 		"library.probeAudio", "library.getCover", "library.setCover", "library.readImagePreview",
 		"screenshot.capabilities", "screenshot.capture",
 		"clock.setRunMode", "clock.configure",

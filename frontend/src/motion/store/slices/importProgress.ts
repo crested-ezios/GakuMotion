@@ -26,6 +26,7 @@ export function createImportProgressSlice(
 ): SliceBundle<ReturnType<typeof buildActions>> & ImportProgressHooks {
   let importUiTimer: ReturnType<typeof setInterval> | null = null
   let pendingImportOutcome: PendingImportOutcome | null = null
+  let awaitingRebakeResult = false
 
   const stopImportUiTimer = (): void => {
     if (importUiTimer) {
@@ -116,13 +117,34 @@ export function createImportProgressSlice(
   }
 
   const onImportProgress = (importProgress: ImportProgress): void => {
+    const previousProgress = ctx.getState().importProgress
     ctx.set({ importProgress })
     const state = ctx.getState()
     const ui = state.importUi
     const now = Date.now()
+    if (importProgress.stage === 'REBAKE') {
+      const runId = importProgress.rebakeRunId
+      const alreadyShown = runId !== undefined && runId === state.rebakeResult?.rebakeRunId
+      if (importProgress.active && !alreadyShown) awaitingRebakeResult = true
+      if (importProgress.finished && !importProgress.active) {
+        const oldTerminal = runId !== undefined && previousProgress?.stage === 'REBAKE' &&
+          previousProgress.finished && previousProgress.rebakeRunId === runId
+        if (alreadyShown || oldTerminal || !awaitingRebakeResult) return
+        awaitingRebakeResult = false
+        stopImportUiTimer()
+        ctx.set({
+          importUi: emptyImportUi(),
+          rebakeResult: importProgress,
+          rebakeResultOpen: !importProgress.succeeded ||
+            Boolean(importProgress.rebakeFailedTracks?.length || importProgress.rebakeFailedTracksTruncated),
+        })
+        return
+      }
+    }
     const staleSuccess =
-      ui.visible && ui.awaitingStart && importProgress.finished && importProgress.succeeded && now < ui.startTime + 250
-    if (!staleSuccess && importProgress.finished) {
+      importProgress.stage !== 'REBAKE' && ui.visible && ui.awaitingStart && importProgress.finished &&
+      importProgress.succeeded && now < ui.startTime + 250
+    if (!staleSuccess && importProgress.finished && importProgress.stage !== 'REBAKE') {
       if (importProgress.succeeded) {
         if (pendingImportOutcome) {
           pendingImportOutcome.succeededKey = importProgress.importedKey || pendingImportOutcome.editKey || ''
@@ -173,8 +195,52 @@ export function createImportProgressSlice(
 
   function buildActions() {
     return {
+      rebakeLibrary: async (): Promise<void> => {
+        const state = ctx.getState()
+        if (!ctx.supports('library.rebakeAll') || state.importProgress?.active ||
+            state.importUi.visible || state.library.refreshing ||
+            state.player.state === 'playing' || state.player.state === 'paused') return
+
+        awaitingRebakeResult = true
+        const now = Date.now()
+        ctx.set({
+          importUi: {
+            ...emptyImportUi(),
+            visible: true,
+            awaitingStart: true,
+            startTime: now,
+            minDisplayUntil: now + 550,
+            displayStatus: t(state.language, 'err.importStarting'),
+          },
+          actionError: null,
+        })
+        try {
+          const result = await ctx.client().request('library.rebakeAll', {})
+          if (result.started) {
+            if (ctx.getState().importUi.visible) startImportUiTimer()
+          } else {
+            awaitingRebakeResult = false
+            ctx.set({ importUi: emptyImportUi(), actionError: t(state.language, 'settings.rebakeNotStarted') })
+          }
+        } catch (error) {
+          awaitingRebakeResult = false
+          ctx.set({ importUi: emptyImportUi() })
+          ctx.reportActionError(error)
+        }
+      },
       closeImportError: (): void => {
         ctx.set({ importUi: { ...ctx.getState().importUi, errorModalOpen: false, errorDetail: '' } })
+      },
+      showRebakeResult: (): void => {
+        const state = ctx.getState()
+        const progress = state.importProgress
+        const result = progress?.stage === 'REBAKE' && progress.finished ? progress : state.rebakeResult
+        if (result && !progress?.active && !state.importUi.visible) {
+          ctx.set({ rebakeResult: result, rebakeResultOpen: true })
+        }
+      },
+      closeRebakeResult: (): void => {
+        ctx.set({ rebakeResultOpen: false })
       },
 
       // ---- Preview-only modal & state triggers ----
@@ -265,6 +331,7 @@ export function createImportProgressSlice(
     reset: () => {
       stopImportUiTimer()
       pendingImportOutcome = null
+      awaitingRebakeResult = false
     },
   }
 }

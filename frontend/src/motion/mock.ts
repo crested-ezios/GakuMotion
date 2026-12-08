@@ -37,7 +37,7 @@ export class MotionMockBridgeClient implements MotionBridgeClient {
   private readonly state: MockRuntimeState
   private readonly methodHandlers: MockHandlerMap
 
-  constructor(options?: { capabilityProfile?: MockCapabilityProfile }) {
+  constructor(options?: { capabilityProfile?: MockCapabilityProfile; rebakeScenario?: 'failures' }) {
     this.state = createInitialMockState(options?.capabilityProfile ?? 'full')
     const ctx: MockHandlerContext = {
       state: this.state,
@@ -57,7 +57,7 @@ export class MotionMockBridgeClient implements MotionBridgeClient {
     }
     this.methodHandlers = {
       ...createPlaybackHandlers(ctx),
-      ...createLibraryHandlers(ctx),
+      ...createLibraryHandlers(ctx, options?.rebakeScenario === 'failures'),
       ...createSceneHandlers(ctx),
       ...createDevAndStudioHandlers(ctx),
     }

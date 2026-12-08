@@ -101,6 +101,7 @@ export interface MotionMethods {
     result: { state: 'pending' | 'accepted' | 'cancelled' | 'failed'; paths: string[]; notice: string }
   }
   'library.import': { params: { request: ImportRequest }; result: { started: boolean } }
+  'library.rebakeAll': { params: Record<string, never>; result: { started: boolean } }
   'library.probeFiles': {
     params: { paths: string[] }
     result: { classification: ImportClassification; probes: VmdProbe[] }

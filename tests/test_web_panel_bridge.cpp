@@ -208,7 +208,7 @@ static void TestHelloCapabilities()
 		hasMethod("camera.set") && hasMethod("stage.set"), "core methods advertised");
 	Check(hasMethod("dialog.pickFile") && hasMethod("dialog.poll") && hasMethod("drop.setTarget") &&
 		hasMethod("drop.poll") && hasMethod("drop.peek") && hasMethod("library.import") &&
-		hasMethod("library.probeFiles") && hasMethod("library.startEdit") &&
+		hasMethod("library.probeFiles") && hasMethod("library.startEdit") && hasMethod("library.rebakeAll") &&
 		hasMethod("actors.getPortrait") && hasMethod("formation.selectSlot") &&
 		hasMethod("formation.swapSlots") && hasMethod("formation.setSlotOffset") &&
 		hasMethod("formation.resetSlotOffset") && hasMethod("formation.saveSlotOffset") &&
@@ -1548,6 +1548,155 @@ namespace Bug5TestFixture
 	}
 }
 
+static void TestLibraryRebakeAll()
+{
+	BeginTest("library_rebake_all");
+	using namespace GakuMotion;
+	namespace fs = std::filesystem;
+	const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+	const auto root = fs::temp_directory_path() / ("gaku_webpanel_rebake_" + std::to_string(stamp));
+	const auto motions = root / "motions";
+	const auto addSlot = [&](const char* key) {
+		const auto dir = motions / key;
+		fs::create_directories(dir);
+		Bug5TestFixture::WriteTinyClip(dir / "motion.gkclip");
+	};
+	addSlot("alpha");
+	addSlot("beta");
+	fs::create_directories(root / "logs");
+	Fixture f;
+	auto& core = f.core;
+	core.motionsRoot = MotionPathToUtf8(motions);
+	core.logsRoot = MotionPathToUtf8(root / "logs");
+	core.playlistPath = MotionPathToUtf8(root / "playlist.json");
+	core.RefreshMotionLibrary();
+	Check(core.SelectMotionByIndex(FindPlaylistIndex(core.motions, "beta"), false, true),
+		"load original track from disk");
+	core.player.state = PlaybackState::Stopped;
+	const auto loadedGeneration = core.loadedMotionGeneration;
+
+	struct Worker { int calls{}; bool rebake{}; int result{}; std::string root; };
+	static Worker worker;
+	worker = {};
+	core.fnStartImport = +[](const MotionImportRequest& request, std::string&) {
+		++worker.calls;
+		worker.rebake = request.rebakeLibrary;
+		worker.root = request.motionsRoot;
+		return true;
+	};
+	core.fnPollImportProgress = +[](std::string& message, ImportProgressState* progress) {
+		progress->progress = worker.result ? 1.0f : 0.5f;
+		progress->stage = "REBAKE";
+		progress->rebakeFailedTracks = {"跨:曲 \"A\"", "Same title"};
+		if (worker.result < 0) message = "all failed";
+		return worker.result;
+	};
+
+	for (auto state : {PlaybackState::Playing, PlaybackState::Paused})
+	{
+		core.player.state = state;
+		Check(f.ErrorCode(f.Req("library.rebakeAll")) == "protected", "playback rejects rebake");
+		Check(!f.FindCommand(Core::GuiAction::Import), "playback rejection leaves queue empty");
+	}
+	core.player.state = PlaybackState::Stopped;
+	core.libraryScan = std::async(std::launch::deferred, [] { return LibraryScanSnapshot{}; });
+	Check(f.ErrorCode(f.Req("library.rebakeAll")) == "busy", "scan rejects rebake");
+	core.libraryScan = {};
+
+	const auto accepted = f.ReqJson("library.rebakeAll");
+	const auto* result = accepted.Find("result");
+	const auto* started = result ? result->Find("started") : nullptr;
+	Check(started && started->IsBool() && started->boolValue, "rebake returns started:true");
+	const auto* queued = f.FindCommand(Core::GuiAction::Import);
+	Check(queued && queued->import.rebakeLibrary && worker.calls == 0,
+		"bridge queues a batch without synchronously running worker");
+	Check(f.ErrorCode(f.Req("library.rebakeAll")) == "busy", "duplicate queued batch rejected");
+	core.ProcessPendingLibraryCommands();
+	Check(worker.calls == 1 && worker.rebake && worker.root == core.motionsRoot && core.importBusy,
+		"actorless queue starts the correct worker request exactly once");
+	Check(f.ErrorCode(f.Req("library.rebakeAll")) == "busy", "running batch rejects duplicate");
+	Check(f.ErrorCode(f.Req("player.play")) == "busy", "playback cannot start during publication");
+	f.bridge->OnUiTick();
+	addSlot("aardvark");
+	worker.result = 1;
+	core.ProcessPendingLibraryCommands();
+	f.bridge->OnUiTick();
+	const int selected = FindPlaylistIndex(core.motions, "beta");
+	Check(FindPlaylistIndex(core.motions, "aardvark") >= 0 && selected >= 0,
+		"completion refreshes real library and finds newly visible entry");
+	Check(core.currentMotionIndex == selected && core.loadedMotionKey == "beta" &&
+		core.loadedMotionGeneration == loadedGeneration && core.player.state == PlaybackState::Stopped,
+		"completion retains original selection generation and stopped state");
+	Check(worker.calls == 1 && !core.importBusy && core.lastImportedKey.empty(),
+		"batch finishes once and does not publish a newly imported key");
+	bool sawActive = false;
+	bool sawSuccess = false;
+	for (const auto& wire : f.events)
+	{
+		const auto event = ParseJson(wire);
+		const auto* name = event.Find("name");
+		const auto* payload = event.Find("payload");
+		if (!name || name->stringValue != "import.progress" || !payload) continue;
+		const auto* active = payload->Find("active");
+		const auto* finished = payload->Find("finished");
+		const auto* success = payload->Find("succeeded");
+		if (active && active->IsBool() && active->boolValue)
+			Check(!payload->Find("rebakeFailedTracks"), "intermediate progress omits the failure list");
+		sawActive |= active && active->IsBool() && active->boolValue;
+		sawSuccess |= finished && finished->IsBool() && finished->boolValue &&
+			success && success->IsBool() && success->boolValue && !payload->Find("importedKey");
+	}
+	Check(sawActive && sawSuccess, "batch publishes existing progress and final success events");
+
+	const auto terminalRun = [&](bool expectedSuccess) {
+		uint64_t id = 0;
+		for (const auto& wire : f.events)
+		{
+			const auto event = ParseJson(wire);
+			const auto* name = event.Find("name");
+			const auto* payload = event.Find("payload");
+			if (!name || name->stringValue != "import.progress" || !payload) continue;
+			const auto* finished = payload->Find("finished");
+			if (!finished || !finished->boolValue) continue;
+			const auto* success = payload->Find("succeeded");
+			const auto* tracks = payload->Find("rebakeFailedTracks");
+			const auto* runId = payload->Find("rebakeRunId");
+			Check(success && success->IsBool() && success->boolValue == expectedSuccess,
+				"terminal success flag agrees with worker result");
+			Check(tracks && tracks->IsArray() && tracks->arrayItems.size() == 2 &&
+				tracks->arrayItems[0].stringValue == "跨:曲 \"A\"" &&
+				tracks->arrayItems[1].stringValue == "Same title" && !payload->Find("importedKey"),
+				"terminal event preserves escaped names without a normal import key");
+			if (runId && runId->IsNumber()) id = static_cast<uint64_t>(runId->numberValue);
+		}
+		return id;
+	};
+	const uint64_t firstId = terminalRun(true);
+	Check(firstId > 0, "partial success has a terminal run ID");
+	f.events.clear();
+	Check(f.Ok(f.Req("library.rebakeAll")), "repeat the same batch");
+	core.ProcessPendingLibraryCommands();
+	f.bridge->OnUiTick();
+	const uint64_t repeatedId = terminalRun(true);
+	Check(repeatedId > firstId, "an identical instant result still emits a new event");
+
+	f.events.clear();
+	worker.result = -1;
+	Check(f.Ok(f.Req("library.rebakeAll")), "start all-failed batch");
+	core.ProcessPendingLibraryCommands();
+	f.bridge->OnUiTick();
+	Check(terminalRun(false) > repeatedId, "failure lists and a new ID also arrive when every track fails");
+
+	Check(f.Ok(f.Req("library.rebakeAll")), "accept a subsequent batch");
+	core.player.state = PlaybackState::Paused;
+	core.ProcessPendingLibraryCommands();
+	Check(worker.calls == 3 && !core.importBusy && !core.libraryRebakeActive &&
+		core.importProgress.finished && !core.importProgress.succeeded,
+		"game-thread playback recheck releases reservation without starting worker");
+	std::error_code ec;
+	fs::remove_all(root, ec);
+}
+
 static void TestCoverEditingScreenshotAndDuplicateTitleImport()
 {
 	BeginTest("cover_editing_screenshot_and_duplicate_title_import");
@@ -2249,6 +2398,7 @@ int main()
 	TestClockAudioEffectsAndCovers();
 	TestAudioPluginClientQueryCopiesStruct();
 	TestPlayingTickThrottlingAndClockEvents();
+	TestLibraryRebakeAll();
 	TestCoverEditingScreenshotAndDuplicateTitleImport();
 	TestM4PortraitsAndFormation();
 	TestAsyncTrackCoverCache();

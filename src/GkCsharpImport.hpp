@@ -569,6 +569,7 @@ namespace GakuMotion::csharp_import
 			json += fpsBuffer;
 			json += ",\"rebake_output\":";
 			json += request.rebakeOutput ? "true" : "false";
+			if (request.rebakeLibrary) json += ",\"rebake_library\":true";
 			std::snprintf(fpsBuffer, sizeof(fpsBuffer), "%.6f", request.sourceFps > 0.0f ? request.sourceFps : 0.0f);
 			json += ",\"source_fps\":";
 			json += fpsBuffer;
@@ -669,7 +670,7 @@ namespace GakuMotion::csharp_import
 		{
 			return false;
 		}
-		if (detail::ResolvePrimaryVmd(request).empty() && request.editDir.empty())
+		if (!request.rebakeLibrary && detail::ResolvePrimaryVmd(request).empty() && request.editDir.empty())
 		{
 			reason = "未指定 VMD 或待编辑曲目";
 			return false;
@@ -782,14 +783,15 @@ namespace GakuMotion::csharp_import
 		if (ok)
 		{
 			const std::string dir = stringField("dir");
-			message = "导入完成，已加入播放列表";
+			const bool rebakedLibrary = progress && progress->stage == "REBAKE";
+			message = rebakedLibrary ? progress->statusText : "导入完成，已加入播放列表";
 			if (progress)
 			{
 				progress->active = false;
 				progress->finished = true;
 				progress->succeeded = true;
 				progress->progress = 1.0f;
-				progress->statusText = "导入完成";
+				if (!rebakedLibrary) progress->statusText = "导入完成";
 			}
 			(void)dir;
 			return 1;

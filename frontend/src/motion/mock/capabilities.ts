@@ -42,6 +42,7 @@ export const PHASE2_METHODS: MotionMethodName[] = [
   'camera.set',
   'camera.save',
   'library.import',
+  'library.rebakeAll',
   'library.probeFiles',
   'library.startEdit',
   'library.probeAudio',

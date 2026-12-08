@@ -163,6 +163,8 @@ namespace GakuMotion
 		using PendingImportCover = detail::CorePendingImportCover;
 
 		bool importBusy{false};
+		bool libraryRebakeActive{false}; // Includes an accepted job waiting for the game thread.
+		uint64_t libraryRebakeRunId{0};
 		ImportProgressState importProgress;
 		ImportProgressState guiImportProgressSnapshot;
 		std::string activeImportEditDir;
@@ -277,6 +279,7 @@ namespace GakuMotion
 #include "GkControlV1Core.inl"
 #include "GkEnsembleCore.inl"
 
+		bool QueueLibraryRebake();
 		void QueueSelectMotion(int index, bool autoplay);
 		void QueueCycleMotion(int delta) { QueueGui({GuiAction::Cycle, static_cast<float>(delta)}); }
 		void QueuePlay() { QueueGui({GuiAction::Play}); }

@@ -214,6 +214,23 @@ namespace GakuMotion
 			{ return command.action == GuiAction::SelectTarget; });
 	}
 
+	inline bool Core::QueueLibraryRebake()
+	{
+		std::lock_guard<std::recursive_mutex> lock(stateMutex);
+		std::lock_guard<std::mutex> queueLock(guiCommandMutex);
+		if (libraryRebakeActive || importBusy || cameraImportBusy || libraryScan.valid() ||
+			std::any_of(guiCommands.begin(), guiCommands.end(), [](const auto& command)
+				{ return command.action == GuiAction::Import || command.action == GuiAction::CameraImport ||
+					command.action == GuiAction::Refresh || command.action == GuiAction::DeleteFiles; }))
+			return false;
+
+		GuiCommand command{GuiAction::Import};
+		command.import.rebakeLibrary = true;
+		guiCommands.push_back(std::move(command));
+		libraryRebakeActive = true;
+		return true;
+	}
+
 	inline void Core::ProcessPendingLibraryCommands()
 	{
 		std::lock_guard<std::recursive_mutex> lock(stateMutex);

@@ -291,6 +291,8 @@ export interface MotionAppState {
   // ---- Phase 2 UI-local state ----
   importForm: ImportFormState
   importUi: ImportUiState
+  rebakeResult: ImportProgress | null
+  rebakeResultOpen: boolean
   coverEditor: CoverEditorState
   dialogBusy: boolean
   drop: DropUiState
@@ -393,6 +395,8 @@ export function initialState(): MotionAppState {
     error: null,
     importForm: emptyImportForm(),
     importUi: emptyImportUi(),
+    rebakeResult: null,
+    rebakeResultOpen: false,
     coverEditor: emptyCoverEditor(),
     dialogBusy: false,
     drop: { visual: 'none', fileCount: 0, accepted: 0, hostElevated: false, hostBlocked: false },
