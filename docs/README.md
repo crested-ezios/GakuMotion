@@ -17,6 +17,7 @@
 | 为 VMD 源曲线提供面部拟合 | [VMD 源通道服务](VMD_SOURCE_MORPH.md) |
 | 读写动作与镜头文件 | [动作文件格式](formats/ACTION_FORMATS.md) |
 | 开发宿主插件 | [GakuLoader 插件指南](https://github.com/Gaku-Mod-Tools/GakuLoader/blob/main/docs/PLUGIN_DEVELOPMENT.md) |
+| 读取场景角色名单 | [角色名单 API](ACTOR_ROSTER_API_V1.md) |
 | 使用实验性多人舞台 | [摄影多人舞台](ENSEMBLE_STAGE_V1.md) |
 | 配置实验性布光与视频 | [Stage Studio](STAGE_STUDIO.md) |
 | 查看组件许可 | [第三方通知](../THIRD_PARTY_NOTICES.md) |

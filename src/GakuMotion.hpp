@@ -21,6 +21,8 @@
 #include "GkSoleContactRig.hpp"
 #include "GkSoleIk.hpp"
 #include "GakuMotionActor.h"
+#include "GakuMotionActorRoster.h"
+#include "GkActorRosterSnapshot.hpp"
 #include "../include/GakuMotionClock.h"
 #include "../include/GakuMotionStageState.h"
 
@@ -65,6 +67,9 @@ namespace GakuMotion
 		}
 
 		GakuStatus ReadSelectedActor(uint32_t size, GakuMotionActorSnapshot* output);
+		GakuStatus ReadActorRosterState(uint32_t size, GakuMotionActorRosterState* output);
+		GakuStatus ReadActorRosterEntry(uint64_t rosterEpoch, uint32_t index, uint32_t size,
+			GakuMotionActorRosterEntry* output);
 
 		MotionPlayer player;
 		StageFormation formation;

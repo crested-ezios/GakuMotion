@@ -5,6 +5,7 @@
 #include "GkCaptureSafety.hpp"
 #include "GkGmlClient.hpp"
 #include "GakuMotion.hpp"
+#include "GkActorRosterServiceTable.hpp"
 #include "GakuPluginMetadata.h"
 #include "GkAudioPluginClient.hpp"
 #include "GkWicCover.hpp"
