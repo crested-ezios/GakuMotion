@@ -83,7 +83,8 @@ namespace GakuMotion::SleeveVolume
 				const std::string prefix(side);
 				if (!mesh.RestOrigin(prefix + "ForeArm", elbow) ||
 					!mesh.RestOrigin(prefix + "Arm", shoulder) ||
-					!mesh.RestOrigin("Spine2", spine) || !mesh.RestOrigin("Hips", hips) ||
+					!mesh.RestOrigin("Spine2", spine) ||
+					(!mesh.RestOrigin("Hips", hips) && !mesh.RestOrigin("Spine", hips)) ||
 					!mesh.RestOrigin("LeftArm", left) || !mesh.RestOrigin("RightArm", right))
 					return false;
 				axial = elbow - shoulder;
