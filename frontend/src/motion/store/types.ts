@@ -282,7 +282,7 @@ export interface MotionAppState {
   importDialogOpen: boolean
   navigationError: string | null
   actionError: string | null
-  scrub: { active: boolean; value: number }
+  scrub: { active: boolean; value: number; pending?: boolean }
   cameraDraft: CameraSettings
   cameraExpected: CameraSettings | null
   cameraPending: boolean

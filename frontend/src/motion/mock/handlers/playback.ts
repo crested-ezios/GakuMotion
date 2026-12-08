@@ -34,7 +34,7 @@ export function createPlaybackHandlers(ctx: MockHandlerContext): MockHandlerMap 
     'player.resume': () => {
       ctx.requireAllowed()
       ctx.requireClip()
-      if (state.player.state === 'paused' || state.player.state === 'preview') {
+      if (state.player.state === 'paused') {
         state.player = { ...state.player, state: 'playing' }
         ctx.startTick()
       }
@@ -87,7 +87,11 @@ export function createPlaybackHandlers(ctx: MockHandlerContext): MockHandlerMap 
       ctx.requireAllowed()
       ctx.requireClip()
       state.scrubbing = true
-      state.player = { ...state.player, time: clamp(Number(p.seconds), 0, state.player.duration) }
+      state.player = {
+        ...state.player,
+        state: state.player.state === 'stopped' ? 'preview' : state.player.state,
+        time: clamp(Number(p.seconds), 0, state.player.duration),
+      }
       ctx.emitPlayer()
       return {}
     },

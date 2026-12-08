@@ -438,7 +438,11 @@ export class MotionStore {
   }
 
   private onPlayerStateChanged(player: PlayerState): void {
-    this.set({ player })
+    const { scrub } = this.state
+    // Allow one source frame for quantization and the first resumed playback tick.
+    const frameSeconds = 1 / (player.fps > 0 ? player.fps : 30)
+    const reached = scrub.pending && Math.abs(player.time - scrub.value) <= frameSeconds
+    this.set({ player, scrub: reached ? { active: false, value: 0 } : scrub })
     this.hooks.maybeAutoSubmitAfterStop()
   }
 

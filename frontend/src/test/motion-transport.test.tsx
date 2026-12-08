@@ -103,6 +103,23 @@ describe('TransportBar', () => {
     expect(methods.indexOf('player.scrubBegin')).toBeLessThan(methods.indexOf('player.scrubEnd'))
   })
 
+  it('keeps the scrubber at the chosen time until the native seek catches up', async () => {
+    await motionStore.selectMotion('hikari-no-saki', false)
+    renderBar()
+    const slider = screen.getByRole('slider', { name: '播放进度' })
+    const request = vi.spyOn(bridge, 'request')
+    act(() => {
+      motionStore.scrubStart(5)
+      request.mockResolvedValueOnce({})
+      motionStore.scrubCommit(12)
+      bridge.push('player.stateChanged', { ...motionStore.getState().player, time: 6 })
+    })
+    expect(slider).toHaveAttribute('aria-valuenow', '12')
+    act(() => bridge.push('player.stateChanged', { ...motionStore.getState().player, time: 12 }))
+    expect(motionStore.getState().scrub.pending).toBeUndefined()
+    expect(slider).toHaveAttribute('aria-valuenow', '12')
+  })
+
   it('opens precision dropdown menu for frame stepping, step size, fine speed, and jump dialog', async () => {
     await motionStore.selectMotion('hikari-no-saki', false)
     const spy = vi.spyOn(bridge, 'request')
