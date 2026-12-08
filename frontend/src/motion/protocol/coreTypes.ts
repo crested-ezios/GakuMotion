@@ -61,6 +61,7 @@ export interface PlayerState {
   speed: number
   volume: number
   playMode: number
+  lastAppliedScrubCommitId?: number
 }
 
 export interface TrackTiming {

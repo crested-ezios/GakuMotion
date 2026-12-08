@@ -102,6 +102,7 @@ namespace GakuMotion
 			int candidateIndex{-1};
 			int64_t frame{0};
 			uint64_t loadedGeneration{0}, sceneSession{0}, libraryRevision{0};
+			uint64_t scrubCommitId{0};
 			uint64_t actorToken{0}, actorEpoch{0};
 			control_v0::Command controlCommand{};
 			uint64_t controlTicket{0};

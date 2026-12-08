@@ -287,6 +287,7 @@ namespace GakuMotion::webpanel
 		lastPlayerLoadedKey_.clear();
 		lastPlayerLibRev_ = 0;
 		lastPlayerTime_ = 0.0f;
+		lastPublishedScrubCommitId_ = 0;
 		lastPlayerDuration_ = 0.0f;
 		lastPlayerTotalFrames_ = 0;
 		lastPlayerFps_ = 0.0f;
@@ -492,10 +493,11 @@ namespace GakuMotion::webpanel
 				permission = PermissionJsonLocked();
 			}
 
-			const bool playerThrottled = playing && !forcePlayerEvent_ && !baseline &&
+			const bool scrubApplied = core_.lastAppliedScrubCommitId != lastPublishedScrubCommitId_;
+			const bool playerThrottled = playing && !forcePlayerEvent_ && !baseline && !scrubApplied &&
 				now - lastPlayerEmit_ < std::chrono::milliseconds(100);
 			const float playerDuration = core_.player.TimelineDuration();
-			const bool playerChanged = coldCache || forcePlayerEvent_ ||
+			const bool playerChanged = coldCache || forcePlayerEvent_ || scrubApplied ||
 				core_.player.state != lastPlayerState_ ||
 				core_.loadedMotionKey != lastPlayerLoadedKey_ ||
 				core_.libraryRevision != lastPlayerLibRev_ ||
@@ -513,6 +515,7 @@ namespace GakuMotion::webpanel
 				lastPlayerLoadedKey_ = core_.loadedMotionKey;
 				lastPlayerLibRev_ = core_.libraryRevision;
 				lastPlayerTime_ = core_.player.currentTime;
+				lastPublishedScrubCommitId_ = core_.lastAppliedScrubCommitId;
 				lastPlayerDuration_ = playerDuration;
 				lastPlayerTotalFrames_ = core_.player.clip.total_frames;
 				lastPlayerFps_ = core_.player.clip.fps;

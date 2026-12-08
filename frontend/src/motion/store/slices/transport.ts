@@ -139,7 +139,7 @@ export function createTransportSlice(ctx: StoreContext): SliceBundle<ReturnType<
       scrubCommit: (seconds: number): void => {
         const state = ctx.getState()
         if (!state.scrub.active) return
-        const scrub = { active: false, value: seconds, pending: true }
+        let scrub: typeof state.scrub = { active: false, value: seconds, pending: true }
         const release = () => {
           if (ctx.getState().scrub !== scrub) return false
           ctx.set({ scrub: { active: false, value: 0 } })
@@ -150,13 +150,22 @@ export function createTransportSlice(ctx: StoreContext): SliceBundle<ReturnType<
           probeScrubEnd: state.probeScrubEnd + 1,
           probeLastScrubValue: seconds,
         })
-        // The request only queues the seek. Keep the thumb at the chosen time
-        // until a player update reaches it, or fall back if no update arrives.
+        // The request only queues the seek. Keep the thumb until native applies it.
         scrubTimer = setTimeout(() => {
           scrubTimer = null
           release()
         }, SCRUB_CONFIRM_TIMEOUT_MS)
-        void ctx.client().request('player.scrubEnd', { seconds }).catch((error) => {
+        void ctx.client().request('player.scrubEnd', { seconds }).then((result) => {
+          const commitId = result?.commitId
+          const current = ctx.getState()
+          if (commitId === undefined || current.scrub !== scrub) return
+          if (current.player.lastAppliedScrubCommitId === commitId) {
+            if (release()) clearScrubTimer()
+          } else {
+            scrub = { ...scrub, commitId }
+            ctx.set({ scrub })
+          }
+        }, (error) => {
           if (release()) {
             clearScrubTimer()
             ctx.reportActionError(error)

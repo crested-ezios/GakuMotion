@@ -63,7 +63,7 @@ export interface MotionMethods {
   'player.stepFrame': { params: { delta: number }; result: Record<string, never> }
   'player.scrubBegin': { params: { seconds: number }; result: Record<string, never> }
   'player.scrubUpdate': { params: { seconds: number }; result: Record<string, never> }
-  'player.scrubEnd': { params: { seconds: number }; result: Record<string, never> }
+  'player.scrubEnd': { params: { seconds: number }; result: { commitId?: number } }
   'player.setSpeed': { params: { speed: number }; result: Record<string, never> }
   'player.setVolume': { params: { volume: number }; result: Record<string, never> }
   'player.saveVolume': { params: void; result: Record<string, never> }
