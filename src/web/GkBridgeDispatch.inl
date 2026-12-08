@@ -6,6 +6,7 @@ namespace GakuMotion::webpanel
 		// must not trigger a full slow-domain refresh on every RPC.
 		if (method == "bridge.hello" || method == "bridge.ping" || method == "motion.hello" ||
 			method == "state.get" || method == "telemetry.get" || method == "appearance.get" ||
+			method == "fork.get" ||
 			method == "dialog.pickFile" || method == "dialog.poll" ||
 			method == "drop.setTarget" || method == "drop.poll" || method == "drop.peek" ||
 			method == "shell.setTextInputActive" ||
@@ -326,6 +327,13 @@ namespace GakuMotion::webpanel
 		}
 		if (method == "stage.toggleNode") return StageToggleNode(params);
 		if (method == "stage.setLoadReplacement") return StageSetLoadReplacement(params);
+		if (method == "fork.get")
+		{
+			std::lock_guard<std::recursive_mutex> lock(core_.stateMutex);
+			const bool busy = core_.stageManager.BackgroundBusyForHandoff();
+			return CmdResult::Ok("{\"externalStageEnabled\":" + JBool(busy) +
+				",\"externalStageStatus\":" + JNum(busy ? 1 : 0) + "}");
+		}
 
 		// Settings / shell / appearance ---------------------------------------
 		if (method == "settings.setPhysics")

@@ -102,7 +102,7 @@
 		std::lock_guard<std::recursive_mutex> lock(core.stateMutex);
 		return core.player.state != GakuMotion::PlaybackState::Stopped ||
 			core.camera.owned || core.stageManager.injectionEnabled ||
-			StudioLighting::HasObjects() || StudioVideo::HasObjects();
+			StudioLighting::HasObjects() || StudioVideo::HasObjects() || StageInterop::OwnsPhotographyBackground();
 	}
 
 	void ManualCaptureFault(const char* reason)

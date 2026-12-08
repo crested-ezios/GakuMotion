@@ -223,6 +223,7 @@ static void TestHelloCapabilities()
 		hasMethod("studio.get") && hasMethod("studio.set") && hasMethod("studio.reset") &&
 		hasMethod("experiments.get") && hasMethod("experiments.set") && hasMethod("telemetry.get"),
 		"phase-2 protocol methods advertised");
+	Check(hasMethod("fork.get"), "Stage compatibility query advertised");
 	Check(!hasMethod("ensemble.set") && !hasMethod("ensemble.probe") &&
 		!hasMethod("ensemble.presetSave") && !hasMethod("ensemble.presetLoad"),
 		"legacy ensemble methods removed");
@@ -527,6 +528,30 @@ static void TestBufferContract()
 		"metadata query returns size");
 	Check(f.bridge->HandleMessage(nullptr, 0, nullptr, &required) == GAKU_E_INVALID_ARGUMENT,
 		"null request rejected");
+}
+
+static void TestStageForkCompatibility()
+{
+	BeginTest("stage_fork_compatibility");
+	Fixture f;
+	f.core.injectionPolicy.SetSceneAllowed(false);
+	constexpr const char* request = R"({"v":1,"id":0,"type":"request","method":"fork.get","params":{}})";
+	char buffer[512]{};
+	uint32_t required = 0;
+	for (const bool busy : {false, true, false})
+	{
+		f.core.stageManager.suspensionRestored = !busy;
+		Check(f.bridge->HandleMessage(request, sizeof(buffer), buffer, &required) == GAKU_OK,
+			"Stage v1.0.14 request accepted at the WebPanel boundary");
+		const auto response = ParseJson(buffer);
+		const auto* enabled = response.FindPath("result.externalStageEnabled");
+		Check(response.BoolPath("ok", false) && response.IntPath("id", -1) == 0 &&
+			response.StringPath("type", "") == "response", "v1 response matches Stage request");
+		Check(enabled && enabled->IsBool() && enabled->boolValue == busy &&
+			response.IntPath("result.externalStageStatus", -1) == (busy ? 1 : 0),
+			busy ? "unconfirmed restoration blocks Stage" : "idle Motion allows Stage mounting");
+	}
+	Check(f.core.guiCommands.empty() && f.events.empty(), "Stage query is read-only");
 }
 
 static void TestEventsEnvelope()
@@ -2208,6 +2233,7 @@ int main()
 	TestFacialPositionSettings();
 	TestActorsToken();
 	TestBufferContract();
+	TestStageForkCompatibility();
 	TestEventsEnvelope();
 	TestDialogHostService();
 	TestShutdownInvalidation();

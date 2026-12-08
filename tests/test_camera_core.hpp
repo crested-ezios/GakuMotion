@@ -288,6 +288,8 @@ static void TestCameraCoreWorkflow(const std::string& repoRoot)
 		static float mockFarClip = 50.0f;
 		static bool mockOcclusion = true;
 		static bool mockFailRestore = false;
+		static unsigned farClipWrites = 0;
+		static unsigned occlusionWrites = 0;
 		mockFarClip = 50.0f;
 		mockOcclusion = true;
 		mockFailRestore = false;
@@ -296,6 +298,7 @@ static void TestCameraCoreWorkflow(const std::string& repoRoot)
 		sm.api.fnCameraGetMain = []() -> void* { return reinterpret_cast<void*>(0xCAFE); };
 		sm.api.fnCameraGetFarClip = [](void*) -> float { return mockFarClip; };
 		sm.api.fnCameraSetFarClip = [](void*, float v) -> bool {
+			++farClipWrites;
 			if (mockFailRestore) return false;
 			mockFarClip = v;
 			return true;
@@ -305,6 +308,7 @@ static void TestCameraCoreWorkflow(const std::string& repoRoot)
 			return true;
 		};
 		sm.api.fnCameraSetOcclusion = [](void*, bool v) -> bool {
+			++occlusionWrites;
 			if (mockFailRestore) return false;
 			mockOcclusion = v;
 			return true;
@@ -355,6 +359,57 @@ static void TestCameraCoreWorkflow(const std::string& repoRoot)
 		sm.SyncCameraRange(fakeCamera, true, 30.0f, false);
 		Check(mockOcclusion && sm.HasCustomizations(), "toggling disableOcclusion false restores occlusion while farClip lease remains");
 		Check(sm.SetInjectionEnabled(false, fakeCamera) && !sm.HasCustomizations(), "final restore clears farClip lease");
+
+		BeginTest("external stage background ownership handoff");
+		auto desired = sm.settings;
+		desired.hideBackground = true;
+		desired.greenScreenActive = true;
+		desired.overrideCameraClear = true;
+		sm.ApplySettings(desired);
+		Check(sm.SetInjectionEnabled(true, fakeCamera), "Motion can apply its own stage before handoff");
+		sm.SyncCameraRange(fakeCamera, true, 125.0f, true);
+		const unsigned farClipBeforeHandoff = farClipWrites;
+		const unsigned occlusionBeforeHandoff = occlusionWrites;
+		Check(sm.SyncExternalBackgroundOwnership(true) && sm.ExternalBackgroundOwned() &&
+		      mockFarClip == 50.0f && mockOcclusion &&
+		      farClipWrites == farClipBeforeHandoff + 1 && occlusionWrites == occlusionBeforeHandoff + 1,
+		      "taking external ownership restores original far clip and occlusion exactly once");
+		Check(sm.settings == desired, "yielding preserves the user's stage settings");
+
+		// Simulate the stage owning the camera while Motion still has active input.
+		mockFarClip = 85.0f;
+		mockOcclusion = false;
+		Check(sm.SyncExternalBackgroundOwnership(true) && !sm.SetInjectionEnabled(true, fakeCamera) &&
+		      sm.SetInjectionEnabled(false, fakeCamera), "repeated ownership checks keep Motion suspended");
+		sm.OnLateUpdate(nullptr, 0.016f, "Photography", fakeCamera);
+		sm.SyncCameraRange(fakeCamera, true, 225.0f, false);
+		Check(mockFarClip == 85.0f && !mockOcclusion &&
+		      farClipWrites == farClipBeforeHandoff + 1 && occlusionWrites == occlusionBeforeHandoff + 1,
+		      "Motion leaves the externally owned camera untouched during playback and repeated ticks");
+
+		// The external provider restores the native baseline before releasing ownership.
+		mockFarClip = 50.0f;
+		mockOcclusion = true;
+		Check(sm.SyncExternalBackgroundOwnership(false) && !sm.ExternalBackgroundOwned() &&
+		      sm.settings == desired && sm.SetInjectionEnabled(true, fakeCamera),
+		      "handback restores Motion eligibility and retains the original stage configuration");
+		sm.SyncCameraRange(fakeCamera, true, 125.0f, true);
+		Check(mockFarClip == 140.0f && !mockOcclusion,
+		      "Motion starts a new camera range lease after handback");
+
+		mockFailRestore = true;
+		Check(!sm.SyncExternalBackgroundOwnership(true) && !sm.SetInjectionEnabled(true, fakeCamera),
+		      "camera restoration failure declines the handoff and keeps Motion suspended");
+		mockFailRestore = false;
+		Check(sm.SyncExternalBackgroundOwnership(false) && sm.SetInjectionEnabled(true, fakeCamera) &&
+		      mockFarClip == 50.0f && mockOcclusion,
+		      "handback allows pending camera restoration to finish before Motion applies again");
+
+		StageManager pending;
+		pending.RequestMountStage("env_3d_live_all004-00-noon");
+		Check(pending.BackgroundBusyForHandoff() &&
+		      !pending.SyncExternalBackgroundOwnership(true) && !pending.ExternalBackgroundOwned(),
+		      "a pending Motion stage prevents external ownership from replacing its request");
 	}
 
 	BeginTest("formation VMD camera stays anchored to slot 0 across SwapSlots");

@@ -810,6 +810,9 @@ GakuStatus MotionActivate(const GakuHostApi* host, void** pluginState)
 	const auto stagePublished = PublishStageStateApi();
 	if (stagePublished != GAKU_OK)
 		MotionLogWarn("[GakuMotion] Stage state service unavailable (%d).", stagePublished);
+	const auto stageInputPublished = StageInterop::PublishMotionInput();
+	if (stageInputPublished != GAKU_OK)
+		MotionLogWarn("[GakuMotion] GakuStage motion input unavailable (%d).", stageInputPublished);
 	const auto diagPublished = PublishDiagnosticsApi();
 	if (diagPublished != GAKU_OK)
 		MotionLogWarn("[GakuMotion] Diagnostics service unavailable (%d).", diagPublished);
@@ -882,6 +885,7 @@ void MotionTick(void*, float)
 		{
 			auto& core = GakuMotion::Core::Instance();
 			std::lock_guard<std::recursive_mutex> lock(core.stateMutex);
+			if (core.stageManager.ExternalBackgroundOwned()) StageInterop::SyncBackgroundOwnership(core);
 			core.ProcessPendingStageLoadCommands();
 			core.ProcessPendingLibraryCommands();
 			core.ProcessPendingActorlessControlV1Commands();

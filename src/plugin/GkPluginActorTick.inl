@@ -234,11 +234,13 @@ static void MotionActorTickImpl(void* activeActor, float deltaTime, const char*&
 	if (isNewPhysicalFrame)
 	{
 		void* mainCam = HelperCameraGetMain();
-		const bool applyStage = core.InjectionAllowed() && !core.stageStoppedByTransport &&
+		const bool stageAvailable = !core.stageManager.ExternalBackgroundOwned();
+		const bool applyStage = stageAvailable && core.InjectionAllowed() && !core.stageStoppedByTransport &&
 			core.stageManager.HasCustomizations() && core.PrepareInjection();
 		core.stageManager.SetInjectionEnabled(applyStage, mainCam);
 		core.stageManager.OnLateUpdate(activeActor, dtToPass, g_currentSceneName, mainCam);
-		const bool rangeAllowed = core.InjectionAllowed() && !core.stageStoppedByTransport && core.PrepareInjection();
+		const bool rangeAllowed = stageAvailable && core.InjectionAllowed() &&
+			!core.stageStoppedByTransport && core.PrepareInjection();
 		bool hasMountedStage = false;
 		bool hideBackgroundOrNodes = false;
 		float stagePosX = 0.0f, stageFloorY = 0.0f, stagePosZ = 0.0f;
@@ -282,7 +284,7 @@ static void MotionActorTickImpl(void* activeActor, float deltaTime, const char*&
 			: GakuMotion::StageManager::CameraRangeRequest{};
 		core.stageManager.SyncCameraRange(
 			mainCam, rangeReq.active, rangeReq.targetDistance, rangeReq.disableOcclusion);
-		if (core.InjectionAllowed() && !core.stageManager.candidatesDiscovered)
+		if (stageAvailable && core.InjectionAllowed() && !core.stageManager.candidatesDiscovered)
 			core.stageManager.RescanCandidates(activeActor); // Read-only discovery while GM stage controls are inactive.
 		core.RefreshSceneNodes();
 	}

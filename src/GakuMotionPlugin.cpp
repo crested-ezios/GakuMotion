@@ -13,6 +13,7 @@
 #include "GakuMotionControl.h"
 #include "GakuMotionControlV1.h"
 #include "GakuMotionDiagnostics.h"
+#include "GakuStageMotionInput.h"
 #include "GkLog.hpp"
 #include "GkCsharpImport.hpp"
 #include "GkHotkey.hpp"
@@ -98,8 +99,9 @@ namespace
 
 #include "GkSceneOwnerRuntime.hpp"
 #include "GkPhotographyEnsembleProbeRuntime.inl"
-#include "GkStageLoadOverride.hpp"
 #include "GkStudioRuntime.hpp"
+#include "plugin/GkPluginStageInterop.inl"
+#include "GkStageLoadOverride.hpp"
 #include "GkStudioLightingRuntime.hpp"
 #include "GkStudioVideoRuntime.hpp"
 #include "GkStudioDiagnostics.hpp"
@@ -276,6 +278,7 @@ void MotionShutdown(void*)
 		RevokeProtectedInjection();
 	GakuMotion::capture::Shutdown();
 	StageLoadOverride::Shutdown();
+	StageInterop::photographyOwner = {};
 	SceneOwnerRuntime::Shutdown();
 	ReleasePendingFileDialog();
 	core.gui.browsePendingKind = -1;
