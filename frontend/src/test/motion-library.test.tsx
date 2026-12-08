@@ -139,6 +139,80 @@ describe('LibraryPage', () => {
     expect(within(dialog).getAllByRole('button', { name: '浏览…' })[0]).toBeDisabled()
   })
 
+  it.each(['success', 'error'])('ignores a stale native drop probe (%s) after reopening import', async (outcome) => {
+    const user = userEvent.setup()
+    const previousFile = 'C:\\Drop\\Previous_motion.vmd'
+    const request = bridge.request.bind(bridge)
+    let releaseProbe!: () => void
+    const gate = new Promise<void>((resolve) => { releaseProbe = resolve })
+    let previousProbe: Promise<unknown> | undefined
+    const spy = vi.spyOn(bridge, 'request').mockImplementation(((method, params, options) => {
+      const reply = request(method, params, options)
+      if (method !== 'library.probeFiles') return reply
+      previousProbe = Promise.all([gate, reply]).then(([, result]) => {
+        if (outcome === 'error') throw new Error('Previous draft probe failed')
+        return result
+      })
+      return previousProbe
+    }) as typeof bridge.request)
+
+    render(<LibraryPage />)
+    await waitFor(() => expect(spy).toHaveBeenCalledWith('drop.setTarget', { enabled: true }))
+    act(() => bridge.simulateFileDrop([previousFile]))
+    const previous = await screen.findByTestId('import-dialog')
+    await waitFor(() => expect(spy).toHaveBeenCalledWith('library.probeFiles', { paths: [previousFile] }))
+    await user.click(within(previous).getByRole('button', { name: '取消' }))
+
+    await user.click(screen.getByRole('button', { name: '添加到曲库' }))
+    const title = within(await screen.findByTestId('import-dialog')).getByLabelText('曲目标题')
+    await user.clear(title)
+    await user.type(title, 'Current Draft')
+    await act(async () => {
+      releaseProbe()
+      await previousProbe?.catch(() => undefined)
+    })
+
+    expect(title).toHaveValue('Current Draft')
+    expect(motionStore.getState().importForm.probes[previousFile]).toBeUndefined()
+    expect(motionStore.importFormPicks().motion).not.toBe(previousFile)
+    expect(motionStore.getState().actionError).toBeNull()
+  })
+
+  it('discards a file picked by a previous draft and keeps the native picker usable', async () => {
+    const user = userEvent.setup()
+    const request = bridge.request.bind(bridge)
+    let releasePicker!: () => void
+    const gate = new Promise<void>((resolve) => { releasePicker = resolve })
+    let firstPoll: Promise<unknown> | undefined
+    const spy = vi.spyOn(bridge, 'request').mockImplementation(((method, params, options) => {
+      const reply = request(method, params, options)
+      if (method !== 'dialog.poll' || firstPoll) return reply
+      firstPoll = Promise.all([gate, reply]).then(([, result]) => result)
+      return firstPoll
+    }) as typeof bridge.request)
+
+    render(<LibraryPage />)
+    const add = () => user.click(screen.getByRole('button', { name: '添加到曲库' }))
+    await add()
+    const previous = await screen.findByTestId('import-dialog')
+    await user.click(within(previous).getAllByRole('button', { name: '浏览…' })[0])
+    await user.click(within(previous).getByRole('button', { name: '取消' }))
+    await add()
+    const current = await screen.findByTestId('import-dialog')
+    const browse = within(current).getAllByRole('button', { name: '浏览…' })[0]
+    expect(browse).toBeDisabled()
+    await waitFor(() => expect(spy).toHaveBeenCalledWith('dialog.poll', expect.anything()))
+    await act(async () => {
+      releasePicker()
+      await firstPoll
+    })
+
+    await waitFor(() => expect(browse).toBeEnabled())
+    expect(spy.mock.calls.some(([method]) => method === 'library.probeFiles')).toBe(false)
+    await user.click(browse)
+    await waitFor(() => expect(motionStore.importFormPicks().motion).toBe('C:\\Sample\\NewDance_motion.vmd'))
+  })
+
   it('imports a performance through full mock dialog & progress pipeline', async () => {
     const user = userEvent.setup()
     render(<LibraryPage />)

@@ -52,6 +52,7 @@ export function createImportFormSlice(
   function buildActions() {
     return {
       openImportNew: async (files: string[]): Promise<void> => {
+        const session = helpers.advanceSession()
         const form = emptyImportForm()
         form.open = true
         form.mode = 'new'
@@ -73,6 +74,7 @@ export function createImportFormSlice(
         form.slots.audio.candidates = [IMPORT_SLOT.autoAudio]
         ctx.set({ importForm: form })
         await helpers.probePaths(files)
+        if (!helpers.isOpenSession(session)) return
         const probeMap = ctx.getState().importForm.probes
         const probes = Object.values(probeMap)
         const classification = classifyImportFiles(files, probes, ctx.getState().language)
@@ -192,10 +194,12 @@ export function createImportFormSlice(
 
       openImportEdit: async (key: string): Promise<void> => {
         if (!ctx.supports('library.startEdit')) return
+        const opening = helpers.advanceSession()
         const state = ctx.getState()
         const revision = state.library.revision
         try {
           const raw = await ctx.client().request('library.startEdit', { key, revision })
+          if (opening !== helpers.getSession()) return
           const info = normalizeEditEntryInfo(raw, key)
           const form = emptyImportForm()
           form.open = true
@@ -268,18 +272,20 @@ export function createImportFormSlice(
           if (existingCover) {
             form.coverDataUri = existingCover
           }
+          const session = helpers.advanceSession()
           ctx.set({ importForm: form, actionError: null })
           if ((info.hasCover || info.hasAudio) && !existingCover) {
             void ctx.store.ensureTrackCover(info.key).then(() => {
               const st = ctx.getState()
               const cur = st.importForm
-              if (cur.open && cur.mode === 'edit' && cur.editKey === info.key && cur.coverMode === 'auto') {
+              if (helpers.isOpenSession(session) && cur.coverMode === 'auto') {
                 const loadedCover = st.coverCache[info.key] ?? ''
                 if (loadedCover) ctx.set({ importForm: { ...cur, coverDataUri: loadedCover } })
               }
             })
           }
         } catch (error) {
+          if (opening !== helpers.getSession()) return
           if (error instanceof BridgeError && error.code === 'stale_revision') {
             ctx.set({ actionError: t(ctx.getState().language, 'err.staleLibrary') })
           } else {
@@ -289,6 +295,7 @@ export function createImportFormSlice(
       },
 
       closeImportForm: (): void => {
+        helpers.advanceSession()
         ctx.set({ importForm: emptyImportForm() })
       },
 
@@ -297,7 +304,9 @@ export function createImportFormSlice(
           await ctx.store.importPickPositionFile(0, slot, file)
           return
         }
+        const session = helpers.getSession()
         await helpers.probePaths([file])
+        if (!helpers.isOpenSession(session)) return
         const form = ctx.getState().importForm
         const slotState = form.slots[slot]
         const candidates = [...slotState.candidates]
@@ -524,6 +533,7 @@ export function createImportFormSlice(
           })
           return
         }
+        const session = helpers.getSession()
         const formSnapshot = state.importForm
         const request = actions.buildImportRequest()
         progressHooks.setPendingOutcome({
@@ -541,8 +551,10 @@ export function createImportFormSlice(
           return
         }
         const now = Date.now()
+        const submittedDraftIsOpen = helpers.isOpenSession(session)
+        if (submittedDraftIsOpen) helpers.advanceSession()
         ctx.set({
-          importForm: emptyImportForm(),
+          ...(submittedDraftIsOpen ? { importForm: emptyImportForm() } : {}),
           importUi: {
             ...emptyImportUi(),
             visible: true,
@@ -575,6 +587,7 @@ export function createImportFormSlice(
   return {
     actions,
     maybeAutoSubmitAfterStop,
+    reset: () => { helpers.advanceSession() },
   }
 }
 

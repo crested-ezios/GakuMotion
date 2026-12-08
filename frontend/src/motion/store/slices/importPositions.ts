@@ -129,11 +129,18 @@ export function recomputeAutoSlotOffsets(
 }
 
 export function createImportHelpers(ctx: StoreContext) {
+  let session = 0
+  const advanceSession = (): number => ++session
+  const getSession = (): number => session
+  const isOpenSession = (requested: number): boolean => requested === session && ctx.getState().importForm.open
+
   const probePaths = async (paths: string[]): Promise<VmdProbe[]> => {
+    const requested = getSession()
     const targets = paths.filter((path) => /\.(vmd|gkcamera)$/i.test(path) && !ctx.getState().importForm.probes[path])
     if (targets.length === 0 || !ctx.supports('library.probeFiles')) return []
     try {
       const { probes } = await ctx.client().request('library.probeFiles', { paths: targets })
+      if (!isOpenSession(requested)) return []
       const form = ctx.getState().importForm
       const merged = { ...form.probes }
       const normalizedProbes: VmdProbe[] = []
@@ -145,17 +152,18 @@ export function createImportHelpers(ctx: StoreContext) {
       ctx.set({ importForm: { ...form, probes: merged } })
       return normalizedProbes
     } catch (error) {
-      ctx.reportActionError(error)
+      if (isOpenSession(requested)) ctx.reportActionError(error)
       return []
     }
   }
 
   const probeImportAudio = async (path: string): Promise<void> => {
     if (!path || isSlotPlaceholder(path) || !ctx.supports('library.probeAudio')) return
+    const requested = getSession()
     try {
       const result = await ctx.client().request('library.probeAudio', { path, includeCover: true })
       const currentAudio = ctx.store.importFormPicks().audio
-      if (currentAudio !== path) return
+      if (!isOpenSession(requested) || currentAudio !== path) return
       const form = ctx.getState().importForm
       const nextPatch: Partial<typeof form> = { audioProbe: result }
       if (result.valid) {
@@ -172,7 +180,7 @@ export function createImportHelpers(ctx: StoreContext) {
     }
   }
 
-  return { probePaths, probeImportAudio }
+  return { advanceSession, getSession, isOpenSession, probePaths, probeImportAudio }
 }
 
 export function createImportPositionsSlice(
@@ -311,7 +319,9 @@ export function createImportPositionsSlice(
       },
 
       importPickPositionFile: async (posIndex: number, kind: 'motion' | 'facial', file: string): Promise<void> => {
+        const session = helpers.getSession()
         await helpers.probePaths([file])
+        if (!helpers.isOpenSession(session)) return
         const form = ctx.getState().importForm
         if (posIndex < 0 || posIndex >= form.positions.length) return
         const probe = form.probes[file]
@@ -360,7 +370,9 @@ export function createImportPositionsSlice(
       },
 
       importAppendFiles: async (files: string[]): Promise<void> => {
+        const session = helpers.getSession()
         await helpers.probePaths(files)
+        if (!helpers.isOpenSession(session)) return
         const next = ctx.getState().importForm
         const probeMap = next.probes
         let positions = next.positions.map((pos) => ({
