@@ -93,6 +93,13 @@ immediate after commands), `permission.changed`, `library.changed`,
 Permission loss / injection-session change finishes an in-flight native scrub
 through the queue (the frontend drops its scrub without sending `scrubEnd`).
 
+A host that supports scrub completion receipts can return `commitId` as soon
+as `player.scrubEnd` queues the final seek. The player state in `state.get`
+and `player.stateChanged` reports the latest `lastAppliedScrubCommitId`. A
+new applied ID bypasses the playback event throttle. The reported time is the
+current player time and may already have advanced after the seek. An event
+can arrive before the request response. Older hosts can omit both fields.
+
 ## Known boundaries
 
 - `stage.set` keeps the ImGui cross-domain side effects (lighting →
