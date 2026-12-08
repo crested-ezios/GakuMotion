@@ -2549,7 +2549,8 @@ namespace GakuMotion::autotools
 				{
 					nextCfg.enabled = 1u;
 					nextCfg.mode = static_cast<uint32_t>(control::v1::CameraMode::Track);
-					mask |= CameraField_Enabled | CameraField_Mode;
+					nextCfg.followActor = 0u;
+					mask |= CameraField_Enabled | CameraField_Mode | CameraField_FollowActor;
 				}
 				else if (p == "follow")
 				{

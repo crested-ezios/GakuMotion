@@ -183,12 +183,14 @@ namespace GakuMotion
 						                        : (!allActiveActors.empty() ? allActiveActors.front() : actor));
 					CameraStageAnchor stageAnchor{};
 					float placementYawDegrees = player.controller.placementYawDegrees;
-					if (formationAnchorCaptured && !formation.slots.empty())
+					if (formationAnchorCaptured)
 					{
+						// Keep VMD camera rigidly bound to the formation stage origin,
+						// independent of individual slot offsets or placement yaw.
 						stageAnchor.valid = true;
-						stageAnchor.origin = formationAnchorPos + formationAnchorRot.Rotate(formation.slots[0].offset);
+						stageAnchor.origin = formationAnchorPos;
 						stageAnchor.rotation = formationAnchorRot;
-						placementYawDegrees = formation.slots[0].yawDegrees;
+						placementYawDegrees = 0.0f;
 					}
 					else if (const auto* anchorPlayer = PlayerForActor(anchorPtr))
 					{

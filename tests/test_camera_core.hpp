@@ -489,5 +489,15 @@ static void TestCameraCoreWorkflow(const std::string& repoRoot)
 		      std::fabs(mockCamFrame.position.y - beforeSwapPos.y) < 1e-4f &&
 		      std::fabs(mockCamFrame.position.z - beforeSwapPos.z) < 1e-4f,
 		      "VMD camera does not shift when slot 0 swaps with slot 2");
+
+		Check(formationCore.SetSlotOffset(0, {1.25f, 0.35f, -0.75f}, 45.0f),
+		      "slot 0 offset and yaw updated independently");
+		formationCore.camera.settings.followPlacementYaw = true;
+		for (int i = 0; i < 3; ++i)
+			formationCore.OnLateUpdate(&formActors[i], nullptr, nullptr, 0.016f, i == 0, 0.016f, 102);
+		Check(std::fabs(mockCamFrame.position.x - beforeSwapPos.x) < 1e-4f &&
+		      std::fabs(mockCamFrame.position.y - beforeSwapPos.y) < 1e-4f &&
+		      std::fabs(mockCamFrame.position.z - beforeSwapPos.z) < 1e-4f,
+		      "formation VMD camera stays anchored to formation origin when slot 0 moves or turns");
 	}
 }

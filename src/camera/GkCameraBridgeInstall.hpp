@@ -440,7 +440,7 @@ namespace CameraBridge
 			const auto& controller = selected ? selected->controller : core.player.controller;
 			if (core.formation.active && core.formationAnchorCaptured && core.SlotIndexForActor(actor) >= 0)
 			{
-				origin = core.formationAnchorPos + core.formationAnchorRot.Rotate(controller.initialPositionOffset);
+				origin = core.formationAnchorPos;
 				rotation = core.formationAnchorRot;
 			}
 			else

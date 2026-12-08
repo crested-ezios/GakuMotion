@@ -1203,6 +1203,12 @@ static void TestAutoToolsAdapter()
 		      std::fabs(core.camera.settings.followFov - 35.0f) < 1e-4f &&
 		      std::fabs(core.camera.settings.transformLookAt.position.z - 2.2f) < 1e-4f,
 		      "Core motion.camera applies UI-semantic preset, target, focus, and offset");
+		const auto camVmd = reg.Call("motion.camera", R"({"preset":"vmd"})");
+		Check(camVmd.BoolPath("ok", false) &&
+		      core.camera.settings.enabled &&
+		      core.camera.settings.mode == CameraMode::Track &&
+		      !core.camera.settings.followActor,
+		      "Core motion.camera vmd preset clears single-actor follow");
 		const auto camGame = reg.Call("motion.camera", R"({"preset":"game"})");
 		Check(camGame.BoolPath("ok", false) && !core.camera.settings.enabled,
 		      "Core motion.camera game disables camera takeover");
