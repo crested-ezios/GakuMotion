@@ -5,15 +5,23 @@
 
 namespace GakuMotion
 {
+	inline constexpr float kDefaultFootSoleClearanceM = 0.090f;
+	inline constexpr float kDefaultToeSoleClearanceM = 0.030f;
+
 	// A single clip-wide translation, never a per-frame foot clamp: jumps survive.
 	// Offsets are target Transform.localPosition values keyed by humanoid id.
 	// The animated/bind hips translation and rotations are deliberately not inputs.
 	inline bool ComputeClipGroundLift(const MotionClip& clip,
 	                                  const std::array<Vector3, 21>& offsets,
 	                                  const std::array<bool, 21>& present,
-	                                  float& lift)
+	                                  float& lift,
+	                                  float footSoleClearanceM = 0.0f,
+	                                  float toeSoleClearanceM = 0.0f)
 	{
 		lift = 0.0f;
+		if (!std::isfinite(footSoleClearanceM) || footSoleClearanceM < 0.0f ||
+			!std::isfinite(toeSoleClearanceM) || toeSoleClearanceM < 0.0f)
+			return false;
 		if (clip.version < 2 ||
 			clip.total_frames == 0 || clip.root_positions.size() != clip.total_frames ||
 			clip.bone_count != clip.bones.size() ||
@@ -54,8 +62,10 @@ namespace GakuMotion
 					           ? clip.root_positions[f]
 					           : pos[parent] + world[parent].Rotate(offsets[hid]);
 				if (!std::isfinite(pos[hid].y)) return false;
-				if (hid == 5 || hid == 6 || hid == 19 || hid == 20)
-					floor = std::min(floor, pos[hid].y);
+				if (hid == 5 || hid == 6)
+					floor = std::min(floor, pos[hid].y - footSoleClearanceM);
+				else if (hid == 19 || hid == 20)
+					floor = std::min(floor, pos[hid].y - toeSoleClearanceM);
 			}
 		}
 		lift = -floor;

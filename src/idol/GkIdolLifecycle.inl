@@ -45,7 +45,8 @@ namespace GakuMotion
 				present[hid] = true;
 			}
 			float lift = 0.0f;
-			b.clipGroundAnchored = ComputeClipGroundLift(clip, offsets, present, lift);
+			b.clipGroundAnchored = ComputeClipGroundLift(
+				clip, offsets, present, lift, kDefaultFootSoleClearanceM, kDefaultToeSoleClearanceM);
 			if (b.clipGroundAnchored)
 			{
 				b.groundLift = lift;

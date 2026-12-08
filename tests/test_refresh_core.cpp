@@ -1408,6 +1408,17 @@ static void TestClipGroundAnchor()
 	Check(std::fabs(lift - 1.2f) < 1e-5f, "lowest toe over whole clip defines floor, not first frame");
 	Check(std::fabs((lift + clip.root_positions[1].y - 1.0f) - 0.7f) < 1e-5f,
 	      "constant correction preserves jump height");
+	float soleLift = 0;
+	Check(ComputeClipGroundLift(clip, offsets, present, soleLift,
+	                            kDefaultFootSoleClearanceM, kDefaultToeSoleClearanceM) &&
+	      std::fabs(soleLift - (1.2f + kDefaultToeSoleClearanceM)) < 1e-5f,
+	      "default sole clearance lifts lowest toe above ground by 3 cm");
+	offsets[19] = offsets[20] = {0, 0.02f, 0.2f}; // raised toes -> ankle governs heel clearance
+	Check(ComputeClipGroundLift(clip, offsets, present, soleLift,
+	                            kDefaultFootSoleClearanceM, kDefaultToeSoleClearanceM) &&
+	      std::fabs(soleLift - (1.1f + kDefaultFootSoleClearanceM)) < 1e-5f,
+	      "foot sole clearance prevents ankle/heel sinking when toes lift above ankle");
+	offsets[19] = offsets[20] = {0, -0.1f, 0.2f};
 	offsets[0] = {10, 1.6548f, -5};
 	float rebound = 0;
 	Check(ComputeClipGroundLift(clip, offsets, present, rebound) && std::fabs(rebound - lift) < 1e-5f,
