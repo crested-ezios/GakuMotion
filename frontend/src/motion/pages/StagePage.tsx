@@ -15,6 +15,16 @@ import { motionStore, useMotionLanguage, useMotionStore } from '../store'
 import { CollapsiblePropertySection, PropertyRow, PropertySection } from '../components/PropertyGroup'
 import { PendingBadge } from '../components/Unsupported'
 
+// Match short names. Full paths also contain ancestor names.
+const STAGE_NODE_FUNCTIONS = new Map<string, readonly I18nKey[]>([
+  ['bloom', ['stage.function.bloom']],
+  ['bloom&tonemapping', ['stage.function.bloom', 'stage.function.toneMapping']],
+  ['directionallight', ['stage.function.directionalLight']],
+  ['postprocessvolume', ['stage.function.postProcessing']],
+  ['stagebackdropled', ['stage.nodeBg']],
+  ['stagetrussframe', ['stage.function.truss']],
+])
+
 const COLOR_PRESETS: Array<{ labelKey: I18nKey; rgb: [number, number, number] }> = [
   { labelKey: 'stage.color.white', rgb: [1, 1, 1] },
   { labelKey: 'stage.color.gray', rgb: [0.5, 0.5, 0.5] },
@@ -60,10 +70,13 @@ export function StagePage() {
   const filteredNodes = React.useMemo(() => {
     const needle = nodeFilter.trim().toLowerCase()
     if (!needle) return safeNodes
-    return safeNodes.filter(
-      (node) => node.displayName.toLowerCase().includes(needle) || node.name.toLowerCase().includes(needle),
-    )
-  }, [safeNodes, nodeFilter])
+    return safeNodes.filter((node) => {
+      const displayName = node.displayName.toLowerCase()
+      if (displayName.includes(needle) || node.name.toLowerCase().includes(needle)) return true
+      const identity = displayName.replace(/[\s_-]+/g, '')
+      return STAGE_NODE_FUNCTIONS.get(identity)?.some((key) => t(lang, key).toLowerCase().includes(needle))
+    })
+  }, [safeNodes, nodeFilter, lang])
 
   return (
     <div className="mx-auto max-w-5xl space-y-4" data-testid="stage-page">

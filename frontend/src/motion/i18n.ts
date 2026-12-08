@@ -545,6 +545,11 @@ const ZH_CN = {
   'stage.nodeLighting': '光影',
   'stage.nodeBg': '背景',
   'stage.nodeLocked': '碰撞锁定',
+  'stage.function.bloom': '泛光',
+  'stage.function.toneMapping': '色调映射',
+  'stage.function.directionalLight': '方向光',
+  'stage.function.postProcessing': '后处理',
+  'stage.function.truss': '灯架',
 
   // Settings Page
   'settings.title': '设置',
@@ -1303,6 +1308,11 @@ const ZH_TW: Record<I18nKey, string> = {
   'stage.nodeLighting': '光影',
   'stage.nodeBg': '背景',
   'stage.nodeLocked': '碰撞鎖定',
+  'stage.function.bloom': '泛光',
+  'stage.function.toneMapping': '色調映射',
+  'stage.function.directionalLight': '方向光',
+  'stage.function.postProcessing': '後處理',
+  'stage.function.truss': '燈架',
 
   'settings.title': '設定',
   'settings.physicsSectionTitle': '物理引擎與演出模擬',
@@ -2055,6 +2065,11 @@ const EN: Record<I18nKey, string> = {
   'stage.nodeLighting': 'Light',
   'stage.nodeBg': 'Backdrop',
   'stage.nodeLocked': 'Collider locked',
+  'stage.function.bloom': 'Bloom',
+  'stage.function.toneMapping': 'Tone mapping',
+  'stage.function.directionalLight': 'Directional light',
+  'stage.function.postProcessing': 'Post-processing',
+  'stage.function.truss': 'Truss',
 
   'settings.title': 'Settings',
   'settings.physicsSectionTitle': 'Physics & simulation',
@@ -2807,6 +2822,11 @@ const JA: Record<I18nKey, string> = {
   'stage.nodeLighting': 'ライト',
   'stage.nodeBg': '背景',
   'stage.nodeLocked': '当たり判定固定',
+  'stage.function.bloom': 'ブルーム',
+  'stage.function.toneMapping': 'トーンマッピング',
+  'stage.function.directionalLight': '平行光源',
+  'stage.function.postProcessing': 'ポストプロセス',
+  'stage.function.truss': 'トラス',
 
   'settings.title': '設定',
   'settings.physicsSectionTitle': '物理演算とシミュレーション',
