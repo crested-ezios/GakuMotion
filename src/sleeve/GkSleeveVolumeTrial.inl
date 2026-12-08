@@ -10,6 +10,7 @@ namespace SleeveVolumeTrial
 		Mode mode = Mode::Off;
 		float volume = .125f;
 		float smooth = .0625f;
+		bool upperTwist = false;
 		bool operator==(const Settings&) const = default;
 	};
 
@@ -20,6 +21,10 @@ namespace SleeveVolumeTrial
 	inline std::vector<Vertex> original;
 	inline std::vector<Matrix> binds;
 	inline std::array<size_t,3> rightJoint{};
+	inline std::vector<float> upperTwistWeights;
+	inline size_t upperTwistDonor{};
+	inline Vec3 upperTwistAxis{};
+	inline Clock::time_point retryUpperTwist{};
 	inline bool assetReady = false;
 	inline Clock::time_point retryAsset{};
 	struct Actor
@@ -86,11 +91,49 @@ namespace SleeveVolumeTrial
 				!(input>>extra))
 				parsed.mode=Mode::Hybrid;
 		}
+		std::ifstream upperInput(GakuMotion::MotionPathFromUtf8(core.configRoot + "/sleeve-upper-twist-trial.txt"));
+		parsed.upperTwist=static_cast<bool>(upperInput>>mode) && mode=="on" && !(upperInput>>extra);
 		if (parsed==settings) return;
 		settings=parsed;
 		if (g_hostContext.logInfo)
-			g_hostContext.logInfo("[GakuMotion][SleeveVolumeTrial] settings mode=%d volume=%.6f smooth=%.6f",
-				static_cast<int>(settings.mode),settings.volume,settings.smooth);
+			g_hostContext.logInfo("[GakuMotion][SleeveVolumeTrial] settings mode=%d volume=%.6f smooth=%.6f upper_twist=%d",
+				static_cast<int>(settings.mode),settings.volume,settings.smooth,settings.upperTwist);
+	}
+
+	inline bool PrepareUpperTwist(const GakuMotion::Core& core)
+	{
+		if (!upperTwistWeights.empty()) return true;
+		if (Clock::now()<retryUpperTwist) return false;
+		retryUpperTwist=Clock::now()+std::chrono::seconds(5);
+		const auto donor=std::find(asset.boneNames.begin(),asset.boneNames.end(),"RightForeArm_H");
+		if (donor==asset.boneNames.end()) return false;
+		const auto& armBind=binds[rightJoint[0]];
+		const auto& elbowBind=binds[rightJoint[1]];
+		Vec3 restElbow{};
+		if (!InverseSkinOffset(elbowBind,Origin(elbowBind)*-1.f,restElbow) ||
+			!Axis({},armBind.Apply(restElbow),upperTwistAxis))
+		{
+			Warn("upper_twist_bind_axis_invalid");
+			return false;
+		}
+		std::string error;
+		if (!LoadUpperTwistWeights(GakuMotion::MotionPathFromUtf8(core.configRoot + "/sleeve-upper-twist.gktwist"),
+			asset,upperTwistWeights,error))
+		{
+			Warn("upper_twist_asset_unavailable "+error);
+			return false;
+		}
+		upperTwistDonor=static_cast<size_t>(donor-asset.boneNames.begin());
+		return true;
+	}
+
+	inline float UpperTwistStrength(const Motion& motion,float frame)
+	{
+		// Only the archived Getcha! excerpt has been validated. Ease in and out
+		// inside that window, leaving all other frames at the existing result.
+		if (!settings.upperTwist || motion.title!="Getcha!" || !std::isfinite(frame))
+			return 0.f;
+		return Ease((frame-629.f)/2.f)*Ease((639.f-frame)/2.f);
 	}
 
 	inline bool Prepare(const GakuMotion::Core& core)
@@ -198,7 +241,7 @@ namespace SleeveVolumeTrial
 		return selected;
 	}
 
-	inline bool Apply(Actor& state,const Motion& motion,float at,std::string& error)
+	inline bool Apply(Actor& state,const Motion& motion,float at,float upperStrength,std::string& error)
 	{
 		std::vector<Matrix> posed;
 		if (!state.mesh.ReadPose(posed,error) || posed.size()!=binds.size()) return false;
@@ -211,21 +254,39 @@ namespace SleeveVolumeTrial
 		const float f=at*motion.sourceFps;
 		std::array<float,2> phase{};
 		if (!motion.Sample(f,phase)) {error="source twist phase unavailable";return false;}
-		const auto angle=Edge3Angles(phase[0],phase[1]);
-		for (const auto& recipe:asset.recipes)
-		{
-			const bool proximal=recipe.axis==0;
-			const auto spin=AxisRotation(proximal?shoulder:elbow,proximal?upper:lower,
-				angle[recipe.axis]*recipe.station);
-			skin.push_back(Compose(spin,skin[recipe.donor]));
-		}
+		const bool useVolume=settings.mode!=Mode::Off;
 		std::vector<Vec3> target,edgeLinear;
-		const float strength=settings.mode==Mode::Hybrid ? settings.volume : 0.f;
-		const float smooth=settings.mode==Mode::Hybrid ? settings.smooth : 0.f;
-		if (!kernel.Evaluate(skin,strength,smooth,target,edgeLinear))
+		if (useVolume)
 		{
-			error="native volume kernel could not solve the observed matrices";
-			return false;
+			const auto angle=Edge3Angles(phase[0],phase[1]);
+			for (const auto& recipe:asset.recipes)
+			{
+				const bool proximal=recipe.axis==0;
+				const auto spin=AxisRotation(proximal?shoulder:elbow,proximal?upper:lower,
+					angle[recipe.axis]*recipe.station);
+				skin.push_back(Compose(spin,skin[recipe.donor]));
+			}
+			const float strength=settings.mode==Mode::Hybrid ? settings.volume : 0.f;
+			const float smooth=settings.mode==Mode::Hybrid ? settings.smooth : 0.f;
+			if (!kernel.Evaluate(skin,strength,smooth,target,edgeLinear))
+			{
+				error="native volume kernel could not solve the observed matrices";
+				return false;
+			}
+		}
+		Matrix upperTwistSkin{};
+		if (upperStrength>0.f)
+		{
+			const auto& arm=posed[rightJoint[0]];
+			Vec3 axis{};
+			if (!Axis(shoulder,arm.Apply(upperTwistAxis),axis))
+			{
+				error="upper twist axis collapsed";
+				return false;
+			}
+			// A pivot anywhere on this line has the same skin transform as the
+			// in-chain Blender bone. Read the pose without writing its hierarchy.
+			upperTwistSkin=Compose(AxisRotation(shoulder,axis,.8f*phase[0]),skin[rightJoint[0]]);
 		}
 		std::vector<Vec3> newBind(original.size());
 		size_t changed=0;
@@ -234,9 +295,25 @@ namespace SleeveVolumeTrial
 		{
 			const auto& vertex=original[i];
 			newBind[i]=vertex.bind;
-			if (vertex.forearmAnchor) continue;
+			const float transfer=upperStrength>0.f ? upperStrength*upperTwistWeights[i] : 0.f;
+			if ((!useVolume || vertex.forearmAnchor) && transfer<=0.f) continue;
 			const auto affine=LinearDeform(vertex,skin);
-			const auto delta=target[i]-affine.Apply(vertex.bind);
+			Vec3 delta{};
+			if (useVolume && !vertex.forearmAnchor)
+				delta=target[i]-affine.Apply(vertex.bind);
+			if (transfer>0.f)
+			{
+				// Apply the weight transfer to the position already prepared by
+				// the volume trial, then upload through the original four slots.
+				Vec3 volumeOffset{};
+				if (Dot(delta,delta)>=1.e-14f && !InverseSkinOffset(affine,delta,volumeOffset))
+				{
+					error="singular original skin transform";
+					return false;
+				}
+				const auto p=vertex.bind+volumeOffset;
+				delta+=(upperTwistSkin.Apply(p)-skin[upperTwistDonor].Apply(p))*transfer;
+			}
 			const float square=Dot(delta,delta);
 			if (square<1.e-14f) continue;
 			Vec3 inverse{};
@@ -252,8 +329,8 @@ namespace SleeveVolumeTrial
 		if (!state.mesh.Apply(newBind,error)) return false;
 		if ((state.lastTime<0.f || state.applied!=settings || state.lastTime!=at) && g_hostContext.logInfo &&
 		    (state.lastTime<0.f || state.applied!=settings || std::abs(state.lastTime-at)>.09f))
-			g_hostContext.logInfo("[GakuMotion][SleeveVolumeTrial] applied mode=%d frame=%.3f changed=%zu max_pose_mm=%.4f",
-				static_cast<int>(settings.mode),f,changed,maxShift*1000.f);
+			g_hostContext.logInfo("[GakuMotion][SleeveVolumeTrial] applied mode=%d frame=%.3f changed=%zu max_pose_mm=%.4f upper_twist=%.4f",
+				static_cast<int>(settings.mode),f,changed,maxShift*1000.f,upperStrength);
 		return true;
 	}
 
@@ -261,7 +338,7 @@ namespace SleeveVolumeTrial
 	{
 		if (!ProtectionOnUnityThread()) return;
 		PollSettings(core);
-		if (settings.mode==Mode::Off || !core.InjectionAllowed() ||
+		if ((settings.mode==Mode::Off && !settings.upperTwist) || !core.InjectionAllowed() ||
 			core.player.state==GakuMotion::PlaybackState::Stopped)
 		{
 			if (!actors.empty()) ReleaseAll();
@@ -286,6 +363,13 @@ namespace SleeveVolumeTrial
 			return;
 		}
 		const float at=track->MotionSourceTime();
+		float upperStrength=UpperTwistStrength(*motion,at*motion->sourceFps);
+		if (upperStrength>0.f && !PrepareUpperTwist(core)) upperStrength=0.f;
+		if (settings.mode==Mode::Off && upperStrength<=0.f)
+		{
+			Release(entry->token);
+			return;
+		}
 		auto& slot=actors[entry->token];
 		if (!slot) slot=std::make_unique<Actor>();
 		auto& state=*slot;
@@ -305,7 +389,7 @@ namespace SleeveVolumeTrial
 				return;
 			}
 		}
-		if (!Apply(state,*motion,at,error))
+		if (!Apply(state,*motion,at,upperStrength,error))
 		{
 			if (error!=state.error) Warn("apply_failed "+error);
 			state.error=error;

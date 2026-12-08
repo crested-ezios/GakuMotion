@@ -55,7 +55,7 @@
 #include "GkWindowsPaths.hpp"
 
 #ifdef GKMOTION_ENABLE_SLEEVE_VOLUME_TRIAL
-#include "sleeve/GkSleeveVolumeAsset.hpp"
+#include "sleeve/GkUpperTwistTrial.hpp"
 #include "sleeve/GkSleeveVolumeTrialMath.hpp"
 #endif
 
