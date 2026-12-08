@@ -38,26 +38,39 @@ namespace GakuMotion::SleeveVolume
 		inline constexpr uint32_t kMaxIndices = 1'500'000;
 		inline constexpr uint32_t kMaxBones = 1024;
 
-		inline bool CheckDigest(std::span<const uint8_t> bytes, std::span<const uint8_t> expected, std::string& hex)
+		inline bool ComputeDigest(std::span<const uint8_t> bytes, std::array<uint8_t, 32>& hash)
 		{
 			struct Algorithm
 			{
 				BCRYPT_ALG_HANDLE handle{};
 				~Algorithm() { if (handle) BCryptCloseAlgorithmProvider(handle, 0); }
 			} algorithm;
-			std::array<uint8_t, 32> hash{};
 			if (BCryptOpenAlgorithmProvider(&algorithm.handle, BCRYPT_SHA256_ALGORITHM, nullptr, 0) < 0 ||
 				BCryptHash(algorithm.handle, nullptr, 0, const_cast<PUCHAR>(bytes.data()),
-					static_cast<ULONG>(bytes.size()), hash.data(), static_cast<ULONG>(hash.size())) < 0 ||
-				!std::equal(hash.begin(), hash.end(), expected.begin(), expected.end()))
+					static_cast<ULONG>(bytes.size()), hash.data(), static_cast<ULONG>(hash.size())) < 0)
 				return false;
+			return true;
+		}
+
+		inline std::string DigestText(const std::array<uint8_t, 32>& hash)
+		{
 			constexpr auto digits = "0123456789abcdef";
+			std::string hex;
 			hex.reserve(hash.size()*2);
 			for (const auto part : hash)
 			{
 				hex.push_back(digits[part >> 4]);
 				hex.push_back(digits[part & 15]);
 			}
+			return hex;
+		}
+
+		inline bool CheckDigest(std::span<const uint8_t> bytes, std::span<const uint8_t> expected, std::string& hex)
+		{
+			std::array<uint8_t, 32> hash{};
+			if (!ComputeDigest(bytes, hash) || !std::equal(hash.begin(), hash.end(), expected.begin(), expected.end()))
+				return false;
+			hex = DigestText(hash);
 			return true;
 		}
 
@@ -114,6 +127,55 @@ namespace GakuMotion::SleeveVolume
 				if (!reader.Text(name) || !names.insert(name).second) return false;
 			return reader.Done();
 		}
+	}
+
+	inline bool SerializeGeometryProfile(GeometryProfile& profile, std::vector<uint8_t>& bytes, std::string& error)
+	{
+		using namespace GeometryDetail;
+		bytes.clear();
+		bytes.insert(bytes.end(), kMagic.begin(), kMagic.end());
+		bytes.resize(kHeaderBytes);
+		const auto append = [&]<typename T>(std::span<const T> values) {
+			if (values.empty()) return;
+			const auto* first = reinterpret_cast<const uint8_t*>(values.data());
+			bytes.insert(bytes.end(), first, first + values.size_bytes());
+		};
+		const uint32_t dims[] = {profile.vertexCount, profile.boneCount,
+			static_cast<uint32_t>(profile.indices.size()), static_cast<uint32_t>(profile.submeshIndexCounts.size()),
+			static_cast<uint32_t>(profile.indexFormat)};
+		append(std::span<const uint32_t>(dims));
+		append(std::span<const uint32_t>(profile.submeshIndexCounts));
+		append(std::span<const float>(profile.positions));
+		append(std::span<const float>(profile.normals));
+		append(std::span<const float>(profile.tangents));
+		append(std::span<const float>(profile.uv0));
+		append(std::span<const float>(profile.uv1));
+		append(std::span<const uint32_t>(profile.colorRgba));
+		append(std::span<const uint32_t>(profile.indices));
+		append(std::span<const uint32_t>(profile.originalSlots));
+		append(std::span<const float>(profile.weights));
+		append(std::span<const float>(profile.bindPoses));
+		for (const auto& bone : profile.boneNames)
+		{
+			const auto length = static_cast<uint32_t>(bone.size());
+			append(std::span<const uint32_t>(&length, 1));
+			append(std::span<const char>(bone.data(), bone.size()));
+		}
+		if (bytes.size() > kMaxProfileBytes) { error = "live sleeve profile exceeds byte limit"; return false; }
+		const auto payload = std::span<const uint8_t>(bytes).subspan(kHeaderBytes);
+		AssetDetail::Reader reader(payload);
+		GeometryProfile proof;
+		std::array<uint8_t, 32> digest{};
+		if (!ReadProfile(reader, proof) || !ComputeDigest(payload, digest))
+		{
+			error = "live GPU bytes do not represent a compatible mesh and skin";
+			return false;
+		}
+		const auto length = static_cast<uint32_t>(payload.size());
+		std::memcpy(bytes.data() + kMagic.size(), &length, sizeof(length));
+		std::memcpy(bytes.data() + kMagic.size() + sizeof(length), digest.data(), digest.size());
+		profile.payloadSha256 = DigestText(digest);
+		return true;
 	}
 
 	inline bool LoadGeometryProfile(const std::filesystem::path& path, GeometryProfile& output, std::string& error)

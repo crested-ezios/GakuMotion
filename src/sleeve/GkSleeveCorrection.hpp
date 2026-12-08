@@ -33,18 +33,12 @@ namespace GakuMotion::SleeveVolume
 		Kernel kernel;
 	};
 
-	inline bool PrepareSleeveCorrection(SleeveCorrection& result, const std::filesystem::path& recipePath)
+	inline bool PrepareSleeveCorrection(SleeveCorrection& result, std::span<const uint8_t> data)
 	{
 		const auto& mesh = result.geometry;
-		std::ifstream file(recipePath, std::ios::binary | std::ios::ate);
-		if (!file) return false;
-		const auto bytes = file.tellg();
-		if (bytes < 16 || bytes > 12 * 1024 * 1024) return false;
-		std::vector<uint8_t> data(static_cast<size_t>(bytes));
-		file.seekg(0);
-		if (!file.read(reinterpret_cast<char*>(data.data()), bytes) ||
+		if (data.size() < 16 || data.size() > 12 * 1024 * 1024 ||
 			std::memcmp(data.data(), "GKSRCP01", 8) != 0) return false;
-		AssetDetail::Reader recipe{std::span<const uint8_t>(data).subspan(8)};
+		AssetDetail::Reader recipe{data.subspan(8)};
 		uint32_t vertexCount;
 		std::vector<uint32_t> edgeSlots;
 		if (!recipe.Value(vertexCount) || vertexCount != mesh.vertexCount ||
@@ -174,6 +168,17 @@ namespace GakuMotion::SleeveVolume
 			if (a != b && a != c && b != c) triangles.push_back(face);
 		}
 		return result.kernel.Prepare(edge, triangles);
+	}
+
+	inline bool PrepareSleeveCorrection(SleeveCorrection& result, const std::filesystem::path& recipePath)
+	{
+		std::ifstream file(recipePath, std::ios::binary | std::ios::ate);
+		if (!file) return false;
+		const auto bytes = file.tellg();
+		if (bytes < 16 || bytes > 12 * 1024 * 1024) return false;
+		std::vector<uint8_t> data(static_cast<size_t>(bytes));
+		file.seekg(0);
+		return file.read(reinterpret_cast<char*>(data.data()), bytes) && PrepareSleeveCorrection(result, std::span<const uint8_t>(data));
 	}
 
 	inline bool EvaluateSleeveCorrection(const SleeveCorrection& correction,

@@ -24,6 +24,8 @@ namespace SleeveCorrectionRuntime
 	{
 		std::shared_ptr<SleeveCorrection> correction;
 		bool prepared{};
+		std::vector<uint8_t> geometryBytes;
+		std::vector<uint8_t> recipeBytes;
 	};
 
 	struct Actor
@@ -35,6 +37,7 @@ namespace SleeveCorrectionRuntime
 		Clock::time_point started{};
 		int processedFrame{-1};
 		float processedTime{-1.f};
+		bool requestedGeometry{};
 	};
 
 	struct Library
@@ -46,6 +49,7 @@ namespace SleeveCorrectionRuntime
 	inline std::unordered_map<uint64_t, std::unique_ptr<Actor>> actors;
 	inline std::vector<std::shared_ptr<PhaseJob>> jobs;
 	inline std::future<Library> libraryJob;
+	inline std::vector<std::future<Profile>> profileJobs;
 	inline Library library;
 	inline std::filesystem::path libraryPath;
 	inline Clock::time_point retryLibrary{};
@@ -85,6 +89,7 @@ namespace SleeveCorrectionRuntime
 	inline void JoinWorkers()
 	{
 		if (libraryJob.valid()) libraryJob.wait();
+		for (auto& pending : profileJobs) pending.wait();
 		for (const auto& job : jobs) job->result.wait();
 	}
 
@@ -114,8 +119,10 @@ namespace SleeveCorrectionRuntime
 			if (libraryJob.wait_for(0s) != std::future_status::ready) return;
 			try
 			{
-				library = libraryJob.get();
-				for (const auto& error : library.errors) Warn(error);
+				auto loaded = libraryJob.get();
+				for (const auto& error : loaded.errors) Warn(error);
+				for (auto& profile : loaded.profiles)
+					library.profiles.push_back(std::move(profile));
 			}
 			catch (const std::exception& e) { Warn(e.what()); }
 		}
@@ -138,6 +145,28 @@ namespace SleeveCorrectionRuntime
 			}
 			return result;
 		});
+	}
+
+	inline void PollAutomaticProfiles()
+	{
+		for (auto it = profileJobs.begin(); it != profileJobs.end();)
+		{
+			if (it->wait_for(std::chrono::seconds(0)) != std::future_status::ready) { ++it; continue; }
+			try
+			{
+				auto profile = it->get();
+				if (profile.correction)
+				{
+					const auto& hash = profile.correction->geometry.payloadSha256;
+					if (std::none_of(library.profiles.begin(), library.profiles.end(), [&](const auto& entry) {
+						return entry.correction && entry.correction->geometry.payloadSha256 == hash;
+					}))
+						library.profiles.push_back(std::move(profile));
+				}
+			}
+			catch (const std::exception& e) { Warn("automatic sleeve profile: " + std::string(e.what())); }
+			it = profileJobs.erase(it);
+		}
 	}
 
 	inline bool BindRenderer(void* actor, Actor& state)
@@ -176,13 +205,93 @@ namespace SleeveCorrectionRuntime
 				if (!state.mesh.BindGeometry(renderer.Get(), geometry.View(), error))
 					continue;
 				state.correction = profile.correction;
+				const bool generated = !profile.geometryBytes.empty();
+				if (generated)
+				{
+					if (WriteSleeveRecipeCache(libraryPath / (geometry.payloadSha256 + ".gkmesh"), profile.geometryBytes, error) &&
+						WriteSleeveRecipeCache(libraryPath / (geometry.payloadSha256 + ".gkrecipe"), profile.recipeBytes, error))
+					{
+						if (g_hostContext.logInfo)
+							g_hostContext.logInfo("[GakuMotion][SleeveCorrection] auto cache stored %s",
+								geometry.payloadSha256.c_str());
+						profile.geometryBytes.clear();
+						profile.recipeBytes.clear();
+					}
+					else Warn("automatic sleeve cache: " + error);
+				}
 				if (g_hostContext.logInfo)
-					g_hostContext.logInfo("[GakuMotion][SleeveCorrection] bound vertices=%u submeshes=%zu bake_error_mm=%.6f",
+					g_hostContext.logInfo("[GakuMotion][SleeveCorrection] bound source=%s profile=%s vertices=%u submeshes=%zu bake_error_mm=%.6f",
+						generated ? "generated" : "cache", geometry.payloadSha256.c_str(),
 						geometry.vertexCount, geometry.submeshIndexCounts.size(), state.mesh.BakeErrorMm());
 				return true;
 			}
 		}
 		return false;
+	}
+
+	inline void RequestAutomaticProfile(GakuMotion::Core& core, void* actor, Actor& state)
+	{
+		namespace Unity = ShoeMeshProbe;
+		if (state.requestedGeometry || profileJobs.size() >= 4 || core.configRoot.empty()) return;
+		const auto config = MotionPathFromUtf8(core.configRoot);
+		const auto volume = config / "sleeve-volume.gkslv", upper = config / "sleeve-upper-twist.gktwist";
+		std::error_code fileError;
+		if (!std::filesystem::is_regular_file(volume, fileError) ||
+			!std::filesystem::is_regular_file(upper, fileError)) return;
+		state.requestedGeometry = true;
+		if (!Unity::available) Unity::Resolve(g_gameAssembly, "");
+		if (!Unity::available) { Warn("GPU readback Unity mesh metadata unavailable"); return; }
+		Unity::Pin pinned(actor), type(Unity::api.typeObject(Unity::api.classType(Unity::rendererClass)));
+		if (!pinned.Get() || !type.Get()) return;
+		bool includeInactive = false;
+		void* args[] = {type.Get(), &includeInactive};
+		std::string error;
+		Unity::Pin renderers(Unity::Invoke(Unity::getComponents, pinned.Get(), args, error));
+		const auto count = renderers.Get() && error.empty() ? Unity::ArrayLength(renderers.Get()) : 0;
+		if (count > 64) return;
+		for (int i = 0; i < static_cast<int>(count); ++i)
+		{
+			Unity::Pin renderer(Unity::Element(renderers.Get(), i, error));
+			if (!renderer.Get() || !WristMeshProbe::Active(renderer.Get())) continue;
+			GeometryProfile mesh;
+			std::string summary;
+			error.clear();
+			const auto begin = Clock::now();
+			if (!SleeveMesh::ReadGpuGeometry(renderer.Get(), mesh, error, summary))
+			{
+				if (!summary.empty() || (error != "arm palette not present" && !error.empty()))
+					Warn("GPU mesh readback failed " + summary + " " + error);
+				continue;
+			}
+			if (g_hostContext.logInfo)
+				g_hostContext.logInfo("[GakuMotion][SleeveCorrection] GPU mesh readback %s elapsed_ms=%.3f",
+					summary.c_str(), std::chrono::duration<double, std::milli>(Clock::now() - begin).count());
+			profileJobs.push_back(std::async(std::launch::async,
+				[volume, upper, mesh = std::move(mesh)]() mutable
+				{
+					Profile profile;
+					const auto begin = Clock::now();
+					Asset reference;
+					std::vector<float> weights;
+					std::string error;
+					if (!SerializeGeometryProfile(mesh, profile.geometryBytes, error) ||
+						!LoadAsset(volume, reference, error) ||
+						!LoadUpperTwistWeights(upper, reference, weights, error) ||
+						!CompileSleeveRecipe(reference, weights, mesh, profile.recipeBytes, error))
+						throw std::runtime_error(error);
+					profile.correction = std::make_shared<SleeveCorrection>();
+					profile.correction->geometry = std::move(mesh);
+					if (!PrepareSleeveCorrection(*profile.correction, std::span<const uint8_t>(profile.recipeBytes)))
+						throw std::runtime_error("native kernel rejected generated sleeve data");
+					profile.prepared = true;
+					if (g_hostContext.logInfo)
+						g_hostContext.logInfo("[GakuMotion][SleeveCorrection] compiled automatic profile %s elapsed_ms=%.3f",
+							profile.correction->geometry.payloadSha256.c_str(),
+							std::chrono::duration<double, std::milli>(Clock::now() - begin).count());
+					return profile;
+				}));
+			return;
+		}
 	}
 
 	inline void RequestPhase(Actor& state, const GakuMotion::MotionPlayer& track)
@@ -276,7 +385,8 @@ namespace SleeveCorrectionRuntime
 			return;
 		}
 		RefreshLibrary(core);
-		if (library.profiles.empty()) return;
+		PollAutomaticProfiles();
+		if (libraryJob.valid()) return;
 		const auto token = entry->token;
 		auto& slot = actors[token];
 		if (!slot) slot = std::make_unique<Actor>();
@@ -285,6 +395,7 @@ namespace SleeveCorrectionRuntime
 		if (now < state.retry) return;
 		if (!state.mesh.Ready() && !BindRenderer(actor, state))
 		{
+			RequestAutomaticProfile(core, actor, state);
 			state.retry = now + 2s;
 			return;
 		}

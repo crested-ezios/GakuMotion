@@ -61,6 +61,7 @@
 #endif
 #ifdef GKMOTION_ENABLE_SLEEVE_CORRECTION
 #include "sleeve/GkSleeveCorrection.hpp"
+#include "sleeve/GkSleeveAutoRecipe.hpp"
 #endif
 
 namespace
@@ -120,6 +121,7 @@ namespace
 #ifdef GKMOTION_ENABLE_SLEEVE_VOLUME_TRIAL
 #include "sleeve/GkSleeveMeshBinding.inl"
 #ifdef GKMOTION_ENABLE_SLEEVE_CORRECTION
+#include "sleeve/GkSleeveGpuReadback.inl"
 #include "sleeve/GkSleeveCorrectionRuntime.inl"
 #endif
 #include "sleeve/GkSleeveVolumeTrial.inl"
