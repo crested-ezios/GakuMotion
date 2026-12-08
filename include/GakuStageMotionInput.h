@@ -15,7 +15,8 @@ struct GakuStageMotionInput {
     uint64_t session;
     int32_t ownerScene;
     int32_t backgroundScene;
-    bool photography;
+    bool photography; // A complete additive-background sample is available.
+    // Transport can be available with no additive-background sample.
     bool hasMotion;
     bool playing;
     bool trackCamera;

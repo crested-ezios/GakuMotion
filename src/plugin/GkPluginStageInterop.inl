@@ -52,9 +52,19 @@ namespace StageInterop
 			// Motion cannot supply the legacy additive-background sample below.
 			if (!SyncBackgroundOwnership(core, requested)) return false;
 			const auto photo = StudioRuntime::Current();
-			const bool admitted = photo.allowed && photo.activeScene != photo.owner.sceneHandle &&
+			const bool backgroundActive = photo.activeScene != photo.owner.sceneHandle &&
 				photo.activeName.starts_with("env_3d_");
-			if (!admitted)
+			const bool photographyActive = photo.activeScene == photo.owner.sceneHandle &&
+				photo.activeName == "Photography";
+			if (photo.allowed && (backgroundActive || photographyActive))
+			{
+				output->hasMotion = core.player.clip.total_frames != 0;
+				output->playing = core.player.state == GakuMotion::PlaybackState::Playing;
+				output->trackCamera = core.camera.owned && core.camera.settings.mode == GakuMotion::CameraMode::Track;
+				output->playbackSeconds = core.player.currentTime;
+				output->sourceSeconds = core.player.MotionSourceTime();
+			}
+			if (!photo.allowed || !backgroundActive)
 			{
 				photographyOwner = {};
 				return true;
@@ -68,13 +78,11 @@ namespace StageInterop
 			const auto& actors = core.sceneActorRegistry;
 			const auto* primary = actors.Find(core.player.controller.targetActor);
 			if (!primary && !actors.Entries().empty()) primary = &actors.Entries().front();
-			*output = {
-				photographySession, photo.owner.sceneHandle, photo.activeScene, true,
-				core.player.clip.total_frames != 0,
-				core.player.state == GakuMotion::PlaybackState::Playing,
-				core.camera.owned && core.camera.settings.mode == GakuMotion::CameraMode::Track,
-				core.player.currentTime, core.player.MotionSourceTime(), primary ? primary->actor : nullptr
-			};
+			output->session = photographySession;
+			output->ownerScene = photo.owner.sceneHandle;
+			output->backgroundScene = photo.activeScene;
+			output->photography = true;
+			output->primaryActor = primary ? primary->actor : nullptr;
 			return true;
 		}
 		catch (...)
