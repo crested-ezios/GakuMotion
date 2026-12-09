@@ -1600,6 +1600,7 @@ namespace Bug5TestFixture
 	inline std::filesystem::path motionsRoot;
 	inline bool importStarted = false;
 	inline bool importReady = false;
+	inline std::string committedDirectory;
 	inline void WriteTinyClip(const std::filesystem::path& path)
 	{
 		std::ofstream file(path, std::ios::binary | std::ios::trunc);
@@ -1621,14 +1622,18 @@ namespace Bug5TestFixture
 		WriteTinyClip(motionsRoot / "Gimme_Gimme-70f876a6" / "motion.gkclip");
 		std::ofstream info(motionsRoot / "Gimme_Gimme-70f876a6" / "info.json", std::ios::binary | std::ios::trunc);
 		info << "{\"title\": \"Gimme×Gimme\", \"fps\": 60}\n";
-		importReady = true;
 		return true;
 	}
 	inline int PollImportFn(std::string& message, GakuMotion::ImportProgressState* progress)
 	{
 		if (!importReady) return 0;
 		message = "导入完成";
-		if (progress) { progress->progress = 1.0f; progress->statusText = "导入完成"; }
+		if (progress)
+		{
+			progress->progress = 1.0f;
+			progress->statusText = "导入完成";
+			progress->committedDirectory = committedDirectory;
+		}
 		return 1;
 	}
 }
@@ -1782,9 +1787,14 @@ static void TestLibraryRebakeAll()
 	fs::remove_all(root, ec);
 }
 
-static void TestCoverEditingScreenshotAndDuplicateTitleImport()
+enum class ImportAttributionCase { LegacySingleTrack, CommittedWithConcurrentTrack, LegacyAmbiguous };
+
+static void TestCoverEditingScreenshotAndDuplicateTitleImport(ImportAttributionCase scenario)
 {
-	BeginTest("cover_editing_screenshot_and_duplicate_title_import");
+	const bool concurrent = scenario != ImportAttributionCase::LegacySingleTrack;
+	const bool knownTrack = scenario != ImportAttributionCase::LegacyAmbiguous;
+	BeginTest(!concurrent ? "cover_editing_screenshot_and_duplicate_title_import" :
+		knownTrack ? "import_attribution_with_concurrent_track" : "legacy_import_ambiguous_attribution");
 	using namespace GakuMotion;
 	using namespace GakuMotion::webpanel;
 	namespace fs = std::filesystem;
@@ -1799,6 +1809,7 @@ static void TestCoverEditingScreenshotAndDuplicateTitleImport()
 	Bug5TestFixture::motionsRoot = motionsRoot;
 	Bug5TestFixture::importStarted = false;
 	Bug5TestFixture::importReady = false;
+	Bug5TestFixture::committedDirectory.clear();
 	Bug5TestFixture::WriteTinyClip(motionsRoot / "Gimme x Gimme" / "motion.gkclip");
 	{
 		std::ofstream info(motionsRoot / "Gimme x Gimme" / "info.json", std::ios::binary | std::ios::trunc);
@@ -1878,19 +1889,36 @@ static void TestCoverEditingScreenshotAndDuplicateTitleImport()
 	const auto imp = ParseJson(bridge.HandleMessageForTest(importReq));
 	Check(imp.Find("ok")->boolValue, "library.import with mp3 and coverDataUri accepted");
 
+	const auto priorKey = core.loadedMotionKey;
 	core.ProcessPendingLibraryCommands(); // starts import
+	Check(Bug5TestFixture::importStarted && core.importBusy, "import worker is pending");
+	if (concurrent)
+	{
+		const auto unrelated = motionsRoot / "000_unrelated";
+		fs::create_directories(unrelated);
+		Bug5TestFixture::WriteTinyClip(unrelated / "motion.gkclip");
+		std::ofstream info(unrelated / "info.json", std::ios::binary | std::ios::trunc);
+		info << "{\"title\":\"00 External Drop\",\"fps\":60}\n";
+	}
+	if (scenario == ImportAttributionCase::CommittedWithConcurrentTrack)
+		Bug5TestFixture::committedDirectory = MotionPathToUtf8(motionsRoot / "Gimme_Gimme-70f876a6");
+	Bug5TestFixture::importReady = true;
 	core.ProcessPendingLibraryCommands(); // polls completion
 	bridge.OnUiTick();
 
-	Check(Bug5TestFixture::importStarted && core.motions.size() == 2, "new duplicate-title track added alongside existing entry");
-	Check(core.lastImportedKey == "Gimme_Gimme-70f876a6", "lastImportedKey resolves exact new folder id");
-	Check(core.loadedMotionKey == "Gimme_Gimme-70f876a6",
-		"PollImport auto-selects newly imported folder id instead of duplicate-title old entry");
+	Check(core.importProgress.succeeded && core.motions.size() == (concurrent ? 3 : 2),
+		"library contains every completed synthetic track");
+	const std::string expectedKey = knownTrack ? "Gimme_Gimme-70f876a6" : "";
+	Check(core.lastImportedKey == expectedKey, "lastImportedKey identifies only the committed directory");
+	Check(core.loadedMotionKey == (knownTrack ? expectedKey : priorKey),
+		"PollImport selects the committed track only when the result can be identified");
 	const int newIdx = FindPlaylistIndex(core.motions, "Gimme_Gimme-70f876a6");
-	Check(newIdx >= 0 && core.motions[newIdx].hasCover && core.motions[newIdx].coverFile == "cover.png",
-		"imported track persisted cover.png and hasCover=true");
-	Check(fs::is_regular_file(motionsRoot / "Gimme_Gimme-70f876a6" / "cover.png"),
-		"cover.png written to newly imported track folder");
+	Check(newIdx >= 0 && core.motions[newIdx].hasCover == knownTrack,
+		"library reports the cover only on the identified track");
+	Check(fs::is_regular_file(motionsRoot / "Gimme_Gimme-70f876a6" / "cover.png") == knownTrack,
+		"cover.png is written only when the result can be identified");
+	Check(!fs::exists(motionsRoot / "000_unrelated" / "cover.png"),
+		"pending cover never touches the concurrently added track");
 
 	// Check import.progress event carries importedKey
 	bool sawImportedKeyEvent = false;
@@ -1900,11 +1928,16 @@ static void TestCoverEditingScreenshotAndDuplicateTitleImport()
 		if (ev.Find("name") && ev.Find("name")->stringValue == "import.progress")
 		{
 			const auto* payload = ev.Find("payload");
-			if (payload && payload->Find("importedKey") && payload->Find("importedKey")->stringValue == "Gimme_Gimme-70f876a6")
+			if (payload && payload->Find("importedKey"))
+			{
 				sawImportedKeyEvent = true;
+				Check(payload->Find("importedKey")->IsString() &&
+					payload->Find("importedKey")->stringValue == expectedKey,
+					"import.progress reports the committed key or an explicit empty key");
+			}
 		}
 	}
-	Check(sawImportedKeyEvent, "import.progress event includes importedKey");
+	Check(sawImportedKeyEvent, "successful import always publishes its attribution result");
 
 	// 3. Direct library.setCover set & clear on old entry
 	const uint64_t revBeforeCover = core.libraryRevision;
@@ -2487,7 +2520,9 @@ int main()
 	TestAudioPluginClientQueryCopiesStruct();
 	TestPlayingTickThrottlingAndClockEvents();
 	TestLibraryRebakeAll();
-	TestCoverEditingScreenshotAndDuplicateTitleImport();
+	TestCoverEditingScreenshotAndDuplicateTitleImport(ImportAttributionCase::LegacySingleTrack);
+	TestCoverEditingScreenshotAndDuplicateTitleImport(ImportAttributionCase::CommittedWithConcurrentTrack);
+	TestCoverEditingScreenshotAndDuplicateTitleImport(ImportAttributionCase::LegacyAmbiguous);
 	TestM4PortraitsAndFormation();
 	TestAsyncTrackCoverCache();
 	TestPerSlotTimingAndRootOriginProbe();

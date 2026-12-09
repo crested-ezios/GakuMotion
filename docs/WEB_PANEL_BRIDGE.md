@@ -100,6 +100,12 @@ new applied ID bypasses the playback event throttle. The reported time is the
 current player time and may already have advanced after the seek. An event
 can arrive before the request response. Older hosts can omit both fields.
 
+A successful regular `import.progress` event includes `importedKey`. An empty
+string means the runtime could not identify the committed track. The event can
+arrive before or after `library.changed`. A client with a nonempty key should
+wait for the corresponding library entry before selecting it or caching its
+cover. Older hosts may omit the field.
+
 ## Known boundaries
 
 - `stage.set` keeps the ImGui cross-domain side effects (lighting →

@@ -19,10 +19,18 @@ function sameDropPeek(a: DropPeek, b: DropPeek): boolean {
   )
 }
 
-export function createDialogDropSlice(ctx: StoreContext): SliceBundle<ReturnType<typeof buildActions>> {
+export function createDialogDropSlice(
+  ctx: StoreContext,
+  getImportSession: () => number,
+  getCoverEditorGeneration: () => number,
+): SliceBundle<ReturnType<typeof buildActions>> {
   let dialogTimer: ReturnType<typeof setInterval> | null = null
-  let dialogId = 0
-  let dialogTarget: DialogTarget | null = null
+  let activeDialog: {
+    id: number
+    target: DialogTarget
+    isTargetCurrent: () => boolean
+    polling: boolean
+  } | null = null
   let dropTimer: ReturnType<typeof setTimeout> | null = null
   let dropWatchRunning = false
   let dropTickInFlight = false
@@ -65,6 +73,7 @@ export function createDialogDropSlice(ctx: StoreContext): SliceBundle<ReturnType
   }
 
   const finishDialog = (): void => {
+    activeDialog = null
     if (dialogTimer) {
       clearInterval(dialogTimer)
       dialogTimer = null
@@ -73,14 +82,27 @@ export function createDialogDropSlice(ctx: StoreContext): SliceBundle<ReturnType
   }
 
   const pollDialog = async (): Promise<void> => {
-    if (!ctx.getState().dialogBusy) return
+    const dialog = activeDialog
+    if (!dialog || dialog.polling) return
+    dialog.polling = true
+    // A native poll consumes a terminal reply. Keep one request in flight per ticket.
+    let result
     try {
-      const result = await ctx.client().request('dialog.poll', { dialogId })
-      if (result.state === 'pending') return
+      result = await ctx.client().request('dialog.poll', { dialogId: dialog.id })
+    } catch (error) {
+      if (activeDialog !== dialog) return
       finishDialog()
+      if (dialog.isTargetCurrent()) ctx.reportActionError(error)
+      return
+    }
+    if (activeDialog !== dialog) return
+    dialog.polling = false
+    if (result.state === 'pending') return
+    finishDialog()
+    if (!dialog.isTargetCurrent()) return
+    try {
       if (result.state === 'accepted' && result.paths.length > 0) {
-        const target = dialogTarget
-        dialogTarget = null
+        const { target } = dialog
         if (target === 'library-add') await ctx.store.openImportNew(result.paths)
         else if (target === 'append') await ctx.store.importAppendFiles(result.paths)
         else if (target === 'video') ctx.set({ studioVideoPath: result.paths[0] })
@@ -98,8 +120,7 @@ export function createDialogDropSlice(ctx: StoreContext): SliceBundle<ReturnType
         ctx.set({ actionError: result.notice })
       }
     } catch (error) {
-      finishDialog()
-      ctx.reportActionError(error)
+      if (dialog.isTargetCurrent()) ctx.reportActionError(error)
     }
   }
 
@@ -188,14 +209,21 @@ export function createDialogDropSlice(ctx: StoreContext): SliceBundle<ReturnType
                       ? 6
                       : 5
         const multiple = target === 'library-add' || target === 'append'
+        const belongsToImport = target !== 'video' &&
+          (target !== 'cover-image' || ctx.getState().coverEditor.owner === 'import')
+        const importSession = belongsToImport ? getImportSession() : null
+        const coverGeneration = target === 'cover-image' ? getCoverEditorGeneration() : null
+        const isTargetCurrent = (): boolean =>
+          (importSession === null || importSession === getImportSession()) &&
+          (coverGeneration === null ||
+            (coverGeneration === getCoverEditorGeneration() && ctx.getState().coverEditor.open))
         try {
           const picked = await ctx.client().request('dialog.pickFile', { kind, multiple })
-          dialogId = picked.dialogId
-          dialogTarget = target
+          activeDialog = { id: picked.dialogId, target, isTargetCurrent, polling: false }
           ctx.set({ dialogBusy: true })
           dialogTimer = setInterval(() => void pollDialog(), 200)
         } catch (error) {
-          ctx.reportActionError(error)
+          if (isTargetCurrent()) ctx.reportActionError(error)
         }
       },
 
@@ -303,16 +331,13 @@ export function createDialogDropSlice(ctx: StoreContext): SliceBundle<ReturnType
     detachVisibilityListener()
     dropWatchCount = 0
     dropTargetActive = false
-    dialogTarget = null
+    activeDialog = null
   }
 
   return {
     actions,
     stopWatchers,
-    reset: () => {
-      stopWatchers()
-      dialogId = 0
-    },
+    reset: stopWatchers,
   }
 }
 

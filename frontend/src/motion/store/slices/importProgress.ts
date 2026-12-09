@@ -9,7 +9,7 @@ export interface PendingImportOutcome {
   existingIds: Set<string>
   coverMode: ImportCoverMode
   coverDataUri: string
-  succeededKey: string | null
+  completion?: Pick<ImportProgress, 'importedKey'>
 }
 
 export interface ImportProgressHooks {
@@ -83,20 +83,27 @@ export function createImportProgressSlice(
 
   const maybeFinalizeImportSelection = (library: LibraryState): void => {
     const pending = pendingImportOutcome
-    if (!pending) return
-    let targetKey = ''
-    if (pending.succeededKey && library.entries.some((entry) => entry.id === pending.succeededKey)) {
-      targetKey = pending.succeededKey
-    } else if (pending.editKey !== '') {
-      if (pending.succeededKey === null) return
-      if (library.entries.some((entry) => entry.id === pending.editKey)) {
-        targetKey = pending.editKey
-      }
-    } else {
-      const added = library.entries.find((entry) => !pending.existingIds.has(entry.id))
-      if (added) targetKey = added.id
+    if (!pending?.completion) return
+    let targetKey = pending.completion.importedKey
+    if (targetKey === '') {
+      pendingImportOutcome = null
+      return
     }
-    if (!targetKey) return
+    // Older hosts omit the key. A new track can only be inferred from one addition.
+    if (targetKey === undefined) {
+      if (pending.editKey) {
+        targetKey = pending.editKey
+      } else {
+        const additions = library.entries.filter((entry) => !pending.existingIds.has(entry.id))
+        if (additions.length === 0) return
+        if (additions.length > 1) {
+          pendingImportOutcome = null
+          return
+        }
+        targetKey = additions[0].id
+      }
+    }
+    if (!library.entries.some((entry) => entry.id === targetKey)) return
     const isNew = pending.editKey === ''
     const customCover = pending.coverMode === 'custom' ? pending.coverDataUri : ''
     pendingImportOutcome = null
@@ -143,11 +150,13 @@ export function createImportProgressSlice(
     }
     const staleSuccess =
       importProgress.stage !== 'REBAKE' && ui.visible && ui.awaitingStart && importProgress.finished &&
-      importProgress.succeeded && now < ui.startTime + 250
+      importProgress.succeeded && previousProgress?.finished && previousProgress.succeeded &&
+      previousProgress.stage === importProgress.stage && previousProgress.importedKey === importProgress.importedKey &&
+      now < ui.startTime + 250
     if (!staleSuccess && importProgress.finished && importProgress.stage !== 'REBAKE') {
       if (importProgress.succeeded) {
         if (pendingImportOutcome) {
-          pendingImportOutcome.succeededKey = importProgress.importedKey || pendingImportOutcome.editKey || ''
+          pendingImportOutcome.completion = { importedKey: importProgress.importedKey }
           maybeFinalizeImportSelection(state.library)
         }
       } else {
