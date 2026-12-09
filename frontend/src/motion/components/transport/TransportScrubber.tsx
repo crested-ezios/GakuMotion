@@ -33,9 +33,10 @@ export function TransportScrubber({
 }) {
   const playerTime = useMotionStore((state) => state.player.time)
   const scrubActive = useMotionStore((state) => state.scrub.active)
+  const scrubPending = useMotionStore((state) => state.scrub.pending)
   const scrubValue = useMotionStore((state) => state.scrub.value)
   const lang = useMotionLanguage()
-  const displayTime = scrubActive ? scrubValue : playerTime
+  const displayTime = scrubActive || scrubPending ? scrubValue : playerTime
   const [hoverInfo, setHoverInfo] = React.useState<{ ratio: number; seconds: number } | null>(null)
 
   const handleTrackPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -84,7 +85,7 @@ export function TransportScrubber({
                 }}
                 className={cn(
                   'block size-3 rounded-full border-2 border-primary bg-background shadow-sm transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none',
-                  scrubActive
+                  scrubActive || scrubPending
                     ? 'scale-100 opacity-100'
                     : 'scale-75 opacity-0 group-hover:scale-100 group-hover:opacity-100 focus-visible:scale-100 focus-visible:opacity-100',
                 )}

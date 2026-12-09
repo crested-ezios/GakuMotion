@@ -138,6 +138,7 @@ namespace GakuMotion
 		std::string playlistNotice;
 		std::string libraryNotice;
 		uint64_t libraryRevision{0}, loadedMotionGeneration{0}, libraryMutationGeneration{0};
+		uint64_t lastQueuedScrubCommitId{0}, lastAppliedScrubCommitId{0};
 		std::string loadedMotionKey;
 		MotionEntry loadedMotionEntry;
 		MotionFileVersion loadedMotionVersion;
@@ -312,7 +313,12 @@ namespace GakuMotion
 		void QueueReloadMotion() { QueueGui(PositionCommand(GuiAction::ReloadMotion)); }
 		void QueueScrubBegin(float seconds);
 		void QueueScrubUpdate(float seconds);
-		void QueueScrubEnd(float seconds) { QueueGui(PositionCommand(GuiAction::ScrubEnd, seconds)); }
+		void QueueScrubEnd(float seconds, uint64_t commitId = 0)
+		{
+			auto command = PositionCommand(GuiAction::ScrubEnd, seconds);
+			command.scrubCommitId = commitId;
+			QueueGui(std::move(command));
+		}
 		void QueueInitialPosition(const Vector3& offset);
 		void QueueFormationSelectSlot(int slotIndex);
 		void QueueFormationSwapSlots(int fromSlot, int toSlot);

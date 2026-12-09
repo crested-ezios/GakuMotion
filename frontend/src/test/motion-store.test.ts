@@ -55,6 +55,22 @@ describe('MotionStore transport', () => {
     bridge.close()
   })
 
+  it('plays a preview from its current time and resumes a paused motion', async () => {
+    const { bridge, store } = await startedStore()
+    await store.selectMotion('hikari-no-saki', false)
+    await bridge.request('player.scrubBegin', { seconds: 12 })
+    await bridge.request('player.scrubEnd', { seconds: 12 })
+    expect(store.getState().player).toMatchObject({ state: 'preview', time: 12 })
+    const request = vi.spyOn(bridge, 'request')
+    await store.play()
+    expect(request).toHaveBeenLastCalledWith('player.play')
+    expect(store.getState().player).toMatchObject({ state: 'playing', time: 12 })
+    await store.pause()
+    await store.play()
+    expect(request).toHaveBeenLastCalledWith('player.resume')
+    bridge.close()
+  })
+
   it('seeks relative within clip bounds via seekRelative', async () => {
     const { bridge, store } = await startedStore()
     await store.selectMotion('hikari-no-saki', false)
@@ -96,6 +112,68 @@ describe('MotionStore transport', () => {
     ])
     expect(store.getState().scrub.active).toBe(false)
     bridge.close()
+  })
+
+  it('does not let an older scrub rejection cancel a newer drag', async () => {
+    const { bridge, store } = await startedStore()
+    await store.selectMotion('hikari-no-saki', false)
+    store.scrubStart(10)
+    vi.spyOn(bridge, 'request').mockRejectedValueOnce(new BridgeError('not_allowed', 'old scrub'))
+    store.scrubCommit(20)
+    store.scrubStart(30)
+    await Promise.resolve()
+    expect(store.getState().scrub).toEqual({ active: true, value: 30 })
+    expect(store.getState().actionError).toBeNull()
+    store.reset()
+    bridge.close()
+  })
+
+  it.each([false, true])('confirms the applied scrub beyond the target (event first: %s)', async (eventFirst) => {
+    const { bridge, store } = await startedStore()
+    await store.selectMotion('hikari-no-saki', false)
+    store.scrubStart(10)
+    vi.spyOn(bridge, 'request').mockResolvedValueOnce({ commitId: 8 })
+    const player = { ...store.getState().player, state: 'playing' as const, fps: 30 }
+    bridge.push('player.stateChanged', { ...player, time: 10, lastAppliedScrubCommitId: 7 })
+    store.scrubCommit(12)
+
+    bridge.push('player.stateChanged', { ...player, time: 12, lastAppliedScrubCommitId: 7 })
+    expect(store.getState().scrub.pending).toBe(true)
+    if (!eventFirst) await Promise.resolve()
+
+    bridge.push('player.stateChanged', { ...player, time: 12.05, lastAppliedScrubCommitId: 8 })
+    if (eventFirst) expect(store.getState().scrub.pending).toBe(true)
+    await Promise.resolve()
+    expect(store.getState().scrub.pending).toBeUndefined()
+    expect(store.getState().player.time).toBe(12.05)
+    store.reset()
+    bridge.close()
+  })
+
+  it('falls back to the native time on a rejected or unconfirmed scrub', async () => {
+    const { bridge, store } = await startedStore()
+    await store.selectMotion('hikari-no-saki', false)
+    vi.useFakeTimers()
+    try {
+      const request = vi.spyOn(bridge, 'request').mockResolvedValue({})
+      store.scrubStart(10)
+      request.mockRejectedValueOnce(new BridgeError('not_allowed', 'cannot scrub'))
+      store.scrubCommit(20)
+      await Promise.resolve()
+      expect(store.getState().scrub.pending).toBeUndefined()
+      expect(store.getState().actionError).toContain('cannot scrub')
+      store.scrubStart(30)
+      store.scrubCommit(40)
+      bridge.push('player.stateChanged', { ...store.getState().player, time: 30 })
+      expect(store.getState().scrub.pending).toBe(true)
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(store.getState().scrub.pending).toBeUndefined()
+      expect(store.getState().player.time).toBe(30)
+    } finally {
+      store.reset()
+      bridge.close()
+      vi.useRealTimers()
+    }
   })
 
   it('drops an active scrub without committing on permission loss', async () => {

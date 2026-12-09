@@ -6,9 +6,17 @@ import type { SliceBundle, StoreContext } from '../context'
 import { normalizeAudioEffectState, normalizeClockState } from '../normalizersCore'
 import type { LibraryFilter, LibrarySort, MotionPage } from '../types'
 
+const SCRUB_CONFIRM_TIMEOUT_MS = 2000
+
 export function createTransportSlice(ctx: StoreContext): SliceBundle<ReturnType<typeof buildActions>> {
   let volumeTimer: ReturnType<typeof setTimeout> | null = null
   let pendingVolume: number | null = null
+  let scrubTimer: ReturnType<typeof setTimeout> | null = null
+
+  const clearScrubTimer = () => {
+    if (scrubTimer !== null) clearTimeout(scrubTimer)
+    scrubTimer = null
+  }
 
   const flushVolume = () => {
     if (pendingVolume === null) return
@@ -59,7 +67,7 @@ export function createTransportSlice(ctx: StoreContext): SliceBundle<ReturnType<
       play: async (): Promise<void> => {
         try {
           const state = ctx.getState().player.state
-          if (state === 'paused' || state === 'preview') {
+          if (state === 'paused') {
             await ctx.client().request('player.resume')
           } else {
             await ctx.client().request('player.play')
@@ -107,6 +115,7 @@ export function createTransportSlice(ctx: StoreContext): SliceBundle<ReturnType<
       },
 
       scrubStart: (seconds: number): void => {
+        clearScrubTimer()
         const state = ctx.getState()
         ctx.set({
           scrub: { active: true, value: seconds },
@@ -130,12 +139,38 @@ export function createTransportSlice(ctx: StoreContext): SliceBundle<ReturnType<
       scrubCommit: (seconds: number): void => {
         const state = ctx.getState()
         if (!state.scrub.active) return
+        let scrub: typeof state.scrub = { active: false, value: seconds, pending: true }
+        const release = () => {
+          if (ctx.getState().scrub !== scrub) return false
+          ctx.set({ scrub: { active: false, value: 0 } })
+          return true
+        }
         ctx.set({
-          scrub: { active: false, value: seconds },
+          scrub,
           probeScrubEnd: state.probeScrubEnd + 1,
           probeLastScrubValue: seconds,
         })
-        void ctx.client().request('player.scrubEnd', { seconds }).catch((error) => ctx.reportActionError(error))
+        // The request only queues the seek. Keep the thumb until native applies it.
+        scrubTimer = setTimeout(() => {
+          scrubTimer = null
+          release()
+        }, SCRUB_CONFIRM_TIMEOUT_MS)
+        void ctx.client().request('player.scrubEnd', { seconds }).then((result) => {
+          const commitId = result?.commitId
+          const current = ctx.getState()
+          if (commitId === undefined || current.scrub !== scrub) return
+          if (current.player.lastAppliedScrubCommitId === commitId) {
+            if (release()) clearScrubTimer()
+          } else {
+            scrub = { ...scrub, commitId }
+            ctx.set({ scrub })
+          }
+        }, (error) => {
+          if (release()) {
+            clearScrubTimer()
+            ctx.reportActionError(error)
+          }
+        })
       },
 
       seekTime: async (input: string): Promise<void> => {
@@ -296,6 +331,7 @@ export function createTransportSlice(ctx: StoreContext): SliceBundle<ReturnType<
   return {
     actions,
     reset: () => {
+      clearScrubTimer()
       if (volumeTimer) clearTimeout(volumeTimer)
       volumeTimer = null
       pendingVolume = null
