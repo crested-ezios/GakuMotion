@@ -61,4 +61,4 @@
 | 独立 GakuBurstBridge dev `2c06b78`，`build.ps1 -RunTests -OutputDirectory …` | C ABI、Core 通过，Quartz 379、袖部读回 25、多上下文 79 通过。MinHook 编译报告既有类型转换及初始化警告。 |
 | PR `dc84c72` 原 `test_foot_grounding.hpp` | 由归档头文件及同 SHA KineTexture 独立编译，26 通过、0 失败。两组虚拟腿长中的穿地约 −20.619／−19.896 mm 校正为 +0.100 mm，稳定支撑足跟和前掌均 +0.100 mm，腾空无写入。这是原测试给定的合成条件。 |
 
-两套求解器各自的单元测试已复跑，同输入的比较以及当前候选的游戏内实机效果仍待验证。编译原 PR 测试的最小入口、工具链和夹具已记录在[验证与复现](verification.md)。
+第二阶段已完成纯求解、动态接触与静态根高的同输入合成对照。动态结果支持保留上游的编舞滑步，静态结果暴露缺失几何时的净空回退差。实机鞋底和镜头配准 A/B 待验，现有默认维持。 [合成夹具、结果与重跑](simulation-fixtures/README.md) · [候选决策](ledger.md#6-原生模拟表情脚贴地与诊断)

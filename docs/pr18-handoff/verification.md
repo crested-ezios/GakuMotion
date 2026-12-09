@@ -1,6 +1,6 @@
 # PR #18 验证与复现
 
-结果区分源码证据、离线合成回归、Windows 产品构建、候选在游戏进程内加载和实机验收。 [分支状态](HANDOFF.md) · [九类工作台账](ledger.md)
+结果区分源码证据、离线合成回归、Windows 产品构建、候选在游戏进程内加载和实机验收。 [合入后的回归结果](closeout.md) · [最新实机证据](live-acceptance-2026-12-09.md) · [九类工作台账](ledger.md)
 
 ## 按运行环境分工
 
@@ -12,7 +12,9 @@
 
 [Windows 工作流](../../.github/workflows/windows-msvc.yml) 给出构建矩阵。
 
-## 四个已推送主题的验证
+## 第一版四个主题分支的历史验证
+
+表中待验收项来自第一版交接。当前进展见[完成报告](closeout.md)和[实机验收](live-acceptance-2026-12-09.md)。
 
 | 主题与 SHA | 已观察结果 | 待验收 |
 | --- | --- | --- |
@@ -43,7 +45,7 @@ python -B -m unittest discover -s tools/forearm_capture_receipt -p 'test_*.py'
 
 - `9cec530` 的 release Core 3088、AutoTools 419、stage-load 88 项通过，另过 Ozz 与 ImGui 语法。MikuRawSourceTests 93 项、腕部回执 34 项通过。
 - 独立 GakuBurstBridge `2c06b78` 的 C ABI 和 Core 通过，Quartz 379、袖部读回 25、多上下文 79。复跑入口为提供方的 `build.ps1 -RunTests`。 [固定版本](https://github.com/crested-ezios/GakuBurstBridge/tree/2c06b78ae37939ea09a2da67c82f7f0149c666b7)
-- PR `dc84c72` 的解析脚贴地原夹具 26 项通过。原合成两组腿长约 −20 mm 的穿地校正到 +0.100 mm，腾空无写入。两套方案各自的夹具结果已知，同输入的比较仍待完成。 [同输入方案](simulation-evaluation.md)
+- PR `dc84c72` 的解析脚贴地原夹具 26 项通过。原合成两组腿长约 −20 mm 的穿地校正到 +0.100 mm，腾空无写入。两套方案已做同输入合成对照，游戏内鞋底及视觉 A/B 继续待验。 [同输入夹具和判定](simulation-fixtures/README.md)
 
 ### 从公开 PR 恢复原脚贴地测试
 
@@ -80,7 +82,7 @@ if ($LASTEXITCODE -ne 0) { throw 'foot-grounding fixture compilation failed' }
 ## 本地游戏验收与恢复
 
 1. 用 GakuAutoTools MCP 的 `gaku_status` 和 `gaku_motion_status` 检查运行时 Ready、`protectedContext`、角色/阵型、时钟与相机，随后发现本次实际工具 schema。连接器未挂载时使用提供方 `python/gaku_mcp_server.py` 的 stdio JSON-RPC，调用 `initialize`、`tools/list` 与 `tools/call`。 [GakuAutoTools](https://github.com/crested-ezios/GakuAutoTools) · [Motion 工具手册](../MCP_TOOLS.md)
-2. 使用现有 `title_to_home`、`home_to_dance_room` 和 `gaku_wait_for`。上次预检在 `Photography` 未满足舞蹈室条件。重新以场景、演员 roster 和 Motion 状态确认受控摄影棚。
+2. 使用现有 `title_to_home`、`home_to_dance_room` 和 `gaku_wait_for`。本轮成功进入摄影棚三人舞蹈教室，以场景、演员 roster 和 Motion 状态确认验收条件。
 3. 采用相应主题产物，只在授权且可自动验收的环境部署。根据[安装结构](../INSTALLATION.md)备份配套 DLL、Web UI 和必要设置，确认部署前后 SHA256。实验结束恢复后再次比对。游戏操作走 MCP，保持购买、清缓存、账号重置和退场等不可逆操作的拦截。
 4. 播放与摄影音频查看实际时钟及所有权。视觉专项先用 `gaku_capture_diff` 与少量 ROI 数值确认变化，再做同演员、同源时刻、同镜头的同步连续对照。相机和跨插件验证同时覆盖拿不到租约、早退、切场、卸载、失败回滚及恢复后的现有功能。
-5. 台账区分「Windows 构建通过」「候选已加载」「实机交互通过」「视觉 A/B 通过」。本次交接只记录已安装环境预检及退出，候选实机仍待执行。
+5. 台账区分「Windows 构建通过」「候选已加载」「实机交互通过」「视觉 A/B 通过」。具体实机路径与留待复验的时序见[本机验收](live-acceptance-2026-12-09.md)。
