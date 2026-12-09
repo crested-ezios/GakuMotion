@@ -12,7 +12,7 @@
 | 舞台节点本地化搜索 | [feat/pr18-stage-node-function-search](https://github.com/crested-ezios/GakuMotion/tree/feat/pr18-stage-node-function-search) · [#24](https://github.com/crested-ezios/GakuMotion/pull/24) | [`da65b0128e6f5fb4ae282acdc941e9bf4f2f12fd`](https://github.com/crested-ezios/GakuMotion/commit/da65b0128e6f5fb4ae282acdc941e9bf4f2f12fd) | 前端 111/111，TypeScript、预览和生产构建通过。 [Actions](https://github.com/crested-ezios/GakuMotion/actions/runs/48234514331) |
 | 并发导入归属与草稿生命周期 | [fix/pr18-import-commit-attribution](https://github.com/crested-ezios/GakuMotion/tree/fix/pr18-import-commit-attribution) · [#23](https://github.com/crested-ezios/GakuMotion/pull/23) | [`3c0901e969b12538c23bdb3db11e9da945dcfc76`](https://github.com/crested-ezios/GakuMotion/commit/3c0901e969b12538c23bdb3db11e9da945dcfc76) | 前端 123/123、Web Bridge 486/486，TypeScript、预览和生产构建通过。 [Actions](https://github.com/crested-ezios/GakuMotion/actions/runs/48235038187) |
 
-候选的用户操作见[实机验收](live-acceptance-2026-12-09.md)。回归入口和运行环境见[验证与复现](verification.md)。当前阶段证据包含独立候选实机和合入后 Windows 回归。最终累积的 `dev` 组合包尚未取得新的实机结果。
+五个合入提交的 GitHub Windows Actions 均成功，包含原生运行时与契约、NativeAOT、前端三个任务。最终 `dev` 也另跑了本机前端 123 项与 Web Bridge 486 项。候选的游戏内操作见[实机验收](live-acceptance-2026-12-09.md)，回归入口和运行环境见[验证与复现](verification.md)。最终累积的 `dev` 组合包尚未取得新的实机结果。
 
 ## 本地和远端分支
 
@@ -22,6 +22,12 @@
 - 盘点时，主工作区 `dev@9cec530`、`main@a1ca5b6`、原四主题 worktree，以及云端续接的九个候选或参考 checkout 无未提交修改。主工作区 `dev` 已从起点快进至最终合入点。原始主题、实机与历史 worktree 保留在自己经过验证的提交。
 - 五个原生模拟评测分支 `feat/pr18-foot-grounding-eval`、`feat/pr18-forearm-sleeve-eval`、`feat/pr18-native-facial-eval`、`feat/pr18-native-quartz-eval`、`feat/pr18-photography-swing-eval` 均保持在 `9cec530`，仍为本地占位分支。合成夹具和取舍已放入 GitHub 交接，不涉及运行时默认。
 - 可独立撤回用户功能的单位是各 PR 的合入提交。导入分支为兼容上一步的播放桥更新了基线，PR 差异仍是单独的导入主题。交接使用专用 `docs/pr18-handoff` 分支。
+
+| 本地保留分支或采样点 | 核对结果 |
+| --- | --- |
+| 原四主题 worktree | 播放 `feat/pr18-web-transport@5f53150` 与导入 `fix/pr18-import-commit-attribution@15db937` 保留早期本地快照。远端对应分支已包含后续实机成果。GKCLIP `7f850d5` 和备用构建 `1f2c247` 与远端主题头一致。 |
+| 云端续接工作 | `fix/pr18-web-scrub-ack@defeba4`、`fix/pr18-import-joint@5e5f914`、`fix/pr18-import-draft-session@4e386de` 和 `feat/pr18-stage-node-function-search@d38c80b` 保留。前三项的功能已分别由播放和导入 PR 交付。 |
+| 分离检出与评测输入 | 早期主题分离检出为 `5f53150`、`7f850d5`、`15db937`、`1f2c247`，历史 PR 为 `dc84c72`。它们继续作为实机对照与来源定位。 |
 
 ## 九大板块处置
 
