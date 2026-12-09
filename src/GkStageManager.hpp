@@ -345,7 +345,11 @@ namespace GakuMotion
 		bool SyncExternalBackgroundOwnership(bool requested)
 		{
 			std::lock_guard lock(stageMutex);
-			if (externalBackgroundOwned == requested) return !requested || suspensionRestored;
+			if (externalBackgroundOwned == requested)
+			{
+				if (requested && !suspensionRestored) suspensionRestored = RestoreForSuspension(nullptr);
+				return !requested || suspensionRestored;
+			}
 			if (requested && (stageLoadRequested || stageUnloadRequested || !mountedStageKey.empty()))
 				return false;
 			externalBackgroundOwned = requested;
@@ -594,7 +598,7 @@ namespace GakuMotion
 		void ToggleCandidate(int index, bool active)
 		{
 			std::lock_guard<std::mutex> lock(stageMutex);
-			if (SceneNodesWriterBusy()) return;
+			if (externalBackgroundOwned || SceneNodesWriterBusy()) return;
 			if (index < 0 || index >= static_cast<int>(candidates.size())) return;
 			if (!injectionEnabled && !settings.customNodeControl) return;
 			StageAccessScope access(api);
@@ -635,7 +639,7 @@ namespace GakuMotion
 		void RescanCandidates(void* activeActor)
 		{
 			std::lock_guard<std::mutex> lock(stageMutex);
-			if (SceneNodesWriterBusy()) return;
+			if (externalBackgroundOwned || SceneNodesWriterBusy()) return;
 			candidatesDiscovered = false;
 			DiscoverCandidates(activeActor, currentSceneName);
 		}

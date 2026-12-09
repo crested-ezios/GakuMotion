@@ -17,12 +17,18 @@ namespace StageInterop
 	}
 
 	// The caller holds the Motion state lock and runs on the Unity thread.
-	bool SyncBackgroundOwnership(GakuMotion::Core& core)
+	bool SyncBackgroundOwnership(GakuMotion::Core& core, bool requested)
 	{
-		const bool requested = OwnsPhotographyBackground();
 		const bool wasExternal = core.stageManager.ExternalBackgroundOwned();
-		if (requested && !wasExternal && StageLoader::orphanedStages.Pending())
-			return false;
+		if (requested)
+		{
+			const auto& activeName = SceneOwnerRuntime::cachedActiveScene;
+			const bool photography = g_activeSceneVerified && g_verifiedOwnerSceneName == "Photography" &&
+				g_sceneOwner.AllowedContext() == GakuMotion::injection::Context::Photography &&
+				(activeName == "Photography" || activeName.starts_with("env_3d_"));
+			if (!photography || core.injectionPolicy.Read().captureDepth != 0 ||
+				StageLoader::orphanedStages.Pending()) return false;
+		}
 		const bool ready = core.stageManager.SyncExternalBackgroundOwnership(requested);
 		if (wasExternal != core.stageManager.ExternalBackgroundOwned())
 			GakuMotion::host::Info("[GakuMotion][GakuStage] photography background %s",
@@ -37,20 +43,32 @@ namespace StageInterop
 		if (!ProtectionOnUnityThread() || !g_runtimeReady.load(std::memory_order_acquire)) return false;
 		try
 		{
-			RefreshProtectedContext();
 			auto& core = GakuMotion::Core::Instance();
 			std::lock_guard lock(core.stateMutex);
+			const bool requested = OwnsPhotographyBackground();
+			RefreshProtectedContext(requested && (!core.stageManager.ExternalBackgroundOwned() ||
+				core.stageManager.BackgroundBusyForHandoff()));
+			// A direct Stage mount can see the Photography scene active even when
+			// Motion cannot supply the legacy additive-background sample below.
+			if (!SyncBackgroundOwnership(core, requested)) return false;
 			const auto photo = StudioRuntime::Current();
-			const bool admitted = photo.allowed && photo.activeScene != photo.owner.sceneHandle &&
+			const bool backgroundActive = photo.activeScene != photo.owner.sceneHandle &&
 				photo.activeName.starts_with("env_3d_");
-			if (!admitted)
+			const bool photographyActive = photo.activeScene == photo.owner.sceneHandle &&
+				photo.activeName == "Photography";
+			if (photo.allowed && (backgroundActive || photographyActive))
+			{
+				output->hasMotion = core.player.clip.total_frames != 0;
+				output->playing = core.player.state == GakuMotion::PlaybackState::Playing;
+				output->trackCamera = core.camera.owned && core.camera.settings.mode == GakuMotion::CameraMode::Track;
+				output->playbackSeconds = core.player.currentTime;
+				output->sourceSeconds = core.player.MotionSourceTime();
+			}
+			if (!photo.allowed || !backgroundActive)
 			{
 				photographyOwner = {};
 				return true;
 			}
-			// Stage calls this before hiding the native background, regardless of
-			// the relative order of the plugins' frame callbacks.
-			if (!SyncBackgroundOwnership(core)) return false;
 			if (!photographyOwner.SameOwner(photo.owner))
 			{
 				photographyOwner = photo.owner;
@@ -60,13 +78,11 @@ namespace StageInterop
 			const auto& actors = core.sceneActorRegistry;
 			const auto* primary = actors.Find(core.player.controller.targetActor);
 			if (!primary && !actors.Entries().empty()) primary = &actors.Entries().front();
-			*output = {
-				photographySession, photo.owner.sceneHandle, photo.activeScene, true,
-				core.player.clip.total_frames != 0,
-				core.player.state == GakuMotion::PlaybackState::Playing,
-				core.camera.owned && core.camera.settings.mode == GakuMotion::CameraMode::Track,
-				core.player.currentTime, core.player.MotionSourceTime(), primary ? primary->actor : nullptr
-			};
+			output->session = photographySession;
+			output->ownerScene = photo.owner.sceneHandle;
+			output->backgroundScene = photo.activeScene;
+			output->photography = true;
+			output->primaryActor = primary ? primary->actor : nullptr;
 			return true;
 		}
 		catch (...)

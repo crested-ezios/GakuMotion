@@ -2693,6 +2693,7 @@ static void TestOrderedPlaybackCommands()
 #include "test_waist_support_core.hpp"
 #include "test_waist_support_integration.hpp"
 #include "test_scene_nodes.hpp"
+#include "test_stage_interop.hpp"
 
 static void TestInjectionRuntimeBoundary()
 {
@@ -3314,6 +3315,7 @@ int main(int argc, char** argv)
  TestControlV1();
  TestEnsembleSettings(repoRoot);
  TestStageStudioSettings(repoRoot);
+ StageInteropHarness::Test();
  TestEnsembleRuntime(repoRoot);
 #ifdef _WIN32
  TestBurstBridgeMultiClient();
