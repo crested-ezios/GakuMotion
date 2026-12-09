@@ -12,11 +12,11 @@
 | 舞台节点本地化搜索 | [feat/pr18-stage-node-function-search](https://github.com/crested-ezios/GakuMotion/tree/feat/pr18-stage-node-function-search) · [#24](https://github.com/crested-ezios/GakuMotion/pull/24) | [`da65b0128e6f5fb4ae282acdc941e9bf4f2f12fd`](https://github.com/crested-ezios/GakuMotion/commit/da65b0128e6f5fb4ae282acdc941e9bf4f2f12fd) | 前端 111/111，TypeScript、预览和生产构建通过。 [Actions](https://github.com/crested-ezios/GakuMotion/actions/runs/48234514331) |
 | 并发导入归属与草稿生命周期 | [fix/pr18-import-commit-attribution](https://github.com/crested-ezios/GakuMotion/tree/fix/pr18-import-commit-attribution) · [#23](https://github.com/crested-ezios/GakuMotion/pull/23) | [`3c0901e969b12538c23bdb3db11e9da945dcfc76`](https://github.com/crested-ezios/GakuMotion/commit/3c0901e969b12538c23bdb3db11e9da945dcfc76) | 前端 123/123、Web Bridge 486/486，TypeScript、预览和生产构建通过。 [Actions](https://github.com/crested-ezios/GakuMotion/actions/runs/48235038187) |
 
-五个合入提交的 GitHub Windows Actions 均成功，包含原生运行时与契约、NativeAOT、前端三个任务。最终 `dev` 也另跑了本机前端 123 项与 Web Bridge 486 项。候选的游戏内操作见[实机验收](live-acceptance-2026-12-09.md)，回归入口和运行环境见[验证与复现](verification.md)。最终累积的 `dev` 组合包尚未取得新的实机结果。
+五个合入提交的 GitHub Windows Actions 均成功，包含原生运行时与契约、NativeAOT、前端三个任务。收尾时的 `dev` 另跑了本机前端 123 项与 Web Bridge 486 项。随后含舞台背景交接的 `dev@15419a9` 组合包已通过四项实机复验和两项迟到回执补测。 [最新组合包复验](combined-acceptance-15419a9.md) · [独立候选实机](live-acceptance-2026-12-09.md) · [验证与复现](verification.md)
 
 ## 本地和远端分支
 
-- 远端与主工作区本地 `dev` 均为 `3c0901e969b12538c23bdb3db11e9da945dcfc76`，工作区干净。原 PR #18 作为出处保留，`main` 的本地与远端均为 `a1ca5b6`。
+- 五个主题合入时，远端与主工作区本地 `dev` 均为 `3c0901e969b12538c23bdb3db11e9da945dcfc76`。原 PR #18 作为出处保留，收尾时本地与远端 `main` 为 `a1ca5b6`。
 - 播放和导入沿用早先的已推送远端分支。播放从 `5f53150` 快进至 `defeba4`，运行时代码是 `02b1c4f`。导入以 `15db937` 为祖先，实机基线 `5e5f914`，保留两套桥接契约后同步到经复验的主题头 `07466499`。本地草稿 `4e386de` 与 `6fc217a` 的稳定 patch-id 相同，已包含在联合交付。
 - GKCLIP 和备用构建分支分别保留在 `7f850d5`、`1f2c247`。节点搜索发布 `d38c80b`。历史实机 worktree 的原测试提交、独立草稿和冻结 PR 引用均留存。
 - 盘点时，主工作区 `dev@9cec530`、`main@a1ca5b6`、原四主题 worktree，以及云端续接的九个候选或参考 checkout 无未提交修改。主工作区 `dev` 已从起点快进至最终合入点。原始主题、实机与历史 worktree 保留在自己经过验证的提交。
@@ -47,6 +47,6 @@
 
 ## 下一阶段验收顺序
 
-1. 优先在最终 `dev` 组合包复跑曲库导入、预览拖动、舞台搜索和 GKCLIP 局部覆盖。补测拖动挂起时失权、取消旧导入与晚到回执、实际可扫描到的其他舞台别名，以及用户需要的手腕外观。
+1. 四项组合包实机和两项迟到回执补测已完成。后续可针对其他实景舞台别名和手腕网格外观做独立验证。 [最新组合包复验](combined-acceptance-15419a9.md)
 2. 用 GakuAutoTools 比对新旧 GakuStage 背景所有权的首次交接、失败、卸载和离场恢复。若有可复现缺口，单独处理现有公共接口。摄影棚停止态 BGM 候选需从原声、导入音频、拍照暂停和离场恢复核验。
 3. 如重启模拟专项，先用合成夹具锁定基线，再选真实鞋底、地面、角色和镜头做同输入 A/B，记录 CPU p95/p99、编舞保真和恢复。缺失几何、载体坐标和标记优先级仍是根高方案的门槛。

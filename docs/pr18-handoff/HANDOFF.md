@@ -1,6 +1,6 @@
 # GakuMotion PR #18 云端 HANDOFF
 
-2026-12-09 更新。五个主题的分支、PR、合入 SHA 和回归证据见[第二阶段完成报告](closeout.md)。导入、拖动、舞台搜索和手腕读回见[实机验收](live-acceptance-2026-12-09.md)。接手整个专项时，以[功能台账](ledger.md)和[吸收策略](absorption-strategy.md)确定下一项，再按[第一阶段全量审计](commit-audit.md)追溯来源。
+2026-12-09 更新。最新 `dev@15419a9` 组合包已按 04→02→01→03 完成实机复验，包括取消导入和播放失权后的迟到回执。五个主题的分支、PR、合入 SHA 和回归证据见第二阶段完成报告。接手整个专项时，以功能台账及吸收策略选择下一项，再按冻结审计追溯来源。 [最新组合包复验](combined-acceptance-15419a9.md) · [第二阶段完成报告](closeout.md) · [功能台账](ledger.md) · [吸收策略](absorption-strategy.md) · [第一阶段全量审计](commit-audit.md)
 
 ## 冻结基线
 
@@ -16,6 +16,6 @@
 ## 接续工作
 
 1. 从[完成报告](closeout.md)核对当前 `dev` 与独立 PR，再从[台账](ledger.md)选择单项。有来源的候选以原始 SHA 或审计索引取证。
-2. 先在最终 `dev` 组合包复跑已交付功能，再验收新旧 GakuStage 的首次背景接管与失败回退。舞台包、Timeline 道具和渲染属于 GakuStage，Motion 提供既有摄影和时钟契约。灯光属于 GakuLTM，Live 播放接管维持跳过。
+2. 若推进跨插件专项，验收新旧 GakuStage 的首次背景接管与失败回退。舞台包、Timeline 道具和渲染属于 GakuStage，Motion 提供既有摄影和时钟契约。灯光属于 GakuLTM，Live 播放接管维持跳过。
 3. 音频只保留摄影棚停止态的可选原生 BGM 静音候选。原生模拟保留当前默认，同输入评测和网格、性能、恢复证据满足后再决策。
 4. [验证与复现](verification.md)区分云端、Windows 构建和本地游戏。实机复验使用 GakuAutoTools、真实 WebView2 与授权合成素材，部署前留备份，结束后核验恢复。

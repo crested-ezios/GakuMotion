@@ -1,6 +1,6 @@
 # PR #18 验证与复现
 
-结果区分源码证据、离线合成回归、Windows 产品构建、候选在游戏进程内加载和实机验收。 [合入后的回归结果](closeout.md) · [最新实机证据](live-acceptance-2026-12-09.md) · [九类工作台账](ledger.md)
+结果区分源码证据、离线合成回归、Windows 产品构建、候选在游戏进程内加载和实机验收。 [合入后的回归结果](closeout.md) · [最新组合包实机证据](combined-acceptance-15419a9.md) · [独立候选实机证据](live-acceptance-2026-12-09.md) · [九类工作台账](ledger.md)
 
 ## 按运行环境分工
 

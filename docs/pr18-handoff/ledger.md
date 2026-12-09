@@ -6,7 +6,7 @@
 
 | 状态 | 候选及来源 | 处置及验收边界 |
 | --- | --- | --- |
-| 已吸收 | 预览续播与拖动确认 `41154e8`、`2fd858a`（从第 7 类提取） | 已通过原生回执、真实 WebView2 前后跳、Home 回零与续播。使用同一主题交付 `5f53150`、`02b1c4f`、`defeba4`。旧宿主沿用兼容路径。拖动挂起期间离场失权保留实机补测。 [#22](https://github.com/crested-ezios/GakuMotion/pull/22) · `dc691c3` |
+| 已吸收 | 预览续播与拖动确认 `41154e8`、`2fd858a`（从第 7 类提取） | 已通过原生回执、真实 WebView2 前后跳、Home 回零与续播。使用同一主题交付 `5f53150`、`02b1c4f`、`defeba4`。旧宿主沿用兼容路径。组合包通过真实离场失权、控制原生回执迟到及回场新拖动。 [#22](https://github.com/crested-ezios/GakuMotion/pull/22) · `dc691c3` · [组合包](combined-acceptance-15419a9.md) |
 | 已吸收 | 舞台节点四语功能词搜索 `86e2fcd` | `d38c80b` 沿用 Motion 舞台页和现有节点扫描。实机四语命中方向光，其他功能别名已有模拟桥覆盖。外部舞台树、Timeline 折叠及移动子树保护归第 4 类。 [#24](https://github.com/crested-ezios/GakuMotion/pull/24) · `da65b01` |
 | 已有上游实现 | 同步编队、槽位、站位偏移与来源管理 `f6166c7`、`2915f59`、`5943edd`、`6ad9b13`、`1f1b37c`、`081af41`、`10c7ec7`、`74765be` | 继续使用 Motion 编队、actor epoch 与 Control v1。共用 transport 已有正式入口，保留演员、槽位和来源各自语义。 |
 | 待进一步研究 | 初始朝向、面向相机、站位随动与编队预设 `31deec6`、`d3a58fb`、`97b4238`、`52cfc76` | 现有每槽 yaw、动作来源与 Camera Authority 是前提。仅在跨动作的站位预设或相对朝向收益成立后拆独立候选。保留旧 fork 与整合版 `f5a0ef3` 中 yaw 断言的语义差异。 |
@@ -20,7 +20,7 @@
 | --- | --- | --- |
 | 已吸收 | `.gkclip` 局部骨骼覆盖 `395da3f` → `7f850d5` | 修正在实际运行入口合成局部四元数的次序。真实角色在同源帧的局部模式数值对理论小于 0.001°，世界模式的局部读回与原行为一致。 [#21](https://github.com/crested-ezios/GakuMotion/pull/21) · `d6cd7d9` |
 | 已吸收 | 备用 MSVC 含空格构建 `0268379` → `1f2c247` | 使用既有 `-PortableVisualStudio` 入口，修复含空格目录的 `/Fo` 并补备用链接器的 `shell32.lib`。验收范围为 Windows 构建与链接。 [#20](https://github.com/crested-ezios/GakuMotion/pull/20) · `a85e047` |
-| 已吸收 | 实际导入事务目录及草稿所有权 `e9d2af1`（从第 8 类提取） | `15db937` 的 NativeAOT 实际目录与 `4e386de` 的前端会话隔离由 `5e5f914` 联合交付。同名拒绝、竞争目录插入、选中/预览/封面归属及取消重开已在真实 WebView2 核对。旧回调精确迟到回归以合成夹具为准。 [#23](https://github.com/crested-ezios/GakuMotion/pull/23) · `3c0901e` |
+| 已吸收 | 实际导入事务目录及草稿所有权 `e9d2af1`（从第 8 类提取） | `15db937` 的 NativeAOT 实际目录与 `4e386de` 的前端会话隔离由 `5e5f914` 联合交付。同名拒绝、竞争目录插入、选中/预览/封面归属及取消重开已在真实 WebView2 核对。组合包实测取消后原样递送旧原生拒绝，新草稿保持且可提交。旧封面读取回调另有离线夹具覆盖。 [#23](https://github.com/crested-ezios/GakuMotion/pull/23) · `3c0901e` · [组合包](combined-acceptance-15419a9.md) |
 | 留在下游 | Live 取景和扫描耦合优化、Live 跟踪线程写盘 `79a578b`、`04ac691` | 取景与追踪均依赖 Live 接管。保留诊断限量及退场清理的测试方法。将来在 Motion 自有路径测得扫描或写盘问题再立独立修复。 |
 | 待进一步研究 | 反射初始化和异常日志 `a66cebc` | 先在上游捕获入口复现初始化停顿或异常丢失，再评估可单测的变动。 |
 
