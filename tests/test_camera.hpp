@@ -535,6 +535,28 @@ static void TestCameraController(const std::string& repoRoot)
 		      std::fabs(actual.position.z - placedHips.z) < 1e-4f,
 		      "followPlacementYaw rotates Follow mode offset basis around the actor");
 		anchored.Release();
+
+		static int stageCameraReads = 0;
+		stageCameraReads = 0;
+		anchored.fnRead = [](void*, void*, CameraFrame& out)
+		{
+			++stageCameraReads;
+			out = actual;
+			return true;
+		};
+		anchored.settings = CameraSettings{};
+		CameraStageAnchor stageAnchor{true, placementAnchor, Quaternion::Identity()};
+		const std::vector<void*> ensemble{actor, reinterpret_cast<void*>(0x5000)};
+		anchored.TickMulti(true, 0, .016f, ensemble, actor, 0, 0, &stageAnchor);
+		Check(anchored.owned && std::fabs(actual.position.z - (placementAnchor.z - 4.0f)) < 1e-4f,
+		      "VMD starts in the formation anchor's original orientation");
+		stageAnchor.rotation = Quaternion::FromEulerDegreesXYZ(0, 180.0f, 0);
+		anchored.TickMulti(true, 0, .016f, ensemble, actor, 0, 0, &stageAnchor);
+		Check(anchored.owned && stageCameraReads == 1 &&
+		      std::fabs(actual.position.z - (placementAnchor.z + 4.0f)) < 1e-4f &&
+		      std::fabs(Quaternion::Dot(actual.rotation, stageAnchor.rotation)) > .9999f,
+		      "VMD follows a finalized formation orientation without reacquiring the camera");
+		anchored.Release();
 	}
 
 	BeginTest("camera follow response / time / physical frame / lifecycle");

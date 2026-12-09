@@ -724,6 +724,7 @@ namespace GakuMotion
 			Vector3 actorOrigin = Vector3{sumOrigin.x * invPoseCount, sumOrigin.y * invPoseCount, sumOrigin.z * invPoseCount};
 			const Vector3 hips = Vector3{sumHips.x * invPoseCount, sumHips.y * invPoseCount, sumHips.z * invPoseCount};
 			Quaternion actorRotation = firstRotation;
+			bool hasStageRotation = false;
 			if (stageAnchor && stageAnchor->valid && CameraFinite(stageAnchor->origin))
 			{
 				actorOrigin = stageAnchor->origin;
@@ -731,6 +732,7 @@ namespace GakuMotion
 				if (std::isfinite(n2) && n2 > 1e-8f)
 				{
 					actorRotation = stageAnchor->rotation.Normalized();
+					hasStageRotation = true;
 				}
 			}
 			else if (anchorActor && fnAlive(anchorActor))
@@ -826,7 +828,9 @@ namespace GakuMotion
 				// translation must move the VMD path as well. Full hips following
 				// already includes that translation, so use the captured anchor
 				// in that mode to avoid applying placement twice.
-				TransformTrackFrame(frame, settings.followActor ? origin : actorOrigin, viewBasis);
+				// The formation can finish placing its anchor after the camera lease is acquired.
+				const Quaternion trackBasis = hasStageRotation ? placementYaw * actorRotation : viewBasis;
+				TransformTrackFrame(frame, settings.followActor ? origin : actorOrigin, trackBasis);
 			}
 			else if (settings.mode == CameraMode::Track)
 			{
