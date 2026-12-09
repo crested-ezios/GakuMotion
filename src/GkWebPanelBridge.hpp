@@ -323,6 +323,7 @@ namespace GakuMotion::webpanel
 		std::string lastPlayerLoadedKey_;
 		uint64_t lastPlayerLibRev_{0};
 		float lastPlayerTime_{0.0f};
+		uint64_t lastPublishedScrubCommitId_{0};
 		float lastPlayerDuration_{0.0f};
 		uint32_t lastPlayerTotalFrames_{0};
 		float lastPlayerFps_{0.0f};

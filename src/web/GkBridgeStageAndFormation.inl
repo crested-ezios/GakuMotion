@@ -40,7 +40,13 @@ namespace GakuMotion::webpanel
 		case GuiAction::Seek: core_.QueueSeek(static_cast<float>(seconds)); break;
 		case GuiAction::ScrubBegin: core_.QueueScrubBegin(static_cast<float>(seconds)); break;
 		case GuiAction::ScrubUpdate: core_.QueueScrubUpdate(static_cast<float>(seconds)); break;
-		case GuiAction::ScrubEnd: core_.QueueScrubEnd(static_cast<float>(seconds)); break;
+		case GuiAction::ScrubEnd:
+		{
+			const auto commitId = ++core_.lastQueuedScrubCommitId;
+			core_.QueueScrubEnd(static_cast<float>(seconds), commitId);
+			ForcePlayerEvent();
+			return CmdResult::Ok("{\"commitId\":" + std::to_string(commitId) + "}");
+		}
 		default: break;
 		}
 		ForcePlayerEvent();

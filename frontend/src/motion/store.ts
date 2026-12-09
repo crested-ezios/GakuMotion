@@ -438,7 +438,13 @@ export class MotionStore {
   }
 
   private onPlayerStateChanged(player: PlayerState): void {
-    this.set({ player })
+    const { scrub } = this.state
+    const applied = player.lastAppliedScrubCommitId
+    const frameSeconds = 1 / (player.fps > 0 ? player.fps : 30)
+    const reached = scrub.pending && (applied === undefined
+      ? Math.abs(player.time - scrub.value) <= frameSeconds
+      : applied === scrub.commitId)
+    this.set({ player, scrub: reached ? { active: false, value: 0 } : scrub })
     this.hooks.maybeAutoSubmitAfterStop()
   }
 

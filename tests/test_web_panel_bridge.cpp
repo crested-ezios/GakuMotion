@@ -333,6 +333,45 @@ static void TestTransportQueue()
 		f.FindCommand(Core::GuiAction::ScrubEnd), "scrub trio queued in order");
 }
 
+static void TestScrubCommitReceipt()
+{
+	BeginTest("scrub_commit_receipt");
+	Fixture f;
+	f.LoadSyntheticClip();
+	f.core.player.state = PlaybackState::Playing;
+	f.core.player.SyncClockState(0.5);
+	f.bridge->OnUiTick();
+
+	const auto first = f.ReqJson("player.scrubEnd", "{\"seconds\":1}");
+	const auto commitId = first.IntPath("result.commitId", 0);
+	Check(commitId > 0, "scrubEnd returns a receipt ID for the queued command");
+	f.bridge->OnUiTick();
+	Check(f.ReqJson("state.get").IntPath("result.player.lastAppliedScrubCommitId", -1) == 0,
+		"the forced pre-seek snapshot does not confirm a queued scrub");
+
+	f.core.ProcessPendingGuiCommands();
+	Check(f.core.player.currentTime == 1.f, "actor queue applies the committed position");
+	f.core.player.SyncClockState(1.05);
+	f.events.clear();
+	f.bridge->OnUiTick();
+	bool sawReceipt = false;
+	for (const auto& raw : f.events)
+	{
+		const auto event = ParseJson(raw);
+		if (event.StringPath("name", "") == "player.stateChanged")
+			sawReceipt = event.IntPath("payload.lastAppliedScrubCommitId", 0) == commitId &&
+				std::abs(event.FloatPath("payload.time", 0.f) - 1.05f) < 0.0001f;
+	}
+	Check(sawReceipt, "applied receipt bypasses playback throttling and carries the current position");
+
+	const auto stale = f.ReqJson("player.scrubEnd", "{\"seconds\":2}");
+	Check(stale.IntPath("result.commitId", 0) > commitId, "successive scrubs get distinct receipt IDs");
+	++f.core.loadedMotionGeneration;
+	f.core.ProcessPendingGuiCommands();
+	Check(f.ReqJson("state.get").IntPath("result.player.lastAppliedScrubCommitId", 0) == commitId,
+		"a stale motion generation does not confirm a discarded scrub");
+}
+
 static void TestPermissionGate()
 {
 	BeginTest("permission_gate");
@@ -2423,6 +2462,7 @@ int main()
 	TestHelloCapabilities();
 	TestStateSnapshot();
 	TestTransportQueue();
+	TestScrubCommitReceipt();
 	TestPermissionGate();
 	TestLibraryGuards();
 	TestCameraStage();

@@ -104,6 +104,7 @@ namespace GakuMotion
 				break;
 			case GuiAction::ScrubEnd:
 				player.EndScrub(cmd.value);
+				if (cmd.scrubCommitId != 0) lastAppliedScrubCommitId = cmd.scrubCommitId;
 				SyncFormationTracksToPlayer(true);
 				break;
 			case GuiAction::Refresh: BeginLibraryRefresh();
