@@ -104,6 +104,7 @@ namespace GakuMotion
 		float groundLift{0.0f};
 		float bindGroundLift{0.0f};
 		float calibratedRootHeight{0.0f};
+		std::vector<float> compensatedRootY;
 		bool clipGroundAnchored{false};
 		bool clipBindingDirty{false};
 		float lastGeometryProbeTime{-99.0f};
@@ -162,6 +163,7 @@ namespace GakuMotion
 			groundLift = 0.0f;
 			bindGroundLift = 0.0f;
 			calibratedRootHeight = 0.0f;
+			compensatedRootY.clear();
 			clipGroundAnchored = false;
 			clipBindingDirty = false;
 			lastGeometryProbeTime = -99.0f;
