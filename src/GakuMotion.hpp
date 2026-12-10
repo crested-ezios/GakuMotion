@@ -70,6 +70,8 @@ namespace GakuMotion
 		StageFormation formation;
 		std::unordered_map<uint64_t, std::unique_ptr<MotionPlayer>> formationTracks;
 		std::unordered_map<uint64_t, ActorCustomization> actorCustomizations;
+		std::unordered_map<uint64_t, std::shared_ptr<const RestPoseBaseline>> actorRestBaselines;
+		std::unordered_map<uint64_t, int> slotProbeMissStreak;
 		FacialWeights defaultFacialWeights;
 		std::map<std::string, FacialWeights> facialWeightsByCharacter;
 		FacialWeights lastSyncedPlayerFacialWeights;

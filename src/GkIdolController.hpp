@@ -21,6 +21,7 @@
 #include <cmath>
 #include <functional>
 #include <atomic>
+#include <memory>
 
 namespace GakuMotion
 {
@@ -29,6 +30,7 @@ namespace GakuMotion
 	public:
 		std::unordered_map<void*, IdolBoneBinding> bindings;
 		IdolBoneBinding currentBinding;
+		std::shared_ptr<const RestPoseBaseline> restBaseline;
 
 		// Records only completed original-pose Foot writes. A consumer clears the
 		// actor/mask before Tick and must not infer freshness from clip time alone.

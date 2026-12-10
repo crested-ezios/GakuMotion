@@ -506,6 +506,11 @@ namespace GakuMotion
 
 		void Resume()
 		{
+			if (state == PlaybackState::Preview)
+			{
+				Play();
+				return;
+			}
 			if (state != PlaybackState::Paused || (fnCanPlay && !fnCanPlay())) return;
 			state = PlaybackState::Playing;
 			engineClock_.Resume();

@@ -116,6 +116,7 @@ namespace GakuMotion
 		sceneActorRegistry.Publish(observations);
 		sceneActors.clear();
 		for (const auto& item : sceneActorRegistry.Entries()) sceneActors.push_back(item.actor);
+		PruneActorStateCaches();
 		const auto* selectedAfterPublish = oldTarget ? sceneActorRegistry.Find(oldTarget) : nullptr;
 		const bool targetLostInRegistry = oldTarget && (!selectedAfterPublish || selectedAfterPublish->token != oldToken);
 		SyncFormationWithRoster();

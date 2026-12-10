@@ -123,8 +123,11 @@ namespace GakuMotion
 		// calling RestoreMute/Rebind on its destroyed Unity objects.
 		camera.Release(false);
 		player.AbandonScene();
+		player.controller.restBaseline.reset();
 		StopAndReleaseFormationTracks(true);
 		actorCustomizations.clear();
+		actorRestBaselines.clear();
+		slotProbeMissStreak.clear();
 		formationAnchorActor = nullptr;
 		formationAnchorCaptured = false;
 		formationAnchorPos = {};
@@ -165,6 +168,9 @@ namespace GakuMotion
 		captureSuspended = false;
 		camera.ReleaseIfOwned();
 		player.AbandonScene();
+		player.controller.restBaseline.reset();
+		actorRestBaselines.clear();
+		slotProbeMissStreak.clear();
 		ResetSoleObservation();
 		sceneActors.clear();
 		sceneActorRegistry.Clear();

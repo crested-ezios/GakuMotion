@@ -90,6 +90,7 @@ namespace GakuMotion
 				}
 				actorController.SetInitialPositionOffset(slot.offset);
 				actorController.SetPlacementYawDegrees(slot.yawDegrees);
+				ApplyActorRestBaseline(slot.actorToken, slot.actorInstanceId, actorController, actor);
 				if (const auto custIt = actorCustomizations.find(slot.actorToken); custIt != actorCustomizations.end())
 				{
 					actorController.facialWeights = custIt->second.facialWeights;
@@ -97,6 +98,7 @@ namespace GakuMotion
 				}
 				actorPlayer->SampleAtPerformanceTime(player.currentTime, player.state, player.scrubbing,
 				                                     actor, animator, playableDirector);
+				CaptureActorRestBaseline(slot.actorToken, slot.actorInstanceId, actorController, actor);
 				if (player.state != PlaybackState::Stopped)
 				{
 					formationFrameWrittenActors.insert(actor);
@@ -216,8 +218,20 @@ namespace GakuMotion
 		}
 
 		player.controller.ClearReferenceAnchor();
+		if (const auto* entry = sceneActorRegistry.Find(actor))
+		{
+			ApplyActorRestBaseline(entry->token, entry->instanceId, player.controller, actor);
+		}
+		else
+		{
+			player.controller.restBaseline.reset();
+		}
 		const auto priorFootPoseSerial = player.controller.footPoseWriteStamp.serial;
 		player.Tick(deltaTime, actor, animator, playableDirector, advanceClock);
+		if (const auto* entry = sceneActorRegistry.Find(actor))
+		{
+			CaptureActorRestBaseline(entry->token, entry->instanceId, player.controller, actor);
+		}
 		ObserveSoles(actor); // Read-only Unity queries, on the same main-thread frame.
 		if (experimentalSoleIk.enabled) ApplyExperimentalSoleIk(actor, priorFootPoseSerial);
 		else ApplyExperimentalSolePitch(actor); // Opt-in demo, separate from #078 evidence.

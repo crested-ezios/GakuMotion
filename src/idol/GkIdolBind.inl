@@ -312,6 +312,30 @@ namespace GakuMotion
 
 		b.boundBoneCount = boundCount;
 
+		if (restBaseline && restBaseline->actor == actor && restBaseline->rootTransform == b.rootTransform &&
+			restBaseline->boundBoneCount > 0)
+		{
+			b.restRootPos = restBaseline->restRootPos;
+			b.placementRestRootLocal = restBaseline->placementRestRootLocal;
+			b.placementRestRootCaptured = restBaseline->placementRestRootCaptured;
+			b.groundLift = restBaseline->groundLift;
+			for (size_t i = 0; i < b.boneHids.size(); ++i)
+			{
+				const uint16_t hid = b.boneHids[i];
+				for (size_t k = 0; k < restBaseline->boneHids.size(); ++k)
+				{
+					if (restBaseline->boneHids[k] == hid)
+					{
+						if (k < restBaseline->restRotations.size() && i < b.restRotations.size())
+							b.restRotations[i] = restBaseline->restRotations[k];
+						if (k < restBaseline->restLocals.size() && i < b.restLocals.size())
+							b.restLocals[i] = restBaseline->restLocals[k];
+						break;
+					}
+				}
+			}
+		}
+
 		b.bindGroundLift = b.groundLift;
 		UpdateClipGroundAnchor(b, clip);
 

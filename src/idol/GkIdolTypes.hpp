@@ -194,4 +194,22 @@ namespace GakuMotion
 			upperChestInClip = false;
 		}
 	};
+
+	// Clean pre-injection rest-pose snapshot retained per live scene actor so
+	// temporary track retirement or solo/formation handoffs never recapture an
+	// already-offset Hips/bone pose.
+	struct RestPoseBaseline
+	{
+		void* actor{nullptr};
+		int32_t instanceId{0};
+		void* rootTransform{nullptr};
+		Vector3 restRootPos{0.0f, 0.0f, 0.0f};
+		Quaternion placementRestRootLocal{0.0f, 0.0f, 0.0f, 1.0f};
+		bool placementRestRootCaptured{false};
+		float groundLift{0.0f};
+		size_t boundBoneCount{0};
+		std::vector<uint16_t> boneHids;
+		std::vector<Quaternion> restRotations;
+		std::vector<Quaternion> restLocals;
+	};
 } // namespace GakuMotion

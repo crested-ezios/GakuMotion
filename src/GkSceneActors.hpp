@@ -96,6 +96,12 @@ namespace GakuMotion
 			for (const auto& item : entries_) if (item.actor == actor) return &item;
 			return nullptr;
 		}
+		const SceneActorEntry* FindByToken(uint64_t token) const
+		{
+			if (!token) return nullptr;
+			for (const auto& item : entries_) if (item.token == token) return &item;
+			return nullptr;
+		}
 		void* Resolve(uint64_t token, uint64_t epoch) const
 		{
 			if (epoch != epoch_) return nullptr;

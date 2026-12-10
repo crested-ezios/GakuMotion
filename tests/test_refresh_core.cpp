@@ -1417,6 +1417,19 @@ static void TestScrubCommandPipeline(const std::string& repoRoot)
 	}
 
 	core.player.Stop();
+
+	// Preview 状态下拖动并调用 Resume（兼容旧版前端/外部调用）应直接从当前预览位置开始播放
+	core.player.state = PlaybackState::Preview;
+	core.player.BeginScrub(6.5f);
+	core.player.EndScrub(6.5f);
+	g_playCalls = 0;
+	g_seekCalls = 0;
+	core.QueueResume();
+	core.ProcessPendingGuiCommands();
+	Check(core.player.state == PlaybackState::Playing && std::fabs(core.player.currentTime - 6.5f) < 1e-3f &&
+	      g_playCalls == 1, "Preview 状态下 Resume 转调 Play 并保持当前预览进度播放");
+
+	core.player.Stop();
 	fs::remove_all(root);
 }
 
