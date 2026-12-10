@@ -1,3 +1,5 @@
+**简体中文** | [English](README.en.md) | [日本語](README.ja.md)
+
 # GakuMotion 文档
 
 首次使用从安装与使用指南开始。

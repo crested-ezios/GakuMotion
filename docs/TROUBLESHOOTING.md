@@ -1,3 +1,5 @@
+**简体中文** | [English](TROUBLESHOOTING.en.md) | [日本語](TROUBLESHOOTING.ja.md)
+
 # 故障排查
 
 遇到问题时，建议先厘清故障发生的具体阶段：插件宿主加载、场景与状态准入、资产导入还是动作/运镜播放。GakuLoader 宿主日志与游戏内面板状态可以明确区分这些环节。

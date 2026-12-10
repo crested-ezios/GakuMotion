@@ -6,6 +6,7 @@
 <p>A Native Performance Extension for Gakumas</p>
 </div>
 
+<p align="center"><b>简体中文</b> | <a href="README.en.md">English</a> | <a href="README.ja.md">日本語</a></p>
 
 GakuMotion 是运行在 GakuLoader 插件宿主之上的游戏原生演出扩展。
 
