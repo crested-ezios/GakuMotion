@@ -342,7 +342,7 @@
 		hooks.captureScreenshot = WebPanelCaptureScreenshot;
 		hooks.getAudioEffectsState = WebPanelGetAudioEffectsState;
 		hooks.setAudioEffectPreset = WebPanelSetAudioEffectPreset;
-		hooks.pluginVersion = "0.2.0-beta.1";
+		hooks.pluginVersion = "0.2.0-rc.4";
 		return hooks;
 	}
 
