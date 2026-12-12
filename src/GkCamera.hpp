@@ -3,6 +3,8 @@
 #include "GkMotionData.hpp"
 #include "GkRestoreChecks.hpp"
 #include <array>
+#include <atomic>
+#include <cstdint>
 #include <mutex>
 
 namespace GakuMotion
@@ -994,4 +996,48 @@ namespace GakuMotion
 		mutable std::mutex snapshotMutex_;
 		Snapshot snapshot_;
 	};
+
+	inline constexpr char kCameraHandoffService[] = "gakumotion.camera-handoff";
+	inline constexpr uint32_t kCameraHandoffVersion = 1u;
+
+	struct CameraHandoffServiceV1
+	{
+		uint32_t abiVersion;
+		uint32_t structSize;
+		uint32_t (*request)(uint32_t value);
+		uint32_t (*isReleased)();
+	};
+
+	namespace StageCameraHandoff
+	{
+		inline std::atomic_bool requested{false};
+		inline std::atomic_bool released{false};
+
+		inline uint32_t Request(uint32_t value) noexcept
+		{
+			if (value == 0)
+			{
+				requested.store(false, std::memory_order_release);
+				released.store(false, std::memory_order_release);
+				return 1u;
+			}
+			const bool prev = requested.exchange(true, std::memory_order_acq_rel);
+			if (!prev) released.store(false, std::memory_order_release);
+			return 1u;
+		}
+
+		inline uint32_t IsReleased() noexcept
+		{
+			return (requested.load(std::memory_order_acquire) &&
+				released.load(std::memory_order_acquire)) ? 1u : 0u;
+		}
+
+		inline bool Requested() noexcept { return requested.load(std::memory_order_acquire); }
+
+		inline void ClearRequest() noexcept
+		{
+			requested.store(false, std::memory_order_release);
+			released.store(false, std::memory_order_release);
+		}
+	}
 } // namespace GakuMotion

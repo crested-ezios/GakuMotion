@@ -17,6 +17,33 @@ namespace StageInterop
 	}
 
 	// The caller holds the Motion state lock and runs on the Unity thread.
+	inline void SyncCameraHandoff(GakuMotion::Core& core)
+	{
+		if (!GakuMotion::StageCameraHandoff::Requested() ||
+			GakuMotion::StageCameraHandoff::IsReleased())
+			return;
+		const bool wasOwned = core.camera.owned;
+		const bool wasEnabled = core.camera.settings.enabled;
+		if (core.camera.settings.enabled)
+		{
+			auto next = core.camera.settings;
+			next.enabled = false;
+			core.ApplyCameraSettings(next, false);
+		}
+		else if (core.camera.owned || core.camera.captureRestorePending)
+		{
+			core.camera.Release(true);
+		}
+		const bool ready = !core.camera.settings.enabled && !core.camera.owned && !core.camera.captureRestorePending;
+		if (ready)
+		{
+			GakuMotion::StageCameraHandoff::released.store(true, std::memory_order_release);
+			GakuMotion::host::Info("[GakuMotion][CameraHandoff] requested=1 owned_before=%d enabled_before=%d released=1",
+				wasOwned ? 1 : 0, wasEnabled ? 1 : 0);
+		}
+	}
+
+	// The caller holds the Motion state lock and runs on the Unity thread.
 	bool SyncBackgroundOwnership(GakuMotion::Core& core, bool requested)
 	{
 		const bool wasExternal = core.stageManager.ExternalBackgroundOwned();
@@ -45,6 +72,7 @@ namespace StageInterop
 		{
 			auto& core = GakuMotion::Core::Instance();
 			std::lock_guard lock(core.stateMutex);
+			SyncCameraHandoff(core);
 			const bool requested = OwnsPhotographyBackground();
 			RefreshProtectedContext(requested && (!core.stageManager.ExternalBackgroundOwned() ||
 				core.stageManager.BackgroundBusyForHandoff()));
@@ -97,6 +125,14 @@ namespace StageInterop
 		const GakuStageMotionInputV1 service{
 			kGakuStageMotionInputVersion, sizeof(GakuStageMotionInputV1), ReadMotionInput
 		};
-		return host.registerService(host.hostContext, kGakuStageMotionInputService, sizeof(service), &service);
+		const auto inputStatus = host.registerService(
+			host.hostContext, kGakuStageMotionInputService, sizeof(service), &service);
+		if (inputStatus != GAKU_OK) return inputStatus;
+		const GakuMotion::CameraHandoffServiceV1 cameraHandoff{
+			GakuMotion::kCameraHandoffVersion, sizeof(GakuMotion::CameraHandoffServiceV1),
+			GakuMotion::StageCameraHandoff::Request, GakuMotion::StageCameraHandoff::IsReleased
+		};
+		return host.registerService(
+			host.hostContext, GakuMotion::kCameraHandoffService, sizeof(cameraHandoff), &cameraHandoff);
 	}
 }

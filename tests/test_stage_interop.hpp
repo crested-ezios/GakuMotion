@@ -62,9 +62,48 @@ namespace StageInteropHarness
 			sample.ownerScene == 17 && sample.backgroundScene == 18 && sample.playing,
 			"an active additive background still publishes the legacy scene and transport sample");
 
+		// Camera handoff service contract ("gakumotion.camera-handoff")
+		auto& core = GakuMotion::Core::Instance();
+		const auto savedCamera = core.camera.settings;
+		const bool savedOwned = core.camera.owned;
+		const bool savedCapturePending = core.camera.captureRestorePending;
+		auto vmdSettings = savedCamera;
+		vmdSettings.enabled = true;
+		vmdSettings.mode = GakuMotion::CameraMode::Track;
+		core.ApplyCameraSettings(vmdSettings, false);
+		core.camera.owned = true;
+		core.camera.captureRestorePending = false;
+		Check(StageInterop::ReadMotionInput(&sample) && sample.trackCamera,
+			"trackCamera is reported when VMD camera owns the output");
+
+		Check(GakuMotion::StageCameraHandoff::Request(1) == 1u &&
+			GakuMotion::StageCameraHandoff::Requested() && !GakuMotion::StageCameraHandoff::IsReleased(),
+			"request(1) marks handoff pending until the main-thread sync releases the camera");
+		StageInterop::SyncCameraHandoff(core);
+		Check(GakuMotion::StageCameraHandoff::IsReleased() == 1u &&
+			!core.camera.settings.enabled && !core.camera.owned,
+			"SyncCameraHandoff releases Motion camera and confirms release");
+		Check(StageInterop::ReadMotionInput(&sample) && !sample.trackCamera,
+			"trackCamera clears after camera handoff completes");
+
+		// Re-enabling Motion camera clears any prior Stage handoff latch.
+		core.ApplyCameraSettings(vmdSettings, false);
+		Check(!GakuMotion::StageCameraHandoff::Requested() && !GakuMotion::StageCameraHandoff::IsReleased(),
+			"re-enabling Motion camera clears pending Stage camera handoff");
+		GakuMotion::StageCameraHandoff::Request(1);
+		StageInterop::SyncCameraHandoff(core);
+		Check(GakuMotion::StageCameraHandoff::Request(0) == 1u &&
+			!GakuMotion::StageCameraHandoff::Requested() && !GakuMotion::StageCameraHandoff::IsReleased(),
+			"request(0) resets camera handoff state");
+
+		core.camera.settings = savedCamera;
+		core.camera.owned = savedOwned;
+		core.camera.captureRestorePending = savedCapturePending;
 		player.state = savedState;
 		player.currentTime = savedTime;
 		player.clip.total_frames = savedFrames;
 		player.timing.motion = savedTiming;
+		SceneOwnerRuntime::cachedActiveScene = "Photography";
+		activeScene = 17;
 	}
 }

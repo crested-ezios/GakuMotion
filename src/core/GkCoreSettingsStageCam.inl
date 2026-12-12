@@ -6,6 +6,7 @@ namespace GakuMotion
 		const auto prevMode = camera.settings.mode;
 		const auto prevBehavior = camera.settings.followBehavior;
 		const bool prevEnabled = camera.settings.enabled;
+		if (!prevEnabled && settings.enabled) StageCameraHandoff::ClearRequest();
 		camera.settings = settings;
 		if (!camera.settings.enabled) camera.Release();
 		camera.Publish();

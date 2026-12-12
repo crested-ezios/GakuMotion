@@ -899,6 +899,7 @@ void MotionTick(void*, float)
 			phase = "refresh-context";
 			auto& core = GakuMotion::Core::Instance();
 			std::lock_guard<std::recursive_mutex> lock(core.stateMutex);
+			StageInterop::SyncCameraHandoff(core);
 			const bool requested = StageInterop::OwnsPhotographyBackground();
 			const bool ownershipChanged = requested != core.stageManager.ExternalBackgroundOwned();
 			RefreshProtectedContext(ownershipChanged && requested);
