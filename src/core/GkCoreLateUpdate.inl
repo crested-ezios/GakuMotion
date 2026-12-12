@@ -27,10 +27,17 @@ namespace GakuMotion
 
 		if (!InjectionAllowed())
 		{
+			if (experimentalSoleIk.enabled) ClearSoleIk();
 			config.ClearCommands();
 			return;
 		}
-		if (player.state != PlaybackState::Stopped && !PrepareInjection()) return;
+		if (player.state != PlaybackState::Stopped && !PrepareInjection())
+		{
+			if (experimentalSoleIk.enabled) ClearSoleIk();
+			return;
+		}
+
+		if (experimentalSoleIk.enabled && !SoleIkReady()) ClearSoleIk();
 
 		// 2. 骨骼覆盖集合始终指向最新合成结果，并刷新主锚点世界姿态
 		RefreshFormationAnchorPose();
@@ -83,6 +90,7 @@ namespace GakuMotion
 				}
 				actorController.SetInitialPositionOffset(slot.offset);
 				actorController.SetPlacementYawDegrees(slot.yawDegrees);
+				ApplyActorRestBaseline(slot.actorToken, slot.actorInstanceId, actorController, actor);
 				if (const auto custIt = actorCustomizations.find(slot.actorToken); custIt != actorCustomizations.end())
 				{
 					actorController.facialWeights = custIt->second.facialWeights;
@@ -90,6 +98,7 @@ namespace GakuMotion
 				}
 				actorPlayer->SampleAtPerformanceTime(player.currentTime, player.state, player.scrubbing,
 				                                     actor, animator, playableDirector);
+				CaptureActorRestBaseline(slot.actorToken, slot.actorInstanceId, actorController, actor);
 				if (player.state != PlaybackState::Stopped)
 				{
 					formationFrameWrittenActors.insert(actor);
@@ -174,26 +183,58 @@ namespace GakuMotion
 					camera.LoadTrack(player.currentMotionDir, player.clip);
 					player.cameraSourceDuration = camera.track.frames.empty() ? 0.0f :
 						static_cast<float>(camera.track.frames.size()) / camera.track.fps;
-					void* anchorPtr = formationAnchorActor ? formationAnchorActor
-						                                   : (!allActiveActors.empty() ? allActiveActors.front() : actor);
-					const auto* anchorPlayer = PlayerForActor(anchorPtr);
-					const float placementYawDegrees = anchorPlayer ? anchorPlayer->controller.placementYawDegrees
-					                                               : player.controller.placementYawDegrees;
+					void* slot0Actor = (!formation.slots.empty() && formation.slots[0].occupied && formation.slots[0].actorToken != 0)
+						? sceneActorRegistry.Resolve(formation.slots[0].actorToken, formation.actorEpoch)
+						: nullptr;
+					void* anchorPtr = (slot0Actor && (!player.controller.fnCanDriveActor || player.controller.fnCanDriveActor(slot0Actor)))
+						? slot0Actor
+						: (formationAnchorActor ? formationAnchorActor
+						                        : (!allActiveActors.empty() ? allActiveActors.front() : actor));
+					CameraStageAnchor stageAnchor{};
+					float placementYawDegrees = player.controller.placementYawDegrees;
+					if (formationAnchorCaptured)
+					{
+						// Keep VMD camera rigidly bound to the formation stage origin,
+						// independent of individual slot offsets or placement yaw.
+						stageAnchor.valid = true;
+						stageAnchor.origin = formationAnchorPos;
+						stageAnchor.rotation = formationAnchorRot;
+						placementYawDegrees = 0.0f;
+					}
+					else if (const auto* anchorPlayer = PlayerForActor(anchorPtr))
+					{
+						placementYawDegrees = anchorPlayer->controller.placementYawDegrees;
+					}
 					camera.TickMulti(
 						player.state == PlaybackState::Playing || player.state == PlaybackState::Paused ||
 						player.state == PlaybackState::Preview,
 						player.CameraSourceTime(),
 						cameraDeltaTime >= 0.0f ? cameraDeltaTime : deltaTime,
-						camTargets, anchorPtr, physicalFrame, placementYawDegrees);
+						camTargets, anchorPtr, physicalFrame, placementYawDegrees,
+						stageAnchor.valid ? &stageAnchor : nullptr);
 				}
 			}
 			return;
 		}
 
 		player.controller.ClearReferenceAnchor();
+		if (const auto* entry = sceneActorRegistry.Find(actor))
+		{
+			ApplyActorRestBaseline(entry->token, entry->instanceId, player.controller, actor);
+		}
+		else
+		{
+			player.controller.restBaseline.reset();
+		}
+		const auto priorFootPoseSerial = player.controller.footPoseWriteStamp.serial;
 		player.Tick(deltaTime, actor, animator, playableDirector, advanceClock);
+		if (const auto* entry = sceneActorRegistry.Find(actor))
+		{
+			CaptureActorRestBaseline(entry->token, entry->instanceId, player.controller, actor);
+		}
 		ObserveSoles(actor); // Read-only Unity queries, on the same main-thread frame.
-		ApplyExperimentalSolePitch(actor); // Opt-in demo, separate from #078 evidence.
+		if (experimentalSoleIk.enabled) ApplyExperimentalSoleIk(actor, priorFootPoseSerial);
+		else ApplyExperimentalSolePitch(actor); // Opt-in demo, separate from #078 evidence.
 		WriteRequestedSolePitchSnapshot(actor);
 		if (advanceClock && player.finished)
 		{

@@ -121,6 +121,29 @@ internal static unsafe class Program
                 Pose(File.ReadAllBytes(Path.Combine(song, "camera.gkcamera")), 30, -2, 3, 11);
                 Clean(song);
             });
+            Case("groove-rotated body registration passes and preserves ground-relative camera Y", () =>
+            {
+                string song = Song();
+                string source = GrooveRotatedBodyVmd(30, centerY0: -2.0f);
+                Result bodyRes = Call(JsonSerializer.Serialize(new Dictionary<string, object>
+                {
+                    ["motion_vmd"] = source,
+                    ["motions_root"] = _root,
+                    ["title"] = "groove-reg-" + Guid.NewGuid().ToString("N")[..6],
+                    ["camera_vmd"] = Vmd(30),
+                    ["camera_root_registration"] = "required"
+                }), body: true);
+                Require(bodyRes.Ok, bodyRes.Error);
+                string importedDir = Directory.GetDirectories(_root, "groove-reg-*")[0];
+                string infoJson = File.ReadAllText(Path.Combine(importedDir, "info.json"));
+                Require(infoJson.Contains("\"root_trajectory\""), "groove-rotated body should pass root_trajectory registration");
+                byte[] camBytes = File.ReadAllBytes(Path.Combine(importedDir, "camera.gkcamera"));
+                // At default 0.080 scale: VMD frame 0 target=(1,2,3), dist=-10 -> cam.y = 2*0.080 = 0.160 (ground-relative, NOT shifted by centerY0=-2.0)
+                Near(0.16, Float(camBytes, 20 + 4), "frame 0 camera Y must remain ground-relative");
+                byte[] clipBytes = File.ReadAllBytes(Path.Combine(importedDir, "motion.gkclip"));
+                Near(0.080, Float(clipBytes, 28), "gkclip root_scale must default to 0.080");
+                Clean(importedDir);
+            });
             Case("required registration failure preserves old camera and cleans staging", () =>
             {
                 string song = Song();
@@ -293,6 +316,35 @@ internal static unsafe class Program
                 writer.Write((byte)0);
             }
         writer.Write(0u); writer.Write(0u); writer.Write(0u);
+        return path;
+    }
+
+    private static string GrooveRotatedBodyVmd(uint lastFrame, float centerY0)
+    {
+        string path = Path.Combine(_root, "groove-body-" + Guid.NewGuid().ToString("N") + ".vmd");
+        using var stream = File.Create(path);
+        using var writer = new BinaryWriter(stream);
+        byte[] header = new byte[30];
+        Encoding.ASCII.GetBytes("Vocaloid Motion Data 0002", header);
+        writer.Write(header);
+        writer.Write(new byte[20]);
+        writer.Write(4u); // Center(0), Center(lastFrame), Groove(0), Groove(lastFrame)
+        void WriteBone(string boneName, uint frame, float py, float rz, float rw)
+        {
+            byte[] name = new byte[15];
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+            Encoding.GetEncoding(932).GetBytes(boneName, 0, boneName.Length, name, 0);
+            writer.Write(name);
+            writer.Write(frame);
+            writer.Write(0f); writer.Write(py); writer.Write(0f);
+            writer.Write(0f); writer.Write(0f); writer.Write(rz); writer.Write(rw);
+            for (int i = 0; i < 64; i++) writer.Write((byte)(i % 4 == 0 ? 20 : i % 4 == 1 ? 20 : i % 4 == 2 ? 107 : 107));
+        }
+        WriteBone("センター", 0, centerY0, 0f, 1f);
+        WriteBone("センター", lastFrame, centerY0 + 1.0f, 0f, 1f);
+        WriteBone("グルーブ", 0, 0f, 0f, 1f);
+        WriteBone("グルーブ", lastFrame, 0f, 0.25881904f, 0.9659258f); // 30 deg Z rotation
+        writer.Write(0u); writer.Write(0u); writer.Write(0u); writer.Write(0u); writer.Write(0u);
         return path;
     }
 

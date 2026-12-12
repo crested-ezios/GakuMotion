@@ -11,13 +11,14 @@ import wordmarkDark from '../../assets/gakumotion-wordmark-dark.svg'
 import wordmarkLight from '../../assets/gakumotion-wordmark-light.svg'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
-import { motionStore, useMotionStore, type MotionPage } from '../store'
+import { t, type I18nKey } from '../i18n'
+import { motionStore, useMotionLanguage, useMotionStore, type MotionPage } from '../store'
 
-const PRIMARY_NAV: Array<{ page: MotionPage; label: string; icon: RemixiconComponentType }> = [
-  { page: 'library', label: '曲库', icon: RiPlayList2Fill },
-  { page: 'motion', label: '动作', icon: RiMusic2Fill },
-  { page: 'camera', label: '镜头', icon: RiCameraFill },
-  { page: 'stage', label: '舞台', icon: RiSparkling2Fill },
+const PRIMARY_NAV: Array<{ page: MotionPage; labelKey: I18nKey; icon: RemixiconComponentType }> = [
+  { page: 'library', labelKey: 'nav.library', icon: RiPlayList2Fill },
+  { page: 'motion', labelKey: 'nav.motion', icon: RiMusic2Fill },
+  { page: 'camera', labelKey: 'nav.camera', icon: RiCameraFill },
+  { page: 'stage', labelKey: 'nav.stage', icon: RiSparkling2Fill },
 ]
 
 export function MotionSidebar() {
@@ -25,6 +26,7 @@ export function MotionSidebar() {
   const developerMode = useMotionStore((state) => state.developerMode)
   const libraryCount = useMotionStore((state) => state.library.entries.length)
   const theme = useMotionStore((state) => state.appearance?.theme ?? 0)
+  const lang = useMotionLanguage()
   const isLightTheme = theme === 2 || theme === 3
 
   const renderItem = (page: MotionPage, label: string, Icon: RemixiconComponentType, badgeText?: string) => {
@@ -69,7 +71,7 @@ export function MotionSidebar() {
   return (
     <nav
       className="flex w-[212px] shrink-0 flex-col bg-sidebar px-3 py-3"
-      aria-label="主导航"
+      aria-label={t(lang, 'nav.mainAria')}
       data-testid="motion-sidebar"
     >
       {/* Brand header — original ImGui Light / Dark wordmark */}
@@ -84,13 +86,13 @@ export function MotionSidebar() {
 
       {/* Music & Stage workspace */}
       <div className="px-2.5 pb-1.5 text-xs font-medium tracking-wider text-muted-foreground/80">
-        演出工作区
+        {t(lang, 'nav.workspace')}
       </div>
       <div className="flex flex-col gap-1">
         {PRIMARY_NAV.map((item) =>
           renderItem(
             item.page,
-            item.label,
+            t(lang, item.labelKey),
             item.icon,
             item.page === 'library' && libraryCount > 0 ? String(libraryCount) : undefined,
           ),
@@ -99,8 +101,8 @@ export function MotionSidebar() {
 
       {/* System & developer bottom rail */}
       <div className="mt-auto space-y-1 pt-2">
-        {renderItem('settings', '设置', RiSettings3Fill)}
-        {developerMode && renderItem('developer', '[开发]', RiFlaskFill)}
+        {renderItem('settings', t(lang, 'nav.settings'), RiSettings3Fill)}
+        {developerMode && renderItem('developer', t(lang, 'nav.developer'), RiFlaskFill)}
       </div>
     </nav>
   )

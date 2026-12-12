@@ -1,11 +1,13 @@
-void MotionActorTick(void*, void* activeActor, float deltaTime)
+static void MotionActorTickImpl(void* activeActor, float deltaTime, const char*& phase)
 {
+	phase = "ensure-ready";
 	if (!EnsureRuntimeReadyForActor(activeActor, MotionRuntimeReady)) return;
 	if (activeActor) ActorGroundShadow::BindUnityThread();
 	ResolveDeferredManagedTypes();
 	StageLoader::ResolveDeferredTypeObjects();
 	auto& core = GakuMotion::Core::Instance();
 	std::lock_guard<std::recursive_mutex> stateLock(core.stateMutex);
+	phase = "refresh-context";
 	RefreshProtectedContext();
 	auto& player = core.player;
 	if (activeActor && !g_bodyShadowProbeAttempted)
@@ -48,6 +50,9 @@ void MotionActorTick(void*, void* activeActor, float deltaTime)
 	// alone is safe without a dancer; transport commands wait for a valid actor.
 	if (!activeActor)
 	{
+#ifdef GKMOTION_ENABLE_SLEEVE_VOLUME_TRIAL
+		SleeveVolumeTrial::ReleaseAll();
+#endif
 		NativeAudio::Release(GakuMotion::bgm::ReleaseReason::SceneLost);
 		core.camera.Release(false);
 		core.PollImport();
@@ -93,6 +98,9 @@ void MotionActorTick(void*, void* activeActor, float deltaTime)
 	const bool sceneChanged = sceneHandle != g_currentSceneHandle || !g_boundSceneOwner.SameOwner(g_sceneOwner);
 	if (sceneChanged)
 	{
+#ifdef GKMOTION_ENABLE_SLEEVE_VOLUME_TRIAL
+		if (!SleeveVolumeTrial::ReleaseAll()) return;
+#endif
 		NativeAudio::Release(GakuMotion::bgm::ReleaseReason::SceneLost);
 		ClearSecondaryPhysics(true);
 		core.stageManager.SetInjectionEnabled(false);
@@ -149,7 +157,9 @@ void MotionActorTick(void*, void* activeActor, float deltaTime)
 	StageLoader::BindContext(sceneHandle, activeActor);
 	// Refresh Photography ensemble observation BEFORE RefreshSceneActors so
 	// ActorEligible sees the current Unity frame number instead of lagging by one frame.
+	phase = "photography-probe";
 	TickPhotographyEnsemble(core, unityFrame);
+	phase = "refresh-actors";
 	RefreshSceneActors(core, sceneChanged, activeActor);
 	if (isNewPhysicalFrame) TickPortraitExtractionOnMainThread();
 	if (isNewPhysicalFrame) core.ProcessPendingGuiCommands();
@@ -209,24 +219,38 @@ void MotionActorTick(void*, void* activeActor, float deltaTime)
 	const uint64_t poseSerialBefore = player.controller.footPoseWriteStamp.serial;
 	const auto* ensembleProbeTrack = core.PlayerForActor(activeActor);
 	const uint64_t ensembleProbePoseBefore = ensembleProbeTrack ? ensembleProbeTrack->controller.footPoseWriteStamp.serial : 0;
+	phase = "late-update";
+	auto auxProbeFrame = AuxPoseProbe::Begin(core, activeActor, unityFrame);
 	EyeGazeProbe::Before(activeActor);
 	if (player.controller.targetActor || core.formation.active)
 		GakuMotion::OnLateUpdate(activeActor, anim, nullptr, dtToPass, isNewPhysicalFrame,
 		                        s_cameraFrameDelta, s_cameraPhysicalFrame);
 	EyeGazeProbe::After(activeActor);
+#ifdef GKMOTION_ENABLE_SLEEVE_VOLUME_TRIAL
+	phase = "sleeve-volume";
+	SleeveVolumeTrial::Tick(core, activeActor, unityFrame);
+#endif
 	NativeAudio::Sync();
 	if (isNewPhysicalFrame)
 	{
 		void* mainCam = HelperCameraGetMain();
-		const bool applyStage = core.InjectionAllowed() && !core.stageStoppedByTransport &&
+		const bool stageAvailable = !core.stageManager.ExternalBackgroundOwned();
+		const bool applyStage = stageAvailable && core.InjectionAllowed() && !core.stageStoppedByTransport &&
 			core.stageManager.HasCustomizations() && core.PrepareInjection();
 		core.stageManager.SetInjectionEnabled(applyStage, mainCam);
 		core.stageManager.OnLateUpdate(activeActor, dtToPass, g_currentSceneName, mainCam);
-		const bool canExpandRange = core.InjectionAllowed() && !core.stageStoppedByTransport && core.PrepareInjection() &&
-			(!core.stageManager.mountedStageKey.empty() || core.camera.owned);
-		float targetCameraRange = 0.0f;
-		bool disableCameraOcclusion = false;
-		if (canExpandRange && mainCam && CameraBridge::IsAlive(mainCam))
+		const bool rangeAllowed = stageAvailable && core.InjectionAllowed() &&
+			!core.stageStoppedByTransport && core.PrepareInjection();
+		bool hasMountedStage = false;
+		bool hideBackgroundOrNodes = false;
+		float stagePosX = 0.0f, stageFloorY = 0.0f, stagePosZ = 0.0f;
+		if (rangeAllowed)
+		{
+			core.stageManager.ReadCameraRangeInputs(
+				hasMountedStage, hideBackgroundOrNodes, stagePosX, stageFloorY, stagePosZ);
+		}
+		float anchorDist = 0.0f;
+		if (rangeAllowed && (hasMountedStage || core.camera.owned) && mainCam && CameraBridge::IsAlive(mainCam))
 		{
 			GakuMotion::Vector3 camPos{};
 			if (void* camTr = HelperGetComponentTransform(mainCam); camTr && CameraBridge::IsAlive(camTr))
@@ -238,34 +262,72 @@ void MotionActorTick(void*, void* activeActor, float deltaTime)
 			{
 				camPos = core.camera.desired.position;
 			}
-			float anchorDist = std::sqrt(camPos.x * camPos.x + camPos.y * camPos.y + camPos.z * camPos.z);
+			anchorDist = std::sqrt(camPos.x * camPos.x + camPos.y * camPos.y + camPos.z * camPos.z);
 			if (core.camera.owned)
 			{
 				const auto d = camPos - core.camera.origin;
 				const float actorDist = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
 				anchorDist = (std::max)(anchorDist, actorDist);
 			}
-			const bool hasMountedStage = !core.stageManager.mountedStageKey.empty();
 			if (hasMountedStage)
 			{
-				std::lock_guard<std::mutex> stageLock(core.stageManager.stageMutex);
-				const float dx = camPos.x - core.stageManager.settings.stagePosXOffset;
-				const float dy = camPos.y - core.stageManager.settings.stageFloorYOffset;
-				const float dz = camPos.z - core.stageManager.settings.stagePosZOffset;
+				const float dx = camPos.x - stagePosX;
+				const float dy = camPos.y - stageFloorY;
+				const float dz = camPos.z - stagePosZ;
 				const float stageDist = std::sqrt(dx * dx + dy * dy + dz * dz);
 				anchorDist = (std::max)(anchorDist, stageDist);
 			}
-			targetCameraRange = (hasMountedStage ? 120.0f : 0.0f) + anchorDist + 10.0f;
-			disableCameraOcclusion = hasMountedStage || anchorDist > 25.0f;
 		}
-		core.stageManager.SyncCameraRange(mainCam, canExpandRange, targetCameraRange, disableCameraOcclusion);
-		if (core.InjectionAllowed() && !core.stageManager.candidatesDiscovered)
+		const auto rangeReq = rangeAllowed
+			? GakuMotion::StageManager::EvaluateCameraRangeRequest(
+				hasMountedStage, hideBackgroundOrNodes, core.camera.owned, anchorDist)
+			: GakuMotion::StageManager::CameraRangeRequest{};
+		core.stageManager.SyncCameraRange(
+			mainCam, rangeReq.active, rangeReq.targetDistance, rangeReq.disableOcclusion);
+		if (stageAvailable && core.InjectionAllowed() && !core.stageManager.candidatesDiscovered)
 			core.stageManager.RescanCandidates(activeActor); // Read-only discovery while GM stage controls are inactive.
 		core.RefreshSceneNodes();
 	}
 	// Every actor in the frame must integrate its fallback springs with the same
 	// delta, even when later callbacks receive a scaled or zero engine delta.
+	phase = "physics-probes";
 	RunActorPhysicsAndProbes(core, player, activeActor, sceneHandle, unityFrame, s_fallbackFrame,
 	                         s_unscaledFrameDelta, bodyBegin, poseSerialBefore,
 	                         ensembleProbeTrack, ensembleProbePoseBefore);
+	if (auxProbeFrame) AuxPoseProbe::Finish(core, activeActor, unityFrame, *auxProbeFrame);
+}
+
+void MotionActorTick(void*, void* activeActor, float deltaTime)
+{
+	const char* phase = "init";
+	try
+	{
+		MotionActorTickImpl(activeActor, deltaTime, phase);
+	}
+	catch (const std::exception& e)
+	{
+		MotionLogError("[GakuMotion][ABI] MotionActorTick exception at phase=%s actor=%p: %s",
+			phase, activeActor, e.what());
+		try
+		{
+			auto& core = GakuMotion::Core::Instance();
+			std::lock_guard<std::recursive_mutex> lock(core.stateMutex);
+			if (core.player.state == GakuMotion::PlaybackState::Playing) core.player.Pause();
+			NotifyHostMotionPlaying(false);
+		}
+		catch (...) {}
+	}
+	catch (...)
+	{
+		MotionLogError("[GakuMotion][ABI] MotionActorTick unknown exception at phase=%s actor=%p",
+			phase, activeActor);
+		try
+		{
+			auto& core = GakuMotion::Core::Instance();
+			std::lock_guard<std::recursive_mutex> lock(core.stateMutex);
+			if (core.player.state == GakuMotion::PlaybackState::Playing) core.player.Pause();
+			NotifyHostMotionPlaying(false);
+		}
+		catch (...) {}
+	}
 }

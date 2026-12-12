@@ -10,7 +10,7 @@ export function DefaultAlbumCover({ className, testId }: DefaultAlbumCoverProps)
     <div
       data-testid={testId}
       className={cn(
-        'relative flex size-full items-center justify-center overflow-hidden bg-gradient-to-br from-slate-800 via-slate-900 to-zinc-950 text-slate-200 dark:from-zinc-800 dark:via-zinc-900 dark:to-black',
+        'relative flex size-full items-center justify-center overflow-hidden bg-muted text-muted-foreground',
         className,
       )}
     >

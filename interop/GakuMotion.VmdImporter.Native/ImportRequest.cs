@@ -39,6 +39,7 @@ internal sealed class ImportRequest
     public float Fps { get; init; }
     public float SourceFps { get; init; }
     public bool RebakeOutput { get; init; }
+    public bool RebakeLibrary { get; init; }
     public string Audio { get; init; } = string.Empty;
     public bool ClearAudio { get; init; }
     public float AudioDurationHint { get; init; }
@@ -161,8 +162,15 @@ internal sealed class ImportRequest
                            subtitleVal.ValueKind == JsonValueKind.String;
 
         string editDir = OptionalFrom(root, "edit_dir");
+        bool rebakeLibrary = OptionalBoolFrom(root, "rebake_library");
         string motionVmd;
-        if (editDir.Length == 0)
+        if (rebakeLibrary)
+        {
+            if (editDir.Length != 0 || positions != null || OptionalFrom(root, "motion_vmd").Length != 0)
+                throw new InvalidDataException("整库重烘焙不能和导入或编辑请求混用");
+            motionVmd = string.Empty;
+        }
+        else if (editDir.Length == 0)
         {
             if (positions is null)
             {
@@ -194,6 +202,7 @@ internal sealed class ImportRequest
             Fps = OptionalFloatFrom(root, "fps"),
             SourceFps = OptionalFloatFrom(root, "source_fps"),
             RebakeOutput = OptionalBoolFrom(root, "rebake_output"),
+            RebakeLibrary = rebakeLibrary,
             Audio = OptionalFrom(root, "audio"),
             ClearAudio = OptionalBoolFrom(root, "clear_audio"),
             AudioDurationHint = OptionalFloatFrom(root, "audio_duration_hint"),

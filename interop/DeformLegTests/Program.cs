@@ -28,6 +28,8 @@ void Check(bool condition, string message)
     Console.WriteLine("PASS: " + message);
 }
 
+OfficialBoomRootTests.Run(Check);
+
 BoneKeyframe Key(string name, uint frame, float degrees = 0, Vector3 position = default)
 {
     var curve = new BezierControlPoints(0, 0, 1, 1);

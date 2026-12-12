@@ -1,7 +1,5 @@
 import {
-  RiCameraFill,
   RiCompass3Fill,
-  RiEqualizerFill,
   RiEyeFill,
   RiGamepadFill,
   RiRestartFill,
@@ -16,23 +14,22 @@ import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Slider } from '@/components/ui/slider'
 import { cn } from '@/lib/utils'
-import { CAMERA_FOLLOW_TARGETS, CAMERA_MODES, type CameraSettings, type CameraTransform } from '../protocol'
+import { cameraModeLabel, followTargetLabel, t } from '../i18n'
+import { CAMERA_FOLLOW_TARGETS, type CameraSettings, type CameraTransform } from '../protocol'
 import { cameraControlModeIndex, setCameraControlMode, upgradePerModeTransforms } from '../cameraMode'
-import { motionStore, useMotionStore } from '../store'
+import { motionStore, useMotionLanguage, useMotionStore } from '../store'
 import { Vector3Field } from '../components/NumberField'
 import { CollapsiblePropertySection, PropertyRow, PropertySection } from '../components/PropertyGroup'
 import { PendingBadge } from '../components/Unsupported'
 
 const MODE_OPTIONS: Array<{
   index: number
-  label: string
-  desc: string
   icon: RemixiconComponentType
 }> = [
-  { index: 0, label: '游戏', desc: '交还游戏原生手动镜头', icon: RiGamepadFill },
-  { index: 1, label: 'VMD', desc: '按 VMD / GKCamera 运镜轨迹', icon: RiVideoFill },
-  { index: 2, label: '跟随', desc: '跟随角色位置与朝向移动', icon: RiCompass3Fill },
-  { index: 3, label: '注视', desc: '固定机位并持续追踪角色', icon: RiEyeFill },
+  { index: 0, icon: RiGamepadFill },
+  { index: 1, icon: RiVideoFill },
+  { index: 2, icon: RiCompass3Fill },
+  { index: 3, icon: RiEyeFill },
 ]
 
 function activeTransformKey(selection: number): keyof Pick<CameraSettings, 'transformTrack' | 'transformFollowMove' | 'transformLookAt'> {
@@ -42,6 +39,7 @@ function activeTransformKey(selection: number): keyof Pick<CameraSettings, 'tran
 }
 
 export function CameraPage() {
+  const lang = useMotionLanguage()
   const camera = useMotionStore((state) => state.camera)
   const draft = useMotionStore((state) => state.cameraDraft)
   const pending = useMotionStore((state) => state.cameraPending)
@@ -87,42 +85,19 @@ export function CameraPage() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-4" data-testid="camera-page">
+      <h1 className="text-title font-semibold tracking-tight text-foreground">{t(lang, 'camera.title')}</h1>
+
       {/* Camera Mode & Status */}
       <PropertySection
-        title={
-          <span className="inline-flex items-center gap-1.5">
-            <RiCameraFill className="size-3.5 text-primary" />
-            <span>镜头接管模式</span>
-          </span>
-        }
-        description="选择“游戏”恢复游戏手动镜头，并保留 GakuMotion 镜头参数。"
+        title={t(lang, 'camera.modeTitle')}
         badge={
           !supported ? (
             <PendingBadge />
           ) : pending ? (
             <Badge variant="outline" className="rounded-[4px] border-primary/35 bg-primary/10 text-primary">
-              正在应用…
+              {t(lang, 'camera.applying')}
             </Badge>
           ) : undefined
-        }
-        actions={
-          <Select
-            items={Object.fromEntries(CAMERA_MODES.map((label, index) => [String(index), label]))}
-            value={String(selection)}
-            disabled={disabled}
-            onValueChange={(value) => selectMode(Number(value))}
-          >
-            <SelectTrigger className="h-8 w-[132px] text-xs" aria-label="镜头模式">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {CAMERA_MODES.map((label, index) => (
-                <SelectItem key={label} value={String(index)}>
-                  {label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
         }
       >
         <div className="grid grid-cols-2 divide-y divide-border/60 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
@@ -137,18 +112,15 @@ export function CameraPage() {
                 disabled={disabled}
                 onClick={() => selectMode(item.index)}
                 className={cn(
-                  'relative flex flex-col items-start gap-1 px-3.5 py-2.5 text-left transition-colors disabled:pointer-events-none disabled:opacity-50',
+                  'relative flex items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors disabled:pointer-events-none disabled:opacity-50',
                   active ? 'bg-primary/[0.08]' : 'hover:bg-accent/45',
                 )}
               >
                 {active && <span aria-hidden="true" className="absolute inset-x-0 top-0 h-[2px] bg-primary" />}
-                <div className="flex w-full items-center justify-between gap-2">
-                  <span className={cn('text-base font-semibold', active ? 'text-primary' : 'text-foreground')}>
-                    {item.label}
-                  </span>
-                  <Icon className={cn('size-4', active ? 'text-primary' : 'text-muted-foreground')} />
-                </div>
-                <span className="text-xs leading-snug text-muted-foreground">{item.desc}</span>
+                <span className={cn('text-base font-semibold', active ? 'text-primary' : 'text-foreground')}>
+                  {cameraModeLabel(lang, item.index)}
+                </span>
+                <Icon className={cn('size-4 shrink-0', active ? 'text-primary' : 'text-muted-foreground')} />
               </button>
             )
           })}
@@ -156,25 +128,22 @@ export function CameraPage() {
 
         <div className="flex flex-wrap items-center gap-3 bg-muted/35 px-3.5 py-2 text-xs text-muted-foreground">
           <span>
-            镜头接管: {camera.owned ? '已生效' : '未接管'} | 运镜轨道: {camera.hasTrack ? '已加载' : '无'}
+            {t(lang, 'camera.ownedPrefix')}{camera.owned ? t(lang, 'camera.ownedYes') : t(lang, 'camera.ownedNo')} | {t(lang, 'camera.trackPrefix')}{camera.hasTrack ? t(lang, 'camera.trackYes') : t(lang, 'camera.trackNo')}
           </span>
-          {!camera.available && <span className="text-warning">当前镜头接口未就绪。</span>}
-          {camera.error && <span className="text-destructive">镜头轨道错误: {camera.error}</span>}
-          {camera.followTargetError && <span className="text-destructive">跟随目标错误: {camera.followTargetError}</span>}
+          {!camera.available && <span className="text-warning">{t(lang, 'camera.unavailable')}</span>}
+          {camera.error && <span className="text-destructive">{t(lang, 'camera.trackError', { error: camera.error })}</span>}
+          {camera.followTargetError && (
+            <span className="text-destructive">{t(lang, 'camera.followTargetError', { error: camera.followTargetError })}</span>
+          )}
           {userMode === 0 && !camera.hasTrack && (
-            <span className="text-warning">当前曲目没有可用运镜轨道，VMD 模式将保持固定机位。</span>
+            <span className="text-warning">{t(lang, 'camera.noTrackVmdHint')}</span>
           )}
         </div>
 
         <div className="flex items-center justify-between gap-3 border-t border-border/60 px-3.5 py-2.5">
-          <div className="space-y-0.5">
-            <Label htmlFor="camera-follow-placement-yaw" className="cursor-pointer text-sm font-medium">
-              镜头随主角色朝向
-            </Label>
-            <p className="text-xs text-muted-foreground">
-              开启后，镜头位置和方向跟随主角色的站位朝向；保存镜头设置后可长期保留。
-            </p>
-          </div>
+          <Label htmlFor="camera-follow-placement-yaw" className="cursor-pointer text-sm font-medium">
+            {t(lang, 'camera.followPlacementYaw')}
+          </Label>
           <Checkbox
             id="camera-follow-placement-yaw"
             checked={draft.followPlacementYaw}
@@ -188,12 +157,11 @@ export function CameraPage() {
         <div className="grid items-start gap-4 lg:grid-cols-2">
           {/* Position & Rotation Offset */}
           <PropertySection
-            title="镜头位置与旋转偏移"
-            description="在当前镜头模式的基础上叠加机位位置和朝向微调"
+            title={t(lang, 'camera.transformTitle')}
             actions={
               <Button variant="outline" size="sm" className="h-7 px-2 text-xs" disabled={disabled} onClick={resetTransform}>
                 <RiRestartFill className="size-3.5" />
-                重置位置与旋转偏移
+                {t(lang, 'camera.resetTransform')}
               </Button>
             }
           >
@@ -201,7 +169,7 @@ export function CameraPage() {
               <div className="space-y-2.5 px-3.5 py-2.5">
                 <div className="flex items-center justify-between gap-3">
                   <Label htmlFor="camera-vmd-scale-around-actor" className="cursor-pointer text-sm font-medium">
-                    按角色中心缩放轨迹
+                    {t(lang, 'camera.vmdScaleAroundActor')}
                   </Label>
                   <Checkbox
                     id="camera-vmd-scale-around-actor"
@@ -211,13 +179,13 @@ export function CameraPage() {
                   />
                 </div>
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-medium text-foreground">VMD 运镜范围</span>
+                  <span className="font-medium text-foreground">{t(lang, 'camera.vmdRange')}</span>
                   <span className="font-semibold tabular-nums text-primary">
-                    {draft.vmdRangeScale.toFixed(2)} 倍
+                    {t(lang, 'camera.vmdRangeUnit', { val: draft.vmdRangeScale.toFixed(2) })}
                   </span>
                 </div>
                 <Slider
-                  aria-label="VMD 运镜范围"
+                  aria-label={t(lang, 'camera.vmdRange')}
                   min={0.3}
                   max={1}
                   step={0.01}
@@ -225,18 +193,13 @@ export function CameraPage() {
                   value={[draft.vmdRangeScale]}
                   onValueChange={([value]) => patch({ vmdRangeScale: value })}
                 />
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  {draft.vmdScaleAroundActor
-                    ? '以角色附近为中心缩小轨迹；会改变构图，不能保证避免穿模。点击下方保存镜头设置可保留。'
-                    : '默认光学变焦（按等效焦距缩放视野并保持机位不变）；勾选上方可改为围绕角色缩放轨迹。'}
-                </p>
               </div>
             )}
 
             <div className="space-y-1.5 px-3.5 py-2.5">
-              <Label className="text-xs text-muted-foreground">位置 (米)</Label>
+              <Label className="text-xs text-muted-foreground">{t(lang, 'camera.posLabel')}</Label>
               <Vector3Field
-                labelPrefix="镜头位置"
+                labelPrefix={t(lang, 'camera.posPrefix')}
                 value={activeTransform.position}
                 min={-50}
                 max={50}
@@ -248,9 +211,9 @@ export function CameraPage() {
             </div>
 
             <div className="space-y-1.5 px-3.5 py-2.5">
-              <Label className="text-xs text-muted-foreground">旋转 (度)</Label>
+              <Label className="text-xs text-muted-foreground">{t(lang, 'camera.rotLabel')}</Label>
               <Vector3Field
-                labelPrefix="镜头旋转"
+                labelPrefix={t(lang, 'camera.rotPrefix')}
                 value={activeTransform.rotation}
                 min={-180}
                 max={180}
@@ -266,8 +229,7 @@ export function CameraPage() {
           {/* Follow target & rate */}
           {(userMode === 1 || userMode === 2 || draft.followActor) && (
             <PropertySection
-              title="追随速率 (Target Rate)"
-              description="0 停止追随，0.1 平滑追随，1 即时追随。X / Y / Z 为接管时镜头的右 / 上 / 前方向。"
+              title={t(lang, 'camera.followRateTitle')}
               actions={
                 <Button
                   variant="outline"
@@ -277,20 +239,20 @@ export function CameraPage() {
                   onClick={() => patch({ followRate: { x: 0.1, y: 0.1, z: 0.1 } })}
                 >
                   <RiRestartFill className="size-3.5" />
-                  重置追随速率
+                  {t(lang, 'camera.resetFollowRate')}
                 </Button>
               }
             >
               {draft.mode === 2 && (
                 <>
-                  <PropertyRow label="跟随槽位" description="追踪全员舞台几何中心或指定编号槽位">
+                  <PropertyRow label={t(lang, 'camera.followSlot')}>
                     <Select
                       items={{
-                        '-1': '全部',
+                        '-1': t(lang, 'camera.followSlotAll'),
                         ...Object.fromEntries(
                           Array.from(
                             { length: Math.max(slotCount, (draft.followSlotIndex ?? -1) + 1) },
-                            (_, idx) => [String(idx), `${idx + 1}号位`],
+                            (_, idx) => [String(idx), t(lang, 'import.slotName', { slot: idx + 1 })],
                           ),
                         ),
                       }}
@@ -298,38 +260,40 @@ export function CameraPage() {
                       disabled={disabled}
                       onValueChange={(value) => patch({ followSlotIndex: Number(value) })}
                     >
-                      <SelectTrigger className="h-8 w-[140px] text-xs" aria-label="跟随槽位">
+                      <SelectTrigger className="h-8 w-[140px] text-xs" aria-label={t(lang, 'camera.followSlot')}>
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="-1">全部</SelectItem>
+                        <SelectItem value="-1">{t(lang, 'camera.followSlotAll')}</SelectItem>
                         {Array.from({ length: slotCount }, (_, idx) => (
                           <SelectItem key={idx} value={String(idx)}>
-                            {idx + 1}号位
+                            {t(lang, 'import.slotName', { slot: idx + 1 })}
                           </SelectItem>
                         ))}
                         {(draft.followSlotIndex ?? -1) >= slotCount && (
                           <SelectItem value={String(draft.followSlotIndex)}>
-                            {(draft.followSlotIndex ?? 0) + 1}号位
+                            {t(lang, 'import.slotName', { slot: (draft.followSlotIndex ?? 0) + 1 })}
                           </SelectItem>
                         )}
                       </SelectContent>
                     </Select>
                   </PropertyRow>
-                  <PropertyRow label="跟随部位" description="决定自动跟踪的角色骨骼焦点">
+                  <PropertyRow label={t(lang, 'camera.followTarget')}>
                     <Select
-                      items={Object.fromEntries(CAMERA_FOLLOW_TARGETS.map((label, index) => [String(index), label]))}
+                      items={Object.fromEntries(
+                        CAMERA_FOLLOW_TARGETS.map((_, index) => [String(index), followTargetLabel(lang, index)]),
+                      )}
                       value={String(draft.followTarget)}
                       disabled={disabled}
                       onValueChange={(value) => patch({ followTarget: Number(value) })}
                     >
-                      <SelectTrigger className="h-8 w-[140px] text-xs" aria-label="跟随部位">
+                      <SelectTrigger className="h-8 w-[140px] text-xs" aria-label={t(lang, 'camera.followTarget')}>
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        {CAMERA_FOLLOW_TARGETS.map((label, index) => (
-                          <SelectItem key={label} value={String(index)}>
-                            {label}
+                        {CAMERA_FOLLOW_TARGETS.map((key, index) => (
+                          <SelectItem key={key} value={String(index)}>
+                            {followTargetLabel(lang, index)}
                           </SelectItem>
                         ))}
                       </SelectContent>
@@ -340,7 +304,7 @@ export function CameraPage() {
 
               <div className="px-3.5 py-2.5">
                 <Vector3Field
-                  labelPrefix="追随速率"
+                  labelPrefix={t(lang, 'camera.followRatePrefix')}
                   value={draft.followRate}
                   min={0}
                   max={1}
@@ -357,20 +321,14 @@ export function CameraPage() {
 
       {/* Progressive Disclosure: Advanced Camera Settings */}
       <CollapsiblePropertySection
-        title={
-          <span className="inline-flex items-center gap-1.5">
-            <RiEqualizerFill className="size-3.5 text-primary" />
-            <span>高级镜头设置</span>
-          </span>
-        }
-        description="镜头随角色平移、位移比例、注视偏移、FOV 视场角及场景边界钳制"
+        title={t(lang, 'camera.advancedTitle')}
         disabled={!draft.enabled}
         bodyClassName="divide-y divide-border/60 p-0"
       >
         {userMode === 0 && (
           <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
             <Label htmlFor="camera-follow-actor" className="cursor-pointer text-sm font-medium">
-              镜头随角色平移
+              {t(lang, 'camera.followActor')}
             </Label>
             <Checkbox
               id="camera-follow-actor"
@@ -384,7 +342,7 @@ export function CameraPage() {
         {(userMode === 1 || userMode === 2 || draft.followActor) && (
           <div className="space-y-2 px-3.5 py-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h4 className="text-sm font-medium">位移比例（旧版跟随幅度）</h4>
+              <h4 className="text-sm font-medium">{t(lang, 'camera.followFactorTitle')}</h4>
               <Button
                 variant="outline"
                 size="sm"
@@ -392,14 +350,11 @@ export function CameraPage() {
                 disabled={disabled}
                 onClick={() => patch({ followFactor: { x: 1, y: 1, z: 1 } })}
               >
-                恢复完整位移
+                {t(lang, 'camera.resetFollowFactor')}
               </Button>
             </div>
-            <p className="text-xs text-muted-foreground">
-              缩放最终跟随的角色位移：0 不跟随该轴，0.5 跟一半，1 完整跟随。此项决定目标幅度，追随速率决定追赶快慢。
-            </p>
             <Vector3Field
-              labelPrefix="位移比例"
+              labelPrefix={t(lang, 'camera.followFactorPrefix')}
               value={draft.followFactor}
               min={0}
               max={1}
@@ -413,9 +368,9 @@ export function CameraPage() {
 
         {(userMode === 1 || userMode === 2) && (
           <div className="space-y-3 px-3.5 py-3">
-            <h4 className="text-sm font-medium">注视目标偏移 (Target Offset，相对所选部位)</h4>
+            <h4 className="text-sm font-medium">{t(lang, 'camera.targetOffsetTitle')}</h4>
             <Vector3Field
-              labelPrefix="注视偏移"
+              labelPrefix={t(lang, 'camera.targetOffsetPrefix')}
               value={draft.targetOffset}
               min={-5}
               max={5}
@@ -425,9 +380,9 @@ export function CameraPage() {
               onCommit={(targetOffset) => patch({ targetOffset })}
             />
             <div className="flex items-center gap-3 pt-1">
-              <span className="w-20 shrink-0 text-xs font-medium text-muted-foreground">镜头 FOV</span>
+              <span className="w-20 shrink-0 text-xs font-medium text-muted-foreground">{t(lang, 'camera.fovLabel')}</span>
               <Slider
-                aria-label="镜头 FOV"
+                aria-label={t(lang, 'camera.fovLabel')}
                 className="max-w-xs flex-1"
                 min={15}
                 max={90}
@@ -446,7 +401,7 @@ export function CameraPage() {
         <div className="space-y-2.5 px-3.5 py-3">
           <div className="flex items-center justify-between gap-3">
             <Label htmlFor="camera-limit-scene" className="cursor-pointer text-sm font-medium">
-              限制镜头在场景范围内
+              {t(lang, 'camera.limitToScene')}
             </Label>
             <Checkbox
               id="camera-limit-scene"
@@ -457,9 +412,9 @@ export function CameraPage() {
           </div>
           {draft.limitToScene && (
             <div className="space-y-2 pt-1">
-              <Label className="block text-xs text-muted-foreground">最小边界 (Bounds Min)</Label>
+              <Label className="block text-xs text-muted-foreground">{t(lang, 'camera.boundsMin')}</Label>
               <Vector3Field
-                labelPrefix="最小边界"
+                labelPrefix={t(lang, 'camera.boundsMin')}
                 value={draft.boundsMin}
                 min={-50}
                 max={50}
@@ -468,9 +423,9 @@ export function CameraPage() {
                 disabled={disabled}
                 onCommit={(boundsMin) => patch({ boundsMin })}
               />
-              <Label className="block text-xs text-muted-foreground">最大边界 (Bounds Max)</Label>
+              <Label className="block text-xs text-muted-foreground">{t(lang, 'camera.boundsMax')}</Label>
               <Vector3Field
-                labelPrefix="最大边界"
+                labelPrefix={t(lang, 'camera.boundsMax')}
                 value={draft.boundsMax}
                 min={-50}
                 max={50}
@@ -489,19 +444,16 @@ export function CameraPage() {
         divided={false}
         bodyClassName="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5"
       >
-        <div className="space-y-0.5">
-          <p className="text-xs text-muted-foreground">
-            修改立即生效；保存后下次启动自动载入，作用于全部曲目。
-          </p>
+        <div className="min-w-0 flex-1">
           {camera.notice && (
-            <p className={cn('text-xs', /失败|无效/.test(camera.notice) ? 'text-destructive' : 'text-primary')}>
+            <p className={cn('text-xs', /失败|无效|failed|invalid/i.test(camera.notice) ? 'text-destructive' : 'text-primary')}>
               {camera.notice}
             </p>
           )}
         </div>
         <Button variant="default" size="sm" className="h-8 text-xs" disabled={!saveSupported} onClick={() => void motionStore.saveCamera()}>
           <RiSave3Fill className="size-3.5" />
-          保存镜头设置
+          {t(lang, 'camera.saveSettings')}
         </Button>
       </PropertySection>
     </div>

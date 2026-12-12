@@ -10,7 +10,7 @@ internal sealed class CameraImportRequest
     public required string Source { get; init; }
     public required string MotionDirectory { get; init; }
     public double Fps { get; init; } = 60;
-    public double Scale { get; init; } = 0.083;
+    public double Scale { get; init; } = 0.080;
     public bool DetectCuts { get; init; } = true;
     public string RootRegistration { get; init; } = CameraRegistration.ModeAuto;
     public string LogPath { get; init; } = string.Empty;
@@ -42,7 +42,7 @@ internal sealed class CameraImportRequest
             Source = Text("source", required: true),
             MotionDirectory = Text("motion_dir", required: true),
             Fps = Number("fps", 60),
-            Scale = Number("scale", 0.083),
+            Scale = Number("scale", 0.080),
             DetectCuts = !root.TryGetProperty("detect_cuts", out JsonElement cuts) || cuts.GetBoolean(),
             RootRegistration = root.TryGetProperty("root_registration", out _) ? Text("root_registration") : CameraRegistration.ModeAuto,
             LogPath = Text("log_path")

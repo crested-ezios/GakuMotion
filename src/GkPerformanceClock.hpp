@@ -119,6 +119,7 @@ namespace GakuMotion::performance
         PlaybackRunMode runMode{PlaybackRunMode::Realtime};
         ClockSource source{ClockSource::Audio};
         FrameRate fixedFrameRate{60, 1};
+        bool autoMode{true};
     };
 
     class FixedStep final : public Clock

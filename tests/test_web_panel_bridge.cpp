@@ -208,7 +208,7 @@ static void TestHelloCapabilities()
 		hasMethod("camera.set") && hasMethod("stage.set"), "core methods advertised");
 	Check(hasMethod("dialog.pickFile") && hasMethod("dialog.poll") && hasMethod("drop.setTarget") &&
 		hasMethod("drop.poll") && hasMethod("drop.peek") && hasMethod("library.import") &&
-		hasMethod("library.probeFiles") && hasMethod("library.startEdit") &&
+		hasMethod("library.probeFiles") && hasMethod("library.startEdit") && hasMethod("library.rebakeAll") &&
 		hasMethod("actors.getPortrait") && hasMethod("formation.selectSlot") &&
 		hasMethod("formation.swapSlots") && hasMethod("formation.setSlotOffset") &&
 		hasMethod("formation.resetSlotOffset") && hasMethod("formation.saveSlotOffset") &&
@@ -223,6 +223,7 @@ static void TestHelloCapabilities()
 		hasMethod("studio.get") && hasMethod("studio.set") && hasMethod("studio.reset") &&
 		hasMethod("experiments.get") && hasMethod("experiments.set") && hasMethod("telemetry.get"),
 		"phase-2 protocol methods advertised");
+	Check(hasMethod("fork.get"), "Stage compatibility query advertised");
 	Check(!hasMethod("ensemble.set") && !hasMethod("ensemble.probe") &&
 		!hasMethod("ensemble.presetSave") && !hasMethod("ensemble.presetLoad"),
 		"legacy ensemble methods removed");
@@ -330,6 +331,45 @@ static void TestTransportQueue()
 	Check(f.Ok(f.Req("player.scrubEnd", "{\"seconds\":1.0}")), "scrubEnd accepted");
 	Check(f.FindCommand(Core::GuiAction::ScrubBegin) && f.FindCommand(Core::GuiAction::ScrubUpdate) &&
 		f.FindCommand(Core::GuiAction::ScrubEnd), "scrub trio queued in order");
+}
+
+static void TestScrubCommitReceipt()
+{
+	BeginTest("scrub_commit_receipt");
+	Fixture f;
+	f.LoadSyntheticClip();
+	f.core.player.state = PlaybackState::Playing;
+	f.core.player.SyncClockState(0.5);
+	f.bridge->OnUiTick();
+
+	const auto first = f.ReqJson("player.scrubEnd", "{\"seconds\":1}");
+	const auto commitId = first.IntPath("result.commitId", 0);
+	Check(commitId > 0, "scrubEnd returns a receipt ID for the queued command");
+	f.bridge->OnUiTick();
+	Check(f.ReqJson("state.get").IntPath("result.player.lastAppliedScrubCommitId", -1) == 0,
+		"the forced pre-seek snapshot does not confirm a queued scrub");
+
+	f.core.ProcessPendingGuiCommands();
+	Check(f.core.player.currentTime == 1.f, "actor queue applies the committed position");
+	f.core.player.SyncClockState(1.05);
+	f.events.clear();
+	f.bridge->OnUiTick();
+	bool sawReceipt = false;
+	for (const auto& raw : f.events)
+	{
+		const auto event = ParseJson(raw);
+		if (event.StringPath("name", "") == "player.stateChanged")
+			sawReceipt = event.IntPath("payload.lastAppliedScrubCommitId", 0) == commitId &&
+				std::abs(event.FloatPath("payload.time", 0.f) - 1.05f) < 0.0001f;
+	}
+	Check(sawReceipt, "applied receipt bypasses playback throttling and carries the current position");
+
+	const auto stale = f.ReqJson("player.scrubEnd", "{\"seconds\":2}");
+	Check(stale.IntPath("result.commitId", 0) > commitId, "successive scrubs get distinct receipt IDs");
+	++f.core.loadedMotionGeneration;
+	f.core.ProcessPendingGuiCommands();
+	Check(f.ReqJson("state.get").IntPath("result.player.lastAppliedScrubCommitId", 0) == commitId,
+		"a stale motion generation does not confirm a discarded scrub");
 }
 
 static void TestPermissionGate()
@@ -527,6 +567,30 @@ static void TestBufferContract()
 		"metadata query returns size");
 	Check(f.bridge->HandleMessage(nullptr, 0, nullptr, &required) == GAKU_E_INVALID_ARGUMENT,
 		"null request rejected");
+}
+
+static void TestStageForkCompatibility()
+{
+	BeginTest("stage_fork_compatibility");
+	Fixture f;
+	f.core.injectionPolicy.SetSceneAllowed(false);
+	constexpr const char* request = R"({"v":1,"id":0,"type":"request","method":"fork.get","params":{}})";
+	char buffer[512]{};
+	uint32_t required = 0;
+	for (const bool busy : {false, true, false})
+	{
+		f.core.stageManager.suspensionRestored = !busy;
+		Check(f.bridge->HandleMessage(request, sizeof(buffer), buffer, &required) == GAKU_OK,
+			"Stage v1.0.14 request accepted at the WebPanel boundary");
+		const auto response = ParseJson(buffer);
+		const auto* enabled = response.FindPath("result.externalStageEnabled");
+		Check(response.BoolPath("ok", false) && response.IntPath("id", -1) == 0 &&
+			response.StringPath("type", "") == "response", "v1 response matches Stage request");
+		Check(enabled && enabled->IsBool() && enabled->boolValue == busy &&
+			response.IntPath("result.externalStageStatus", -1) == (busy ? 1 : 0),
+			busy ? "unconfirmed restoration blocks Stage" : "idle Motion allows Stage mounting");
+	}
+	Check(f.core.guiCommands.empty() && f.events.empty(), "Stage query is read-only");
 }
 
 static void TestEventsEnvelope()
@@ -1084,6 +1148,70 @@ static void TestExperimentsTelemetry()
 	const auto updatedExperiments = f.ReqJson("experiments.get");
 	Check(!updatedExperiments.Find("result")->Find("settings")->Find("muteNativeSoundEffects")->boolValue,
 		"experiments.get reflects updated muteNativeSoundEffects");
+
+	const auto sleevePath = std::filesystem::temp_directory_path() /
+		("gkm-sleeve-options-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+	std::filesystem::create_directory(sleevePath);
+	f.core.configRoot = MotionPathToUtf8(sleevePath);
+	Check(expResult->BoolPath("settings.sleeveCorrection", false), "sleeve correction is enabled by default");
+	Check(f.ErrorCode(f.Req("experiments.set", R"({"patch":{"sleeveCorrection":0}})")) == "invalid_params",
+		"sleeve correction requires a boolean");
+	Check(f.Ok(f.Req("experiments.set", R"({"patch":{"sleeveCorrection":false}})")) &&
+		!f.core.sleeveCorrectionEnabled, "sleeve correction can be turned off");
+	jsonlite::Value persisted;
+	std::string persistError;
+	Check(jsonlite::ParseFile(MotionPathToUtf8(sleevePath / "sleeve_correction.json"), persisted, persistError) &&
+		!persisted.BoolPath("enabled", true), "sleeve correction preference is persisted");
+	Check(f.Ok(f.Req("experiments.set", R"({"patch":{"sleeveCorrection":true}})")) &&
+		f.core.sleeveCorrectionEnabled, "sleeve correction can be turned back on");
+	std::filesystem::remove(sleevePath / "sleeve_correction.json");
+	std::filesystem::remove(sleevePath);
+}
+
+static void TestSoleIkDeveloperOptions()
+{
+	BeginTest("sole_ik_developer_options");
+	Fixture f;
+	const auto get = [&] { return f.ReqJson("experiments.get"); };
+	const auto baseline = get();
+	Check(!baseline.BoolPath("result.settings.soleIkEnabled", true) &&
+		baseline.BoolPath("result.settings.soleIkHorizontal", false) &&
+		!baseline.BoolPath("result.settings.soleIkVertical", true), "sole IK starts disabled");
+	if constexpr (!Core::SoleIkDeveloperExperimentAvailable)
+	{
+		Check(!baseline.BoolPath("result.soleIkAvailable", true) &&
+			f.ErrorCode(f.Req("experiments.set", R"({"patch":{"soleIkEnabled":true}})")) == "unsupported",
+			"standard builds cannot enable the experiment");
+		return;
+	}
+	Check(baseline.BoolPath("result.soleIkAvailable", false) &&
+		f.ErrorCode(f.Req("experiments.set", R"({"patch":{"soleIkEnabled":true}})")) == "unavailable",
+		"developer build requires a calibrated solo clip");
+	Check(f.ErrorCode(f.Req("experiments.set", R"({"patch":{"soleIkVertical":1}})")) == "invalid_params",
+		"developer switch validates the boolean type");
+	Check(f.Ok(f.Req("experiments.set", R"({"patch":{"soleIkHorizontal":false,"soleIkVertical":true}})")) &&
+		get().BoolPath("result.settings.soleIkVertical", false) &&
+		!get().BoolPath("result.settings.soleIkEnabled", true), "axis choices do not enable IK");
+	f.core.fnSolveSoleIk = +[](const SoleFootPose&, const Quaternion&, const Quaternion&, const Vector3&,
+		const Vector3&, Quaternion&, Quaternion&, bool&) noexcept { return false; };
+	int actor = 0;
+	f.core.player.state = PlaybackState::Paused;
+	f.core.player.controller.targetActor = &actor;
+	f.core.soleSnapshot.actor = &actor;
+	f.core.soleSnapshot.calibrated = true;
+	auto& clip = f.core.player.clip;
+	clip.version = 2;
+	clip.fps = 30;
+	clip.total_frames = 3;
+	clip.bone_count = 1;
+	clip.bones.resize(1);
+	clip.bone_rotations.resize(3);
+	clip.root_positions.resize(3);
+	Check(f.Ok(f.Req("experiments.set", R"({"patch":{"soleIkEnabled":true}})")) &&
+		get().BoolPath("result.settings.soleIkEnabled", false), "calibrated solo enables the selected correction");
+	f.core.formation.active = true;
+	f.core.ApplyExperimentalSoleIk(&actor, 0);
+	Check(!get().BoolPath("result.settings.soleIkEnabled", true), "entering a formation clears the active experiment");
 }
 
 static void TestDropPeek()
@@ -1223,7 +1351,36 @@ static void TestClockAudioEffectsAndCovers()
 	const auto snap = ParseJson(bridge.HandleMessageForTest(
 		"{\"v\":1,\"id\":1,\"type\":\"request\",\"method\":\"state.get\",\"params\":{}}"));
 	Check(snap.Find("ok")->boolValue, "state.get succeeds");
-	Check(snap.Find("result")->Find("clock")->Find("runMode")->stringValue == "realtime", "default runMode realtime");
+	Check(snap.Find("result")->Find("clock")->Find("autoMode")->boolValue &&
+		snap.Find("result")->Find("clock")->Find("runMode")->stringValue == "realtime" &&
+		snap.Find("result")->Find("clock")->Find("effectiveSource")->stringValue == "engine_delta",
+		"default autoMode realtime with engine_delta fallback when no audio");
+
+	core.player.currentMotionDir = "C:\\motions\\with_audio";
+	core.player.hasResolvedAudio = true;
+	const auto withAudioSnap = ParseJson(bridge.HandleMessageForTest(
+		"{\"v\":1,\"id\":10,\"type\":\"request\",\"method\":\"state.get\",\"params\":{}}"));
+	Check(withAudioSnap.Find("result")->Find("clock")->Find("effectiveSource")->stringValue == "audio",
+		"autoMode switches effectiveSource to audio when track has audio");
+
+	uint64_t leaseId = 0;
+	Check(core.AcquireRecordingLease("VideoExporter", 60, 1, &leaseId) == GAKU_OK && leaseId > 0,
+		"AcquireRecordingLease succeeds in autoMode");
+	const auto leasedSnap = ParseJson(bridge.HandleMessageForTest(
+		"{\"v\":1,\"id\":11,\"type\":\"request\",\"method\":\"state.get\",\"params\":{}}"));
+	Check(leasedSnap.Find("result")->Find("clock")->Find("autoMode")->boolValue &&
+		leasedSnap.Find("result")->Find("clock")->Find("runMode")->stringValue == "recording" &&
+		leasedSnap.Find("result")->Find("clock")->Find("effectiveSource")->stringValue == "external",
+		"autoMode switches to external clock while VideoExporter holds lease");
+	Check(core.ReleaseRecordingLease(leaseId) == GAKU_OK, "ReleaseRecordingLease succeeds");
+	const auto releasedSnap = ParseJson(bridge.HandleMessageForTest(
+		"{\"v\":1,\"id\":12,\"type\":\"request\",\"method\":\"state.get\",\"params\":{}}"));
+	Check(releasedSnap.Find("result")->Find("clock")->Find("autoMode")->boolValue &&
+		releasedSnap.Find("result")->Find("clock")->Find("runMode")->stringValue == "realtime" &&
+		releasedSnap.Find("result")->Find("clock")->Find("effectiveSource")->stringValue == "audio",
+		"autoMode restores realtime audio clock after lease release");
+	core.player.currentMotionDir.clear();
+	core.player.hasResolvedAudio = false;
 	Check(snap.Find("result")->Find("audioEffect")->Find("available")->boolValue &&
 		snap.Find("result")->Find("audioEffect")->Find("presets")->Size() == 3,
 		"state.get exposes audioEffect presets");
@@ -1234,17 +1391,27 @@ static void TestClockAudioEffectsAndCovers()
 	const auto setRec = ParseJson(bridge.HandleMessageForTest(
 		"{\"v\":1,\"id\":2,\"type\":\"request\",\"method\":\"clock.setRunMode\",\"params\":{\"runMode\":\"recording\"}}"));
 	Check(setRec.Find("ok")->boolValue &&
+		!setRec.Find("result")->Find("autoMode")->boolValue &&
 		setRec.Find("result")->Find("runMode")->stringValue == "recording" &&
 		setRec.Find("result")->Find("effectiveSource")->stringValue == "fixed_step",
-		"clock.setRunMode switches to recording with fixed_step");
+		"clock.setRunMode switches to manual recording with fixed_step");
 
 	const auto cfgClock = ParseJson(bridge.HandleMessageForTest(
 		"{\"v\":1,\"id\":3,\"type\":\"request\",\"method\":\"clock.configure\",\"params\":{\"source\":\"engine_delta\",\"fpsNumerator\":120,\"fpsDenominator\":1}}"));
 	Check(cfgClock.Find("ok")->boolValue &&
+		!cfgClock.Find("result")->Find("autoMode")->boolValue &&
 		cfgClock.Find("result")->Find("configuredSource")->stringValue == "engine_delta" &&
 		cfgClock.Find("result")->Find("fpsNumerator")->numberValue == 120,
 		"clock.configure updates source and fps");
 	Check(fs::exists(root / "clock.json"), "clock.json persisted");
+
+	const auto setAuto = ParseJson(bridge.HandleMessageForTest(
+		"{\"v\":1,\"id\":13,\"type\":\"request\",\"method\":\"clock.setRunMode\",\"params\":{\"runMode\":\"auto\"}}"));
+	Check(setAuto.Find("ok")->boolValue &&
+		setAuto.Find("result")->Find("autoMode")->boolValue &&
+		setAuto.Find("result")->Find("runMode")->stringValue == "realtime" &&
+		setAuto.Find("result")->Find("effectiveSource")->stringValue == "engine_delta",
+		"clock.setRunMode auto restores autoMode");
 
 	const auto setFx = ParseJson(bridge.HandleMessageForTest(
 		"{\"v\":1,\"id\":4,\"type\":\"request\",\"method\":\"audioEffect.set\",\"params\":{\"presetId\":\"concert_arena\"}}"));
@@ -1310,6 +1477,8 @@ static void TestAudioPluginClientQueryCopiesStruct()
 	};
 	fake.svc.setPlaybackRate = [](void*, float) -> GakuStatus { return GAKU_OK; };
 	fake.svc.setActivePreset = [](void* c, const char* id) -> GakuStatus {
+		if (id && (std::strcmp(id, "surround_3d") == 0 || std::strcmp(id, "acg") == 0))
+			return GAKU_E_INVALID_ARGUMENT;
 		static_cast<FakeHost*>(c)->lastPreset = id ? id : "";
 		return GAKU_OK;
 	};
@@ -1333,6 +1502,38 @@ static void TestAudioPluginClientQueryCopiesStruct()
 	Check(client.SetVolume(0.5f) && fake.volumeCalled, "SetVolume invokes queried service");
 	Check(client.SetActivePreset("concert_arena") && fake.lastPreset == "concert_arena",
 		"SetActivePreset forwards to copied service table");
+
+	fake.svc.getPresetCount = [](void*) -> uint32_t { return 2; };
+	fake.svc.getPreset = [](void*, uint32_t idx, GakuAudioEffectPresetV1* out) -> GakuStatus {
+		if (!out || idx >= 2) return GAKU_E_INVALID_ARGUMENT;
+		*out = GakuAudioEffectPresetV1{};
+		out->abiVersion = GAKU_AUDIO_VERSION;
+		out->structSize = sizeof(*out);
+		std::snprintf(out->id, sizeof(out->id), "%s", idx == 0 ? "off" : "livehouse");
+		return GAKU_OK;
+	};
+	GakuMotion::audio::AudioPluginClient normalizedClient;
+	normalizedClient.BindHost(&host);
+	Check(normalizedClient.SetActivePreset("flat") && fake.lastPreset == "off",
+		"SetActivePreset normalizes legacy flat alias to GakuAudio off");
+	Check(!normalizedClient.SetActivePreset("surround_3d") && !normalizedClient.SetActivePreset("acg"),
+		"SetActivePreset rejects removed surround_3d and acg presets");
+
+	const auto fxStamp = std::chrono::steady_clock::now().time_since_epoch().count();
+	const std::filesystem::path fxRoot = std::filesystem::temp_directory_path() / ("gaku_audio_fx_fallback_" + std::to_string(fxStamp));
+	std::filesystem::create_directories(fxRoot);
+	{
+		std::ofstream out(fxRoot / "audio_effects.json", std::ios::binary | std::ios::trunc);
+		out << "{\n  \"activeEffectId\": \"surround_3d\"\n}\n";
+	}
+	fake.lastPreset.clear();
+	GakuMotion::audio::AudioPluginClient persistedClient;
+	persistedClient.SetConfigRoot(fxRoot);
+	persistedClient.BindHost(&host);
+	Check(persistedClient.Available() && fake.lastPreset == "off",
+		"Persisted deprecated preset falls back to GakuAudio off on load");
+	std::error_code fxEc;
+	std::filesystem::remove_all(fxRoot, fxEc);
 }
 
 static void TestPlayingTickThrottlingAndClockEvents()
@@ -1399,6 +1600,7 @@ namespace Bug5TestFixture
 	inline std::filesystem::path motionsRoot;
 	inline bool importStarted = false;
 	inline bool importReady = false;
+	inline std::string committedDirectory;
 	inline void WriteTinyClip(const std::filesystem::path& path)
 	{
 		std::ofstream file(path, std::ios::binary | std::ios::trunc);
@@ -1420,21 +1622,179 @@ namespace Bug5TestFixture
 		WriteTinyClip(motionsRoot / "Gimme_Gimme-70f876a6" / "motion.gkclip");
 		std::ofstream info(motionsRoot / "Gimme_Gimme-70f876a6" / "info.json", std::ios::binary | std::ios::trunc);
 		info << "{\"title\": \"Gimme×Gimme\", \"fps\": 60}\n";
-		importReady = true;
 		return true;
 	}
 	inline int PollImportFn(std::string& message, GakuMotion::ImportProgressState* progress)
 	{
 		if (!importReady) return 0;
 		message = "导入完成";
-		if (progress) { progress->progress = 1.0f; progress->statusText = "导入完成"; }
+		if (progress)
+		{
+			progress->progress = 1.0f;
+			progress->statusText = "导入完成";
+			progress->committedDirectory = committedDirectory;
+		}
 		return 1;
 	}
 }
 
-static void TestCoverEditingScreenshotAndDuplicateTitleImport()
+static void TestLibraryRebakeAll()
 {
-	BeginTest("cover_editing_screenshot_and_duplicate_title_import");
+	BeginTest("library_rebake_all");
+	using namespace GakuMotion;
+	namespace fs = std::filesystem;
+	const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+	const auto root = fs::temp_directory_path() / ("gaku_webpanel_rebake_" + std::to_string(stamp));
+	const auto motions = root / "motions";
+	const auto addSlot = [&](const char* key) {
+		const auto dir = motions / key;
+		fs::create_directories(dir);
+		Bug5TestFixture::WriteTinyClip(dir / "motion.gkclip");
+	};
+	addSlot("alpha");
+	addSlot("beta");
+	fs::create_directories(root / "logs");
+	Fixture f;
+	auto& core = f.core;
+	core.motionsRoot = MotionPathToUtf8(motions);
+	core.logsRoot = MotionPathToUtf8(root / "logs");
+	core.playlistPath = MotionPathToUtf8(root / "playlist.json");
+	core.RefreshMotionLibrary();
+	Check(core.SelectMotionByIndex(FindPlaylistIndex(core.motions, "beta"), false, true),
+		"load original track from disk");
+	core.player.state = PlaybackState::Stopped;
+	const auto loadedGeneration = core.loadedMotionGeneration;
+
+	struct Worker { int calls{}; bool rebake{}; int result{}; std::string root; };
+	static Worker worker;
+	worker = {};
+	core.fnStartImport = +[](const MotionImportRequest& request, std::string&) {
+		++worker.calls;
+		worker.rebake = request.rebakeLibrary;
+		worker.root = request.motionsRoot;
+		return true;
+	};
+	core.fnPollImportProgress = +[](std::string& message, ImportProgressState* progress) {
+		progress->progress = worker.result ? 1.0f : 0.5f;
+		progress->stage = "REBAKE";
+		progress->rebakeFailedTracks = {"跨:曲 \"A\"", "Same title"};
+		if (worker.result < 0) message = "all failed";
+		return worker.result;
+	};
+
+	for (auto state : {PlaybackState::Playing, PlaybackState::Paused})
+	{
+		core.player.state = state;
+		Check(f.ErrorCode(f.Req("library.rebakeAll")) == "protected", "playback rejects rebake");
+		Check(!f.FindCommand(Core::GuiAction::Import), "playback rejection leaves queue empty");
+	}
+	core.player.state = PlaybackState::Stopped;
+	core.libraryScan = std::async(std::launch::deferred, [] { return LibraryScanSnapshot{}; });
+	Check(f.ErrorCode(f.Req("library.rebakeAll")) == "busy", "scan rejects rebake");
+	core.libraryScan = {};
+
+	const auto accepted = f.ReqJson("library.rebakeAll");
+	const auto* result = accepted.Find("result");
+	const auto* started = result ? result->Find("started") : nullptr;
+	Check(started && started->IsBool() && started->boolValue, "rebake returns started:true");
+	const auto* queued = f.FindCommand(Core::GuiAction::Import);
+	Check(queued && queued->import.rebakeLibrary && worker.calls == 0,
+		"bridge queues a batch without synchronously running worker");
+	Check(f.ErrorCode(f.Req("library.rebakeAll")) == "busy", "duplicate queued batch rejected");
+	core.ProcessPendingLibraryCommands();
+	Check(worker.calls == 1 && worker.rebake && worker.root == core.motionsRoot && core.importBusy,
+		"actorless queue starts the correct worker request exactly once");
+	Check(f.ErrorCode(f.Req("library.rebakeAll")) == "busy", "running batch rejects duplicate");
+	Check(f.ErrorCode(f.Req("player.play")) == "busy", "playback cannot start during publication");
+	f.bridge->OnUiTick();
+	addSlot("aardvark");
+	worker.result = 1;
+	core.ProcessPendingLibraryCommands();
+	f.bridge->OnUiTick();
+	const int selected = FindPlaylistIndex(core.motions, "beta");
+	Check(FindPlaylistIndex(core.motions, "aardvark") >= 0 && selected >= 0,
+		"completion refreshes real library and finds newly visible entry");
+	Check(core.currentMotionIndex == selected && core.loadedMotionKey == "beta" &&
+		core.loadedMotionGeneration == loadedGeneration && core.player.state == PlaybackState::Stopped,
+		"completion retains original selection generation and stopped state");
+	Check(worker.calls == 1 && !core.importBusy && core.lastImportedKey.empty(),
+		"batch finishes once and does not publish a newly imported key");
+	bool sawActive = false;
+	bool sawSuccess = false;
+	for (const auto& wire : f.events)
+	{
+		const auto event = ParseJson(wire);
+		const auto* name = event.Find("name");
+		const auto* payload = event.Find("payload");
+		if (!name || name->stringValue != "import.progress" || !payload) continue;
+		const auto* active = payload->Find("active");
+		const auto* finished = payload->Find("finished");
+		const auto* success = payload->Find("succeeded");
+		if (active && active->IsBool() && active->boolValue)
+			Check(!payload->Find("rebakeFailedTracks"), "intermediate progress omits the failure list");
+		sawActive |= active && active->IsBool() && active->boolValue;
+		sawSuccess |= finished && finished->IsBool() && finished->boolValue &&
+			success && success->IsBool() && success->boolValue && !payload->Find("importedKey");
+	}
+	Check(sawActive && sawSuccess, "batch publishes existing progress and final success events");
+
+	const auto terminalRun = [&](bool expectedSuccess) {
+		uint64_t id = 0;
+		for (const auto& wire : f.events)
+		{
+			const auto event = ParseJson(wire);
+			const auto* name = event.Find("name");
+			const auto* payload = event.Find("payload");
+			if (!name || name->stringValue != "import.progress" || !payload) continue;
+			const auto* finished = payload->Find("finished");
+			if (!finished || !finished->boolValue) continue;
+			const auto* success = payload->Find("succeeded");
+			const auto* tracks = payload->Find("rebakeFailedTracks");
+			const auto* runId = payload->Find("rebakeRunId");
+			Check(success && success->IsBool() && success->boolValue == expectedSuccess,
+				"terminal success flag agrees with worker result");
+			Check(tracks && tracks->IsArray() && tracks->arrayItems.size() == 2 &&
+				tracks->arrayItems[0].stringValue == "跨:曲 \"A\"" &&
+				tracks->arrayItems[1].stringValue == "Same title" && !payload->Find("importedKey"),
+				"terminal event preserves escaped names without a normal import key");
+			if (runId && runId->IsNumber()) id = static_cast<uint64_t>(runId->numberValue);
+		}
+		return id;
+	};
+	const uint64_t firstId = terminalRun(true);
+	Check(firstId > 0, "partial success has a terminal run ID");
+	f.events.clear();
+	Check(f.Ok(f.Req("library.rebakeAll")), "repeat the same batch");
+	core.ProcessPendingLibraryCommands();
+	f.bridge->OnUiTick();
+	const uint64_t repeatedId = terminalRun(true);
+	Check(repeatedId > firstId, "an identical instant result still emits a new event");
+
+	f.events.clear();
+	worker.result = -1;
+	Check(f.Ok(f.Req("library.rebakeAll")), "start all-failed batch");
+	core.ProcessPendingLibraryCommands();
+	f.bridge->OnUiTick();
+	Check(terminalRun(false) > repeatedId, "failure lists and a new ID also arrive when every track fails");
+
+	Check(f.Ok(f.Req("library.rebakeAll")), "accept a subsequent batch");
+	core.player.state = PlaybackState::Paused;
+	core.ProcessPendingLibraryCommands();
+	Check(worker.calls == 3 && !core.importBusy && !core.libraryRebakeActive &&
+		core.importProgress.finished && !core.importProgress.succeeded,
+		"game-thread playback recheck releases reservation without starting worker");
+	std::error_code ec;
+	fs::remove_all(root, ec);
+}
+
+enum class ImportAttributionCase { LegacySingleTrack, CommittedWithConcurrentTrack, LegacyAmbiguous };
+
+static void TestCoverEditingScreenshotAndDuplicateTitleImport(ImportAttributionCase scenario)
+{
+	const bool concurrent = scenario != ImportAttributionCase::LegacySingleTrack;
+	const bool knownTrack = scenario != ImportAttributionCase::LegacyAmbiguous;
+	BeginTest(!concurrent ? "cover_editing_screenshot_and_duplicate_title_import" :
+		knownTrack ? "import_attribution_with_concurrent_track" : "legacy_import_ambiguous_attribution");
 	using namespace GakuMotion;
 	using namespace GakuMotion::webpanel;
 	namespace fs = std::filesystem;
@@ -1449,6 +1809,7 @@ static void TestCoverEditingScreenshotAndDuplicateTitleImport()
 	Bug5TestFixture::motionsRoot = motionsRoot;
 	Bug5TestFixture::importStarted = false;
 	Bug5TestFixture::importReady = false;
+	Bug5TestFixture::committedDirectory.clear();
 	Bug5TestFixture::WriteTinyClip(motionsRoot / "Gimme x Gimme" / "motion.gkclip");
 	{
 		std::ofstream info(motionsRoot / "Gimme x Gimme" / "info.json", std::ios::binary | std::ios::trunc);
@@ -1528,19 +1889,36 @@ static void TestCoverEditingScreenshotAndDuplicateTitleImport()
 	const auto imp = ParseJson(bridge.HandleMessageForTest(importReq));
 	Check(imp.Find("ok")->boolValue, "library.import with mp3 and coverDataUri accepted");
 
+	const auto priorKey = core.loadedMotionKey;
 	core.ProcessPendingLibraryCommands(); // starts import
+	Check(Bug5TestFixture::importStarted && core.importBusy, "import worker is pending");
+	if (concurrent)
+	{
+		const auto unrelated = motionsRoot / "000_unrelated";
+		fs::create_directories(unrelated);
+		Bug5TestFixture::WriteTinyClip(unrelated / "motion.gkclip");
+		std::ofstream info(unrelated / "info.json", std::ios::binary | std::ios::trunc);
+		info << "{\"title\":\"00 External Drop\",\"fps\":60}\n";
+	}
+	if (scenario == ImportAttributionCase::CommittedWithConcurrentTrack)
+		Bug5TestFixture::committedDirectory = MotionPathToUtf8(motionsRoot / "Gimme_Gimme-70f876a6");
+	Bug5TestFixture::importReady = true;
 	core.ProcessPendingLibraryCommands(); // polls completion
 	bridge.OnUiTick();
 
-	Check(Bug5TestFixture::importStarted && core.motions.size() == 2, "new duplicate-title track added alongside existing entry");
-	Check(core.lastImportedKey == "Gimme_Gimme-70f876a6", "lastImportedKey resolves exact new folder id");
-	Check(core.loadedMotionKey == "Gimme_Gimme-70f876a6",
-		"PollImport auto-selects newly imported folder id instead of duplicate-title old entry");
+	Check(core.importProgress.succeeded && core.motions.size() == (concurrent ? 3 : 2),
+		"library contains every completed synthetic track");
+	const std::string expectedKey = knownTrack ? "Gimme_Gimme-70f876a6" : "";
+	Check(core.lastImportedKey == expectedKey, "lastImportedKey identifies only the committed directory");
+	Check(core.loadedMotionKey == (knownTrack ? expectedKey : priorKey),
+		"PollImport selects the committed track only when the result can be identified");
 	const int newIdx = FindPlaylistIndex(core.motions, "Gimme_Gimme-70f876a6");
-	Check(newIdx >= 0 && core.motions[newIdx].hasCover && core.motions[newIdx].coverFile == "cover.png",
-		"imported track persisted cover.png and hasCover=true");
-	Check(fs::is_regular_file(motionsRoot / "Gimme_Gimme-70f876a6" / "cover.png"),
-		"cover.png written to newly imported track folder");
+	Check(newIdx >= 0 && core.motions[newIdx].hasCover == knownTrack,
+		"library reports the cover only on the identified track");
+	Check(fs::is_regular_file(motionsRoot / "Gimme_Gimme-70f876a6" / "cover.png") == knownTrack,
+		"cover.png is written only when the result can be identified");
+	Check(!fs::exists(motionsRoot / "000_unrelated" / "cover.png"),
+		"pending cover never touches the concurrently added track");
 
 	// Check import.progress event carries importedKey
 	bool sawImportedKeyEvent = false;
@@ -1550,11 +1928,16 @@ static void TestCoverEditingScreenshotAndDuplicateTitleImport()
 		if (ev.Find("name") && ev.Find("name")->stringValue == "import.progress")
 		{
 			const auto* payload = ev.Find("payload");
-			if (payload && payload->Find("importedKey") && payload->Find("importedKey")->stringValue == "Gimme_Gimme-70f876a6")
+			if (payload && payload->Find("importedKey"))
+			{
 				sawImportedKeyEvent = true;
+				Check(payload->Find("importedKey")->IsString() &&
+					payload->Find("importedKey")->stringValue == expectedKey,
+					"import.progress reports the committed key or an explicit empty key");
+			}
 		}
 	}
-	Check(sawImportedKeyEvent, "import.progress event includes importedKey");
+	Check(sawImportedKeyEvent, "successful import always publishes its attribution result");
 
 	// 3. Direct library.setCover set & clear on old entry
 	const uint64_t revBeforeCover = core.libraryRevision;
@@ -1886,6 +2269,7 @@ static void TestPerSlotTimingAndRootOriginProbe()
 	Check(probes && probes->Size() == 4, "4 probes returned");
 	if (probes && probes->Size() == 4)
 	{
+		constexpr double kExpectedMetersPerMmdUnit = 0.080;
 		const auto* p0 = probes->At(0);
 		Check(p0->Find("hasRootOrigin") && p0->Find("hasRootOrigin")->boolValue &&
 			p0->Find("morphFrames") && p0->Find("morphFrames")->numberValue == 3.0 &&
@@ -1893,18 +2277,18 @@ static void TestPerSlotTimingAndRootOriginProbe()
 			"large >4096-frame VMD scans all bones and reads trailing morphFrames");
 		const auto* r0 = p0->Find("rootOrigin");
 		Check(r0 &&
-			std::fabs(r0->Find("x")->numberValue - (-10.0 * 0.07795)) < 1e-4 &&
-			std::fabs(r0->Find("y")->numberValue - (3.0 * 0.07795)) < 1e-4 &&
-			std::fabs(r0->Find("z")->numberValue - (5.0 * 0.07795)) < 1e-4,
-			"frame-0 Center + Groove converts to Unity rootOrigin * 0.07795 (ignoring later frame 12)");
+			std::fabs(r0->Find("x")->numberValue - (-10.0 * kExpectedMetersPerMmdUnit)) < 1e-4 &&
+			std::fabs(r0->Find("y")->numberValue - (3.0 * kExpectedMetersPerMmdUnit)) < 1e-4 &&
+			std::fabs(r0->Find("z")->numberValue - (5.0 * kExpectedMetersPerMmdUnit)) < 1e-4,
+			"frame-0 Center + Groove converts to Unity rootOrigin at 0.080 m/unit (ignoring later frame 12)");
 
 		const auto* p1 = probes->At(1);
 		const auto* r1 = p1->Find("rootOrigin");
-		// 全ての親 MMD pos=(2,0,0) -> Unity (-2,0,0); +90Y rot rotates Center Unity (-10,2,5) -> (5,2,10); total=(3,3,10)*0.07795
+		// After the parent rotation, parent (-2,0,0) + Center (5,2,10) + Groove (0,1,0) = (3,3,10) before scaling.
 		Check(p1->Find("hasRootOrigin")->boolValue && r1 &&
-			std::fabs(r1->Find("x")->numberValue - (3.0 * 0.07795)) < 1e-3 &&
-			std::fabs(r1->Find("y")->numberValue - (3.0 * 0.07795)) < 1e-3 &&
-			std::fabs(r1->Find("z")->numberValue - (10.0 * 0.07795)) < 1e-3,
+			std::fabs(r1->Find("x")->numberValue - (3.0 * kExpectedMetersPerMmdUnit)) < 1e-3 &&
+			std::fabs(r1->Find("y")->numberValue - (3.0 * kExpectedMetersPerMmdUnit)) < 1e-3 &&
+			std::fabs(r1->Find("z")->numberValue - (10.0 * kExpectedMetersPerMmdUnit)) < 1e-3,
 			"rotated parent hierarchy composes Center translation into Unity rootOrigin");
 
 		const auto* p2 = probes->At(2);
@@ -2018,6 +2402,92 @@ static void TestPerSlotTimingAndRootOriginProbe()
 	fs::remove_all(root, ec);
 }
 
+static void TestLanguageSynchronization()
+{
+	BeginTest("language_synchronization");
+	Core core;
+	core.enforceInjectionPolicy = true;
+	core.injectionPolicy.SetSceneAllowed(true);
+	core.injectionPolicy.SetCaptureHooksReady(true);
+	core.motionsRoot = "synthetic/motions";
+	std::string currentLang = "ja";
+	HostHooks hooks;
+	hooks.releaseFileDialog = [] {};
+	hooks.language = [&]() -> std::string { return currentLang; };
+	hooks.appearance = [&]() {
+		AppearanceInfo info;
+		info.ok = true;
+		info.theme = 2;
+		info.uiScale = 1.0f;
+		return info;
+	};
+	std::vector<std::string> events;
+	Bridge bridge(core, hooks);
+	bridge.SetEventSink(
+		[](void* userData, const char* json) {
+			static_cast<std::vector<std::string>*>(userData)->push_back(json);
+		},
+		&events);
+	bridge.OnShow();
+
+	const auto hello = ParseJson(bridge.HandleMessageForTest(
+		"{\"v\":1,\"id\":1,\"type\":\"request\",\"method\":\"motion.hello\",\"params\":{}}"));
+	const auto* supportedEvents = hello.Find("result")->Find("supportedEvents");
+	bool hasLangEvent = false;
+	if (supportedEvents)
+	{
+		for (size_t i = 0; i < supportedEvents->Size(); ++i)
+			if (supportedEvents->At(i)->stringValue == "language.changed") hasLangEvent = true;
+	}
+	Check(hasLangEvent, "motion.hello advertises language.changed");
+
+	const auto appRes = ParseJson(bridge.HandleMessageForTest(
+		"{\"v\":1,\"id\":2,\"type\":\"request\",\"method\":\"appearance.get\",\"params\":{}}"));
+	Check(appRes.Find("result")->Find("language")->stringValue == "ja",
+		"appearance.get exposes host language");
+
+	const auto stateRes = ParseJson(bridge.HandleMessageForTest(
+		"{\"v\":1,\"id\":3,\"type\":\"request\",\"method\":\"state.get\",\"params\":{}}"));
+	Check(stateRes.Find("result")->Find("language")->stringValue == "ja",
+		"state.get snapshot exposes host language");
+
+	bridge.OnUiTick();
+	bool sawBaselineLang = false;
+	for (const auto& raw : events)
+	{
+		const auto evt = ParseJson(raw);
+		if (evt.Find("name") && evt.Find("name")->stringValue == "language.changed" &&
+			evt.Find("payload")->Find("language")->stringValue == "ja")
+		{
+			sawBaselineLang = true;
+		}
+	}
+	Check(sawBaselineLang, "baseline tick emits language.changed");
+
+	events.clear();
+	currentLang = "en";
+	std::this_thread::sleep_for(std::chrono::milliseconds(260));
+	bridge.OnUiTick();
+	bool sawUpdatedLang = false;
+	bool sawUpdatedAppearance = false;
+	for (const auto& raw : events)
+	{
+		const auto evt = ParseJson(raw);
+		if (evt.Find("name") && evt.Find("name")->stringValue == "language.changed" &&
+			evt.Find("payload")->Find("language")->stringValue == "en")
+		{
+			sawUpdatedLang = true;
+		}
+		if (evt.Find("name") && evt.Find("name")->stringValue == "appearance.changed" &&
+			evt.Find("payload")->Find("language")->stringValue == "en")
+		{
+			sawUpdatedAppearance = true;
+		}
+	}
+	Check(sawUpdatedLang, "host language switch emits language.changed");
+	Check(sawUpdatedAppearance, "host language switch emits updated appearance.changed");
+}
+
 int main()
 {
 	std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -2025,12 +2495,14 @@ int main()
 	TestHelloCapabilities();
 	TestStateSnapshot();
 	TestTransportQueue();
+	TestScrubCommitReceipt();
 	TestPermissionGate();
 	TestLibraryGuards();
 	TestCameraStage();
 	TestFacialPositionSettings();
 	TestActorsToken();
 	TestBufferContract();
+	TestStageForkCompatibility();
 	TestEventsEnvelope();
 	TestDialogHostService();
 	TestShutdownInvalidation();
@@ -2042,14 +2514,19 @@ int main()
 	TestGazeSettings();
 	TestSoleStudio();
 	TestExperimentsTelemetry();
+	TestSoleIkDeveloperOptions();
 	TestDropPeek();
 	TestClockAudioEffectsAndCovers();
 	TestAudioPluginClientQueryCopiesStruct();
 	TestPlayingTickThrottlingAndClockEvents();
-	TestCoverEditingScreenshotAndDuplicateTitleImport();
+	TestLibraryRebakeAll();
+	TestCoverEditingScreenshotAndDuplicateTitleImport(ImportAttributionCase::LegacySingleTrack);
+	TestCoverEditingScreenshotAndDuplicateTitleImport(ImportAttributionCase::CommittedWithConcurrentTrack);
+	TestCoverEditingScreenshotAndDuplicateTitleImport(ImportAttributionCase::LegacyAmbiguous);
 	TestM4PortraitsAndFormation();
 	TestAsyncTrackCoverCache();
 	TestPerSlotTimingAndRootOriginProbe();
+	TestLanguageSynchronization();
 	std::printf("\nweb-panel bridge contracts: %d passed, %d failed\n", g_pass, g_fail);
 	return g_fail == 0 ? 0 : 1;
 }

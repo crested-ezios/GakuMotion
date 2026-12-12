@@ -5,6 +5,8 @@ using System.Runtime.InteropServices;
 using System.Text;
 using GakuMotion.VmdImporter.Native.Camera;
 using GakuMotion.VmdImporter.Native.Facial;
+using GakuMotion.VmdImporter.Native.Pipeline;
+using GakuMotion.VmdImporter.Vmd;
 
 /// <summary>
 /// Native ABI consumed by GakuMotion.dll (GkCsharpImport.hpp).
@@ -36,6 +38,38 @@ internal static unsafe class NativeExports
     [UnmanagedCallersOnly(EntryPoint = "GkCameraImporter_AbiVersion")]
     public static int CameraAbiVersion() => 1;
 
+    [UnmanagedCallersOnly(EntryPoint = "GkArmTwistSource_AbiVersion")]
+    public static int ArmTwistSourceAbiVersion() => 1;
+
+    /// <summary>Reads signed degrees [left upper, left lower, right upper, right lower] per frame.</summary>
+    [UnmanagedCallersOnly(EntryPoint = "GkArmTwistSource_Read")]
+    public static int ReadArmTwistSource(byte* sourceUtf8, float sourceFps, float clipFps, int frames,
+        float* targetAxes, float* outputFrameMajor, int outputFloats)
+    {
+        const int channels = SourceArmTwistReader.ChannelCount;
+        if (sourceUtf8 == null || targetAxes == null || outputFrameMajor == null ||
+            !SourceArmTwistReader.ValidDimensions(sourceFps, clipFps, frames)) return InvalidArgument;
+        if (outputFloats < frames * channels) return BufferTooSmall;
+        try
+        {
+            string? path = Marshal.PtrToStringUTF8((nint)sourceUtf8);
+            if (string.IsNullOrWhiteSpace(path)) return InvalidArgument;
+            var motion = VmdReader.Parse(path);
+            var axes = new ReadOnlySpan<float>(targetAxes, channels * 3);
+            float[] values = SourceArmTwistReader.Sample(motion, sourceFps, clipFps, frames, axes);
+            values.AsSpan().CopyTo(new Span<float>(outputFrameMajor, outputFloats));
+            return Ok;
+        }
+        catch (ArgumentException)
+        {
+            return InvalidArgument;
+        }
+        catch (Exception)
+        {
+            return Failed;
+        }
+    }
+
     [UnmanagedCallersOnly(EntryPoint = "GkMouthSource_AbiVersion")]
     public static int MouthSourceAbiVersion() => 1;
 
@@ -64,6 +98,16 @@ internal static unsafe class NativeExports
         int frames, float* outputFrameMajor, int outputFloats) =>
         ReadMouthSourceChannels(sourceUtf8, sourceFps, clipFps, frames, outputFrameMajor, outputFloats,
             MouthSourceReader.Layout.V2);
+
+    [UnmanagedCallersOnly(EntryPoint = "GkMouthSourceCustom_AbiVersion")]
+    public static int MouthSourceCustomAbiVersion() => 1;
+
+    /// <summary>Returns present, 絶望, 怒り口, おーい and residual unsupported values in frame-major order.</summary>
+    [UnmanagedCallersOnly(EntryPoint = "GkMouthSourceCustom_Read")]
+    public static int ReadMouthSourceCustom(byte* sourceUtf8, float sourceFps, float clipFps,
+        int frames, float* outputFrameMajor, int outputFloats) =>
+        ReadMouthSourceChannels(sourceUtf8, sourceFps, clipFps, frames, outputFrameMajor, outputFloats,
+            MouthSourceReader.Layout.Custom);
 
     private static int ReadMouthSourceChannels(byte* sourceUtf8, float sourceFps, float clipFps,
         int frames, float* outputFrameMajor, int outputFloats, MouthSourceReader.Layout layout)

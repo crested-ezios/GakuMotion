@@ -377,6 +377,36 @@ namespace GakuMotion::webpanel
 		bool muteSe = core_.guiMuteNativeSoundEffects.load();
 		if (hasMuteSe && !BoolParam(*patch, "muteNativeSoundEffects", muteSe))
 			return CmdResult::Err("invalid_params", "muteNativeSoundEffects must be a boolean");
+		const bool hasSoleIk = patch->Find("soleIkEnabled") || patch->Find("soleIkHorizontal") ||
+			patch->Find("soleIkVertical");
+		auto soleIk = core_.experimentalSoleIk;
+		if (hasSoleIk)
+		{
+			if (!Core::SoleIkDeveloperExperimentAvailable)
+				return CmdResult::Err("unsupported", "Sole IK requires the developer build");
+			if ((patch->Find("soleIkEnabled") && !BoolParam(*patch, "soleIkEnabled", soleIk.enabled)) ||
+				(patch->Find("soleIkHorizontal") && !BoolParam(*patch, "soleIkHorizontal", soleIk.allowHorizontal)) ||
+				(patch->Find("soleIkVertical") && !BoolParam(*patch, "soleIkVertical", soleIk.allowFloorLift)))
+				return CmdResult::Err("invalid_params", "Sole IK switches must be booleans");
+			if (soleIk.enabled && !core_.SoleIkReady())
+				return CmdResult::Err("unavailable", "Load a supported solo clip and calibrate the floor and soles");
+			if (soleIk.enabled && !soleIk.allowHorizontal && !soleIk.allowFloorLift)
+				return CmdResult::Err("invalid_params", "Select at least one sole IK axis");
+		}
+		if (patch->Find("sleeveCorrection"))
+		{
+			bool enabled = core_.sleeveCorrectionEnabled;
+			if (!BoolParam(*patch, "sleeveCorrection", enabled))
+				return CmdResult::Err("invalid_params", "sleeveCorrection must be a boolean");
+			std::string error;
+			if (core_.configRoot.empty() || !WriteTrackInfoJsonAtomically(
+				MotionPathFromUtf8(core_.configRoot + "/sleeve_correction.json"),
+				enabled ? "{\"enabled\":true}\n" : "{\"enabled\":false}\n", error))
+				return CmdResult::Err("save_failed", error);
+			core_.sleeveCorrectionEnabled = enabled;
+		}
+		if (hasSoleIk && !core_.SetSoleIkSettings(soleIk))
+			return CmdResult::Err("unavailable", "Sole IK is unavailable in the current pose");
 		core_.config.facialMikuMouthFit = mouth;
 		core_.config.facialMikuEyeFit = eye;
 		core_.config.facialMikuFitAllowUnverified = allow;

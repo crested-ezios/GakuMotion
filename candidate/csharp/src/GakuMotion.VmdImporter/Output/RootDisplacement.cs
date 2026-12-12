@@ -5,14 +5,14 @@ using GakuMotion.VmdImporter.Rig;
 
 /// <summary>
 /// Root displacement calculation and Hips trajectory extraction.
-/// Strictly replicates root_displacement.py with standard scale 0.07795f meters/unit (77.95 mm / unit).
+/// Uses unified 0.080f meters/unit (80 mm / MMD unit) matching Blender mmd_tools and camera scale.
 /// </summary>
 public static class RootDisplacement
 {
     /// <summary>
-    /// Authoritative default conversion scale: 0.07795 meters per MMD unit.
+    /// Authoritative default conversion scale: 0.080 meters per MMD unit.
     /// </summary>
-    public const float DefaultScale = 0.07795f;
+    public const float DefaultScale = 0.080f;
 
     /// <summary>
     /// Legacy fallback conversion scale: 0.083 meters per MMD unit.

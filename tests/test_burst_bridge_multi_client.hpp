@@ -51,6 +51,9 @@ namespace MultiBridgeFixture {
     inline int GBB_CALL Shutdown() { ++shutdowns; return GBB_OK; }
 }
 namespace GakuMotion {
+    struct BurstBridgeClientTestAccess {
+        static GbbApi& Api(BurstBridgeClient& client) { return client.api_; }
+    };
     struct BurstBridgeMultiClientTestAccess {
         static void SetSceneForceFilterSupported(BurstBridgeMultiClient& client) {
             client.supportsSceneForceFilter_=true;
@@ -220,6 +223,194 @@ namespace EnsemblePhysicsRuntimeFixture {
         Check(g_ensemblePhysics[0].actual == 1 && g_ensemblePhysics[0].fallback.GetStats().frames == 2 &&
             core.TrackForSlot(0)->controller.fallbackMuteAnimator,
             "a rejected native job in Photography activates the existing muted fallback");
+        ClearSecondaryPhysics(true);
+    }
+
+    static void TestSoloToEnsembleClearsLegacyBridge() {
+        using namespace GakuMotion;
+        BeginTest("solo-to-ensemble transition clears legacy single-actor bridge before multi publish");
+        static struct LegacyMock {
+            void* actor{};
+            uint64_t generation{1};
+            unsigned clears{};
+        } legacyMock;
+        legacyMock = {};
+        Core core;
+        std::array<int, 2> actors{}, animators{};
+        core.player.controller.fnGetLocalRotation = [](void*, float* q) {
+            q[0] = q[1] = q[2] = 0.f; q[3] = 1.f;
+        };
+        core.player.controller.fnGetLocalPosition = [](void*, float* p) {
+            p[0] = p[1] = p[2] = 0.f;
+        };
+        auto& legacyApi = BurstBridgeClientTestAccess::Api(g_burstBridge);
+        legacyApi = {};
+        legacyApi.size = sizeof(GbbApi);
+        legacyApi.version = GBB_API_VERSION;
+        legacyApi.publish = [](const GbbFrame* f) -> int {
+            legacyMock.actor = f->actor;
+            return GBB_OK;
+        };
+        legacyApi.clear = [](uint32_t) -> int {
+            ++legacyMock.clears;
+            ++legacyMock.generation;
+            legacyMock.actor = nullptr;
+            return GBB_OK;
+        };
+        legacyApi.get_status = [](GbbStatus* out) -> int {
+            *out = {};
+            out->size = sizeof(*out);
+            out->version = GBB_API_VERSION;
+            out->generation = legacyMock.generation;
+            out->actor = legacyMock.actor;
+            out->state = legacyMock.actor ? GBB_STATE_INJECTING : GBB_STATE_READY;
+            out->injected = legacyMock.actor ? 1u : 0u;
+            out->writes = legacyMock.actor ? 2u : 0u;
+            out->sequence = legacyMock.actor ? 1u : 0u;
+            out->source_frame = legacyMock.actor ? 10 : -1;
+            return GBB_OK;
+        };
+        legacyApi.get_perf = [](GbbPerf* out) -> int {
+            *out = {};
+            out->size = sizeof(*out);
+            out->version = GBB_API_VERSION;
+            return GBB_OK;
+        };
+        IdolBoneBinding soloBinding;
+        soloBinding.actor = &actors[0];
+        soloBinding.cachedAnimator = &animators[0];
+        soloBinding.boneTransforms = {&actors[0], &actors[1]};
+        soloBinding.boneHids = {0, 10};
+        Check(g_burstBridge.Publish(soloBinding, core.player.controller, 0.5f, 10) &&
+            g_burstBridge.HasCaptureInput() && legacyMock.actor == &actors[0],
+            "solo actor publishes to legacy single bridge");
+        g_physicsActor = &actors[0];
+        core.PublishSceneActors({{&actors[0], 1}, {&actors[1], 2}});
+        Check(core.formation.active && HasSoloPhysics(), "ensemble becomes active while solo bridge still holds input");
+        Check(ClearSoloPhysicsForEnsemble(core) && !g_burstBridge.HasCaptureInput() &&
+            !legacyMock.actor && legacyMock.clears >= 1 && !g_physicsActor && !g_capturePhysicsUnconfirmed,
+            "transitioning to ensemble clears the legacy single bridge so multi contexts do not alias");
+        ClearSecondaryPhysics(true);
+    }
+
+    static void TestPausedSixActorPreReleaseAndDepartedCleanup() {
+        using namespace GakuMotion;
+        using namespace MultiBridgeFixture;
+        BeginTest("paused six-actor pre-release and departed physics cleanup keep five surviving actors intact");
+        Core core;
+        std::array<int, 6> actors{}, animators{};
+        std::vector<SceneActorObservation> roster;
+        for (size_t i = 0; i < actors.size(); ++i)
+            roster.push_back({&actors[i], static_cast<int>(100 + i)});
+        core.player.controller.fnGetLocalRotation = [](void*, float* q) {
+            q[0] = q[1] = q[2] = 0.f; q[3] = 1.f;
+        };
+        core.player.controller.fnGetLocalPosition = [](void*, float* p) {
+            p[0] = p[1] = p[2] = 0.f;
+        };
+        core.PublishSceneActors(roster);
+        core.config.secondaryPhysicsBackend = 2;
+        core.player.state = PlaybackState::Paused;
+        core.player.currentTime = 12.5f;
+        for (size_t i = 0; i < actors.size(); ++i) {
+            const auto& slot = core.formation.slots[i];
+            core.ConfigureFormationTrackForSlot(slot, nullptr, false);
+            auto& binding = core.TrackForSlot(static_cast<int>(i))->controller.bindings[&actors[i]];
+            binding.actor = &actors[i];
+            binding.cachedAnimator = &animators[i];
+            binding.boneTransforms = {&actors[i]};
+            binding.boneHids = {0};
+            binding.bindPoseCaptured = true;
+        }
+        BurstBridgeMultiClientTestAccess::Install(g_multiBurstBridge);
+        for (size_t i = 0; i < actors.size(); ++i)
+            DispatchEnsemblePhysics(core, &actors[i], 90, 1.f / 60.f, std::chrono::steady_clock::now(), true);
+
+        const auto slot5Token = g_multiBurstBridge.State(4).token;
+        const auto slot6Token = g_multiBurstBridge.State(5).token;
+        Check(core.formation.slots.size() == 6 && slot5Token && slot6Token,
+            "all six slots hold active native physics contexts");
+
+        refuseDestroy = true;
+        Check(!core.ReleaseActorByInstanceId(105, true, [&](void* actor, uint64_t token) {
+            return ReleaseActorSecondaryPhysics(core, actor, token, false);
+        }), "unconfirmed physics release rejects actor release without dropping bindings");
+        Check(core.formation.slots.size() == 6 && core.TrackForSlot(5) != nullptr && Find(slot6Token),
+            "rejected release preserves the sixth slot and track");
+        refuseDestroy = false;
+        g_capturePhysicsUnconfirmed = false;
+
+        Check(core.ReleaseActorByInstanceId(105, true, [&](void* actor, uint64_t token) {
+            return ReleaseActorSecondaryPhysics(core, actor, token, false);
+        }), "confirmed physics release cleans up the sixth actor while paused");
+        Check(!Find(slot6Token) && core.formation.slots.size() == 5 &&
+            core.formationTracks.size() == 5 &&
+            core.player.state == PlaybackState::Paused &&
+            std::fabs(core.player.currentTime - 12.5f) < 1e-4f &&
+            g_multiBurstBridge.State(4).token == slot5Token,
+            "five surviving actors keep their bindings, physics contexts, and paused playback position");
+
+        const auto slot4Token = g_multiBurstBridge.State(4).token;
+        const auto departedEntry = core.sceneActorRegistry.Entries()[4];
+        Check(ReleaseActorSecondaryPhysics(core, departedEntry.actor, departedEntry.token, true) && !Find(slot4Token),
+            "departed physics cleanup destroys the native physics context before roster shrink");
+        core.PublishSceneActors({roster[0], roster[1], roster[2], roster[3]});
+        Check(core.formation.slots.size() == 4 && core.player.state == PlaybackState::Paused,
+            "roster shrinks cleanly to four actors while keeping paused state");
+
+        // Regression test for partial Photography probe dip after actor deletion:
+        // official actor remains eligible while extra actors transiently report ineligible (count == 1 < 2).
+        static void* officialActorPtr = nullptr;
+        officialActorPtr = roster[0].actor;
+        core.fnEnsembleActorEligible = [](void* a) -> bool {
+            return a == officialActorPtr;
+        };
+        for (int frame = 0; frame < 4; ++frame) {
+            core.PublishSceneActors({roster[0], roster[1], roster[2], roster[3]});
+            Check(core.formation.active && core.formationTracks.size() == 4,
+                "single-official-actor probe dip preserves active formation and all surviving tracks");
+        }
+
+        // Regression test: if probe misses exceed hysteresis while drivable extra actors remain alive,
+        // retiring a live actor's track resets its Hips/pose back to rest before discarding bindings.
+        struct FakeNode { float p[3]{0.f, 0.9f, 0.f}; float q[4]{0.f, 0.f, 0.f, 1.f}; };
+        static FakeNode fakeRoots[4];
+        static FakeNode* activeNode = &fakeRoots[1];
+        (void)activeNode;
+        auto* track1 = core.TrackForSlot(1);
+        Check(track1 != nullptr, "slot 1 track exists before hysteresis exhaustion");
+        if (track1) {
+            auto& b1 = track1->controller.bindings[roster[1].actor];
+            b1.rootTransform = &fakeRoots[1];
+            b1.restActorPos = {0.f, 0.f, 0.f};
+            b1.restActorRot = {0.f, 0.f, 0.f, 1.f};
+            b1.restRootPos = {0.f, 0.9f, 0.f};
+            b1.poseApplied = true;
+            b1.defensivelyMuted = false;
+            b1.animatorStateCaptured = false;
+            fakeRoots[1].p[0] = -3.05f; fakeRoots[1].p[1] = 0.9f; fakeRoots[1].p[2] = 1.25f;
+            track1->controller.fnGetWorldPosition = [](void* tr, float* out) {
+                const auto* n = static_cast<const FakeNode*>(tr);
+                out[0] = n->p[0]; out[1] = n->p[1]; out[2] = n->p[2];
+            };
+            track1->controller.fnSetWorldPosition = [](void* tr, float x, float y, float z) {
+                auto* n = static_cast<FakeNode*>(tr);
+                n->p[0] = x; n->p[1] = y; n->p[2] = z;
+            };
+            track1->controller.fnSetWorldRotation = [](void* tr, float x, float y, float z, float w) {
+                auto* n = static_cast<FakeNode*>(tr);
+                n->q[0] = x; n->q[1] = y; n->q[2] = z; n->q[3] = w;
+            };
+        }
+        // Push past the hysteresis ceiling (5 misses) so Step 1 retires extra live tracks.
+        core.PublishSceneActors({roster[0], roster[1], roster[2], roster[3]});
+        core.PublishSceneActors({roster[0], roster[1], roster[2], roster[3]});
+        Check(std::fabs(fakeRoots[1].p[0]) < 1e-4f && std::fabs(fakeRoots[1].p[2]) < 1e-4f,
+            "retiring a still-drivable extra track restores its Hips rest position even without animator muting");
+
+        core.fnEnsembleActorEligible = nullptr;
+        core.StopPerformance();
+        core.AbandonScene();
         ClearSecondaryPhysics(true);
     }
 }

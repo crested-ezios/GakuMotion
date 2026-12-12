@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CameraPage } from '@/motion/pages/CameraPage'
@@ -6,6 +6,7 @@ import { DeveloperPage } from '@/motion/pages/DeveloperPage'
 import { StagePage } from '@/motion/pages/StagePage'
 import { SettingsPage } from '@/motion/pages/SettingsPage'
 import { MotionPage } from '@/motion/pages/MotionPage'
+import { ImportProgressModal } from '@/motion/components/ImportProgressModal'
 import { setMotionBridge } from '@/motion/bridge'
 import { MotionMockBridgeClient } from '@/motion/mock'
 import { motionStore } from '@/motion/store'
@@ -27,12 +28,20 @@ afterEach(() => {
 })
 
 describe('CameraPage', () => {
+  it('renders a top-level h1 title without decorative icons on secondary section headers', () => {
+    const { container } = render(<CameraPage />)
+    expect(screen.getByRole('heading', { level: 1, name: '镜头设置' })).toBeInTheDocument()
+    const sectionTitles = container.querySelectorAll('section h3')
+    for (const heading of sectionTitles) {
+      expect(heading.querySelector('svg')).toBeNull()
+    }
+  })
+
   it('applies mode changes through the pending acknowledgement flow', async () => {
     const user = userEvent.setup()
     const spy = vi.spyOn(bridge, 'request')
     render(<CameraPage />)
-    await user.click(screen.getByRole('combobox', { name: '镜头模式' }))
-    await user.click(await screen.findByRole('option', { name: '跟随' }))
+    await user.click(screen.getByRole('button', { name: '跟随' }))
     await waitFor(() => expect(motionStore.getState().cameraPending).toBe(false))
     expect(motionStore.getState().camera.settings.mode).toBe(2)
     expect(motionStore.getState().camera.settings.followBehavior).toBe(1)
@@ -53,6 +62,14 @@ describe('CameraPage', () => {
 })
 
 describe('StagePage', () => {
+  it('renders a top-level h1 title without decorative icons on secondary section headers', () => {
+    const { container } = render(<StagePage />)
+    expect(screen.getByRole('heading', { level: 1, name: '舞台设置' })).toBeInTheDocument()
+    for (const heading of container.querySelectorAll('section h3')) {
+      expect(heading.querySelector('svg')).toBeNull()
+    }
+  })
+
   it('toggles lighting and keeps the native camera shadow linkage', async () => {
     const user = userEvent.setup()
     render(<StagePage />)
@@ -73,12 +90,17 @@ describe('StagePage', () => {
 })
 
 describe('DeveloperPage', () => {
+  it('renders a top-level h1 title', () => {
+    render(<DeveloperPage />)
+    expect(screen.getByRole('heading', { level: 1, name: '开发者选项' })).toBeInTheDocument()
+  })
+
   it('defaults muteNativeSoundEffects on and toggles it via experiments.set', async () => {
     const user = userEvent.setup()
     render(<DeveloperPage />)
     expect(screen.queryByRole('checkbox', { name: '腰部支撑' })).toBeNull()
     expect(screen.queryByRole('checkbox', { name: 'BeforeQuartz' })).toBeNull()
-    const checkbox = screen.getByRole('checkbox', { name: '播放 MMD 时屏蔽游戏音效（默认开启）' })
+    const checkbox = screen.getByRole('checkbox', { name: '播放 MMD 时屏蔽游戏音效' })
     expect(checkbox).toBeChecked()
     await user.click(checkbox)
     await waitFor(() => expect(motionStore.getState().experiments.settings.muteNativeSoundEffects).toBe(false))
@@ -86,6 +108,72 @@ describe('DeveloperPage', () => {
 })
 
 describe('SettingsPage', () => {
+  it('lists failed migration tracks across pages and does not reopen an acknowledged result', async () => {
+    bridge.close()
+    bridge = new MotionMockBridgeClient({ rebakeScenario: 'failures' })
+    const subscriptions = vi.spyOn(bridge, 'on')
+    setMotionBridge(bridge)
+    motionStore.reset()
+    await motionStore.start()
+    const failureTitles = motionStore.getState().library.entries.slice(0, 2).map((entry) => entry.title)
+    expect(failureTitles).toHaveLength(2)
+    const user = userEvent.setup()
+    const { rerender } = render(<><SettingsPage /><ImportProgressModal /></>)
+
+    await user.click(screen.getByRole('button', { name: '一键重烘焙' }))
+    await user.click(screen.getByRole('button', { name: '开始重烘焙' }))
+    rerender(<><CameraPage /><ImportProgressModal /></>)
+
+    const dialog = await screen.findByRole('dialog', { name: '批量重烘焙结果' })
+    for (const title of failureTitles) expect(within(dialog).getByText(title)).toBeInTheDocument()
+    expect(within(dialog).getByText('建议手动删除这些曲目，再用原素材重新导入。')).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: '关闭' }))
+
+    const subscription = subscriptions.mock.calls.find(([event]) => event === 'import.progress')
+    const result = motionStore.getState().rebakeResult
+    if (!subscription || !result) throw new Error('Expected a batch result and its progress subscription')
+    await act(async () => subscription[1]({ ...result }))
+    expect(screen.queryByRole('dialog', { name: '批量重烘焙结果' })).not.toBeInTheDocument()
+
+    rerender(<><SettingsPage /><ImportProgressModal /></>)
+    await user.click(screen.getByRole('button', { name: '查看上次结果' }))
+    expect(screen.getByRole('dialog', { name: '批量重烘焙结果' })).toBeInTheDocument()
+  })
+
+
+  it('starts one batch rebake only after explicit confirmation', async () => {
+    const user = userEvent.setup()
+    const requests = vi.spyOn(bridge, 'request')
+    const selected = motionStore.getState().selectedLibraryKey
+    render(<SettingsPage />)
+
+    const rebake = screen.getByRole('button', { name: '一键重烘焙' })
+    await user.click(rebake)
+    expect(screen.getByRole('alertdialog', { name: '批量替换身体动作缓存？' })).toBeInTheDocument()
+    expect(screen.getByText('该操作不可逆')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '取消' }))
+    expect(requests).not.toHaveBeenCalledWith('library.rebakeAll', {})
+
+    await user.click(rebake)
+    await user.click(screen.getByRole('button', { name: '开始重烘焙' }))
+    expect(requests.mock.calls.filter(([method]) => method === 'library.rebakeAll')).toEqual([
+      ['library.rebakeAll', {}],
+    ])
+    expect(motionStore.getState().importUi.visible).toBe(true)
+    expect(motionStore.getState().selectedLibraryKey).toBe(selected)
+    expect(rebake).toBeDisabled()
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('批量重烘焙完成（模拟）'))
+    expect(motionStore.getState().selectedLibraryKey).toBe(selected)
+  })
+
+  it('renders a top-level h1 title without decorative icons on secondary section headers', () => {
+    const { container } = render(<SettingsPage />)
+    expect(screen.getByRole('heading', { level: 1, name: '设置' })).toBeInTheDocument()
+    for (const heading of container.querySelectorAll('section h3')) {
+      expect(heading.querySelector('svg')).toBeNull()
+    }
+  })
+
   it('lists the static hotkey table and switches physics backend', async () => {
     const user = userEvent.setup()
     render(<SettingsPage />)
@@ -148,7 +236,12 @@ describe('MotionPage', () => {
     await motionStore.start()
 
     const user = userEvent.setup()
-    render(<MotionPage />)
+    const { container } = render(<MotionPage />)
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
+    expect(screen.getByRole('heading', { level: 1, name: '动作设置' })).toBeInTheDocument()
+    for (const heading of container.querySelectorAll('section h3')) {
+      expect(heading.querySelector('svg')).toBeNull()
+    }
     expect(screen.getByTestId('actor-slot-strip')).toBeInTheDocument()
     expect(screen.getByText('1号位')).toBeInTheDocument()
     await user.click(screen.getByText('高级动作设置'))

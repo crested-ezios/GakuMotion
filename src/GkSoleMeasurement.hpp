@@ -3,8 +3,11 @@
 #include "GkMotionData.hpp"
 #include "GkJsonLite.hpp"
 #include "GkSoleProxyProfile.hpp"
+#include <algorithm>
 #include <array>
 #include <limits>
+#include <utility>
+#include <vector>
 
 namespace GakuMotion
 {
@@ -53,6 +56,9 @@ namespace GakuMotion
 		// Both feet need separate calibration; never mirror arbitrary rig axes.
 		// Zero initial points intentionally mean "unconfigured", not a shoe shape.
 		std::array<std::array<Vector3, 3>, 2> points{}; // heel, forefoot, toe
+		// Measured shoe geometry for plane clearance, in the same foot frame.
+		std::array<std::vector<Vector3>, 2> floorPoints{};
+		static constexpr size_t MinFloorPoints = 4, MaxFloorPoints = 128;
 		static constexpr auto Profile = "saki-training-boots";
 
 		bool IsValid() const
@@ -69,6 +75,17 @@ namespace GakuMotion
 				if (shoeCalibrated && !useBootProxy && (sole::Dot(foot[0] - foot[1], foot[0] - foot[1]) < 1e-6f ||
 					sole::Dot(foot[1] - foot[2], foot[1] - foot[2]) < 1e-6f))
 					return false;
+			}
+			if (floorPoints[0].empty() != floorPoints[1].empty()) return false;
+			if (!floorPoints[0].empty())
+			{
+				if (useBootProxy) return false;
+				for (const auto& foot : floorPoints)
+				{
+					if (foot.size() < MinFloorPoints || foot.size() > MaxFloorPoints) return false;
+					for (const auto& p : foot)
+						if (!sole::Finite(p) || sole::Dot(p, p) > .25f) return false;
+				}
 			}
 			if (useBootProxy)
 				for (int side = 0; side < 2; ++side)
@@ -96,8 +113,12 @@ namespace GakuMotion
 				displayBandM)
 				return false;
 			for (int side = 0; side < 2; ++side)
+			{
 				for (int i = 0; i < 3; ++i)
 					if (!sole::Same(points[side][i], s.points[side][i])) return false;
+				if (!std::equal(floorPoints[side].begin(), floorPoints[side].end(),
+					s.floorPoints[side].begin(), s.floorPoints[side].end(), sole::Same)) return false;
+			}
 			return true;
 		}
 	};
@@ -129,6 +150,7 @@ namespace GakuMotion
 		std::array<SolePointMeasurement, 3> points{};
 		std::array<SolePatchMeasurement, 2> patches{}; // heel and forefoot, rotation-only metres
 		float minimumDistanceM{0}, maximumPenetrationM{0};
+		float floorMinimumDistanceM{0};
 	};
 
 	struct SoleMeasurementSnapshot
@@ -181,6 +203,18 @@ namespace GakuMotion
 					patch.maximumPenetrationM = (std::max)(patch.maximumPenetrationM, corner.penetrationM);
 				}
 			}
+		result.floorMinimumDistanceM = result.minimumDistanceM;
+		const auto& floorPoints = settings.floorPoints[side];
+		if (!floorPoints.empty())
+		{
+			// Move the plane normal into foot space once for all envelope vertices.
+			const auto footNormal = rotation.Inverse().Rotate(settings.planeNormal);
+			float minimum = (std::numeric_limits<float>::max)();
+			for (const auto& p : floorPoints)
+				minimum = (std::min)(minimum, sole::Dot(footNormal, p));
+			result.floorMinimumDistanceM = sole::Dot(settings.planeNormal, pose.ankle) - settings.planeOffsetM + minimum;
+			if (!std::isfinite(result.floorMinimumDistanceM)) return {};
+		}
 		return result;
 	}
 
@@ -236,8 +270,22 @@ namespace GakuMotion
 			if (!foot || !foot->IsArray() || foot->Size() != 3) return reject();
 			for (int i = 0; i < 3; ++i) if (!vector(foot->At(i), next.points[side][i])) return reject();
 		}
+		const std::array floorInputs{s->Find("left_floor_points_m"), s->Find("right_floor_points_m")};
+		if (floorInputs[0] || floorInputs[1])
+		{
+			for (size_t side = 0; side < floorInputs.size(); ++side)
+			{
+				const auto* foot = floorInputs[side];
+				if (!foot || !foot->IsArray() || foot->Size() < SoleMeasurementSettings::MinFloorPoints ||
+					foot->Size() > SoleMeasurementSettings::MaxFloorPoints) return reject();
+				auto& points = next.floorPoints[side];
+				points.resize(foot->Size());
+				for (size_t i = 0; i < points.size(); ++i)
+					if (!vector(foot->At(i), points[i])) return reject();
+			}
+		}
 		if (!next.IsValid()) return reject();
-		output = next;
+		output = std::move(next);
 		error.clear();
 		return true;
 	}
@@ -270,6 +318,18 @@ namespace GakuMotion
 			}
 			out << ']';
 		}
+		if (!s.floorPoints[0].empty())
+			for (int side = 0; side < 2; ++side)
+			{
+				out << ",\n    \"" << (side == 0 ? "left_floor_points_m" : "right_floor_points_m") << "\": [";
+				const auto& points = s.floorPoints[side];
+				for (size_t i = 0; i < points.size(); ++i)
+				{
+					if (i) out << ',';
+					vector(points[i]);
+				}
+				out << ']';
+			}
 		out << "\n  }\n}\n";
 		return out.str();
 	}

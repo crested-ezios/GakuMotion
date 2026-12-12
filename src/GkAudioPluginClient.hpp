@@ -285,11 +285,7 @@ namespace GakuMotion::audio
 			const GakuAudioServiceV1* svc = ResolveLocked();
 			if (svc && svc->getActivePreset)
 			{
-				if (hasPendingOverride_ && !desiredPresetId_.empty() && svc->setActivePreset)
-				{
-					svc->setActivePreset(svc->context, desiredPresetId_.c_str());
-					hasPendingOverride_ = false;
-				}
+				ApplyPendingPresetLocked(svc);
 				char idBuf[64]{};
 				if (svc->getActivePreset(svc->context, idBuf, sizeof(idBuf)) == GAKU_OK && idBuf[0] != '\0')
 				{
@@ -311,13 +307,14 @@ namespace GakuMotion::audio
 			const GakuAudioServiceV1* svc = ResolveLocked();
 			if (svc && svc->setActivePreset)
 			{
-				const GakuStatus st = svc->setActivePreset(svc->context, presetId.c_str());
+				const std::string normalized = NormalizePresetIdForServiceLocked(svc, presetId);
+				const GakuStatus st = svc->setActivePreset(svc->context, normalized.c_str());
 				if (st != GAKU_OK)
 				{
 					if (error) *error = "unknown audio effect preset: " + presetId;
 					return false;
 				}
-				desiredPresetId_ = presetId;
+				desiredPresetId_ = normalized;
 				hasPendingOverride_ = false;
 				SavePersistedPresetLocked();
 				return true;
@@ -417,23 +414,60 @@ namespace GakuMotion::audio
 			{
 				queriedService_ = candidate;
 				cachedService_ = &queriedService_;
-				if (hasPendingOverride_ && !desiredPresetId_.empty() && cachedService_->setActivePreset)
-				{
-					cachedService_->setActivePreset(cachedService_->context, desiredPresetId_.c_str());
-					hasPendingOverride_ = false;
-				}
+				ApplyPendingPresetLocked(cachedService_);
 			}
 			return cachedService_;
+		}
+
+		std::string NormalizePresetIdForServiceLocked(const GakuAudioServiceV1* svc, const std::string& id, bool fallbackUnknownToDefault = false) const
+		{
+			if (!svc || !svc->getPresetCount || !svc->getPreset)
+				return id;
+			if (id != "flat" && !fallbackUnknownToDefault)
+				return id;
+			const uint32_t count = svc->getPresetCount(svc->context);
+			bool hasOff = false;
+			bool hasFlat = false;
+			std::string firstId;
+			for (uint32_t i = 0; i < count; ++i)
+			{
+				GakuAudioEffectPresetV1 p{};
+				p.abiVersion = GAKU_AUDIO_VERSION;
+				p.structSize = sizeof(p);
+				if (svc->getPreset(svc->context, i, &p) == GAKU_OK)
+				{
+					if (firstId.empty() && p.id[0] != '\0') firstId = p.id;
+					if (id == p.id) return id;
+					if (std::strcmp(p.id, "off") == 0) hasOff = true;
+					if (std::strcmp(p.id, "flat") == 0) hasFlat = true;
+				}
+			}
+			if (id == "flat")
+				return hasOff ? std::string("off") : id;
+			if (!fallbackUnknownToDefault)
+				return id;
+			if (hasOff) return std::string("off");
+			if (hasFlat) return std::string("flat");
+			return firstId.empty() ? id : firstId;
+		}
+
+		void ApplyPendingPresetLocked(const GakuAudioServiceV1* svc)
+		{
+			if (!hasPendingOverride_ || desiredPresetId_.empty() || !svc || !svc->setActivePreset)
+				return;
+			const std::string normalized = NormalizePresetIdForServiceLocked(svc, desiredPresetId_, true);
+			if (svc->setActivePreset(svc->context, normalized.c_str()) == GAKU_OK && normalized != desiredPresetId_)
+			{
+				desiredPresetId_ = normalized;
+				SavePersistedPresetLocked();
+			}
+			hasPendingOverride_ = false;
 		}
 
 		void ApplyPendingPreset(const GakuAudioServiceV1* svc)
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
-			if (hasPendingOverride_ && !desiredPresetId_.empty() && svc && svc->setActivePreset)
-			{
-				svc->setActivePreset(svc->context, desiredPresetId_.c_str());
-				hasPendingOverride_ = false;
-			}
+			ApplyPendingPresetLocked(svc);
 		}
 
 		std::filesystem::path PresetFilePathLocked() const

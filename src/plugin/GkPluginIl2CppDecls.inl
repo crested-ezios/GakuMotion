@@ -79,6 +79,11 @@
 		g_actorAnimatorMap.clear();
 	}
 
+	void HelperEraseActorAnimatorCache(void* actor)
+	{
+		if (actor) g_actorAnimatorMap.erase(actor);
+	}
+
 	void* HelperGetActorAnimator(void* actor)
 	{
 		if (!actor) return nullptr;

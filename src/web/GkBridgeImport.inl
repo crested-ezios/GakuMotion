@@ -360,7 +360,7 @@ namespace GakuMotion::webpanel
 		}
 
 		std::lock_guard<std::recursive_mutex> lock(core_.stateMutex);
-		if (core_.importBusy || core_.cameraImportBusy || core_.libraryScan.valid())
+		if (core_.libraryRebakeActive || core_.importBusy || core_.cameraImportBusy || core_.libraryScan.valid())
 			return CmdResult::Err("busy", "正在导入，请等待完成后保存");
 		if (edit)
 		{

@@ -93,10 +93,11 @@ namespace GakuMotion
 		const auto root = MotionPathFromUtf8(motionsRoot);
 		std::error_code ec;
 		if (!std::filesystem::is_directory(root, ec)) return {};
+		std::string found;
 		for (std::filesystem::directory_iterator it(root, ec), end; it != end && !ec; it.increment(ec))
 		{
 			const auto& entry = *it;
-			if (entry.path().filename() == ".gakumotion-trash") continue;
+			if (entry.path().filename() == LibraryDelete::LegacyTrashDirectoryName) continue;
 			if (!entry.is_directory(ec)) continue;
 			const auto utf8Name = entry.path().filename().u8string();
 			std::string name(utf8Name.begin(), utf8Name.end());
@@ -105,11 +106,13 @@ namespace GakuMotion
 			{
 				if (std::filesystem::exists(entry.path() / candidate, ec))
 				{
-					return MotionPathToUtf8(entry.path());
+					if (!found.empty()) return {};
+					found = MotionPathToUtf8(entry.path());
+					break;
 				}
 			}
 		}
-		return {};
+		return ec ? std::string{} : found;
 	}
 
 	inline void Core::PollImport()
@@ -127,15 +130,40 @@ namespace GakuMotion
 				importProgress.active = false;
 				importProgress.finished = true;
 				importProgress.succeeded = (state > 0);
-				if (state > 0)
+				if (libraryRebakeActive)
+				{
+					libraryRebakeActive = false;
+					importProgress.stage = "REBAKE";
+					// An interrupted batch may have published earlier tracks.
+					RefreshMotionLibrary();
+					if (state > 0) importProgress.progress = 1.0f;
+					else if (importProgress.errorDetail.empty()) importProgress.errorDetail = result;
+				}
+				else if (state > 0)
 				{
 					importProgress.progress = 1.0f;
 					if (importProgress.statusText.empty()) importProgress.statusText = "导入完成";
 
 					const bool isNewImport = pendingImportEditKey.empty() && activeImportEditDir.empty();
 					std::string targetDir = activeImportEditDir;
-					if (targetDir.empty())
-						targetDir = FindNewlyAddedMotionDirLocked();
+					if (isNewImport)
+					{
+						if (importProgress.committedDirectory.empty())
+						{
+							// Legacy polling can identify a new track only if there is one candidate.
+							targetDir = FindNewlyAddedMotionDirLocked();
+						}
+						else
+						{
+							const auto committed = MotionPathFromUtf8(importProgress.committedDirectory).lexically_normal();
+							std::error_code error;
+							if (MotionPathEqualsUtf8(MotionPathToUtf8(committed.parent_path()), motionsRoot) &&
+								committed.filename() != LibraryDelete::LegacyTrashDirectoryName &&
+								!pendingImportExistingKeys.count(MotionPathToUtf8(committed.filename())) &&
+								LibraryDelete::PlainDirectory(committed, error))
+								targetDir = MotionPathToUtf8(committed);
+						}
+					}
 
 					if (!targetDir.empty() && (pendingImportCover.clear || (pendingImportCover.set && !pendingImportCover.dataUri.empty())))
 					{
@@ -160,27 +188,13 @@ namespace GakuMotion
 						if (FindPlaylistIndex(motions, pendingImportEditKey) >= 0)
 							importedKey = pendingImportEditKey;
 					}
-					else
+					else if (!targetDir.empty())
 					{
-						for (const auto& entry : motions)
+						const auto imported = std::find_if(motions.begin(), motions.end(), [&](const auto& entry)
 						{
-							if (!pendingImportExistingKeys.count(entry.name))
-							{
-								importedKey = entry.name;
-								break;
-							}
-						}
-						if (importedKey.empty() && !targetDir.empty())
-						{
-							for (const auto& entry : motions)
-							{
-								if (MotionPathEqualsUtf8(entry.dir, targetDir))
-								{
-									importedKey = entry.name;
-									break;
-								}
-							}
-						}
+							return MotionPathEqualsUtf8(entry.dir, targetDir);
+						});
+						if (imported != motions.end()) importedKey = imported->name;
 					}
 					lastImportedKey = importedKey;
 
@@ -368,6 +382,8 @@ namespace GakuMotion
 		player.clip = MotionClip{};
 		player.currentMotionDir.clear();
 		player.loadedMotionFile.clear();
+		player.hasResolvedAudio = false;
+		player.audioSourceDuration = 0.0f;
 		currentMotionIndex = -1;
 		loadedMotionKey.clear();
 		loadedMotionEntry = {};

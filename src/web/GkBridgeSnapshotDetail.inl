@@ -25,9 +25,27 @@ namespace GakuMotion::webpanel
 			",\"stage\":" + JString(progress.stage) +
 			",\"statusText\":" + JString(progress.statusText) +
 			",\"errorDetail\":" + JString(progress.errorDetail);
-		if (progress.finished && progress.succeeded && !core_.lastImportedKey.empty())
+		if (progress.finished && progress.succeeded && progress.stage != "REBAKE")
 		{
 			json += ",\"importedKey\":" + JString(core_.lastImportedKey);
+		}
+		if (progress.stage == "REBAKE" && progress.rebakeRunId != 0)
+		{
+			json += ",\"rebakeRunId\":" + std::to_string(progress.rebakeRunId);
+			if (progress.finished && !progress.rebakeFailedTracks.empty())
+			{
+				json += ",\"rebakeFailedTracks\":[";
+				bool first = true;
+				for (const auto& name : progress.rebakeFailedTracks)
+				{
+					if (!first) json.push_back(',');
+					first = false;
+					json += JString(name);
+				}
+				json.push_back(']');
+			}
+			if (progress.finished && progress.rebakeFailedTracksTruncated)
+				json += ",\"rebakeFailedTracksTruncated\":true";
 		}
 		json += "}";
 		return json;
@@ -253,6 +271,7 @@ namespace GakuMotion::webpanel
 		case MikuFitDecision::UnsupportedEyeSource: return "已回退：源眼眉未覆盖";
 		case MikuFitDecision::ExternalSoftA: return "已应用：麟羽轻开口";
 		case MikuFitDecision::ExternalMouthV2: return "已应用：麟羽扩展口型";
+		case MikuFitDecision::ExternalCustomSurrogate: return "已应用：麟羽自定义口型";
 		case MikuFitDecision::NativeAuthored: return "已回退：保留显式原生通道";
 		case MikuFitDecision::UnknownFace: return "已回退：实际脸型未匹配";
 		case MikuFitDecision::CharacterMismatch: return "已回退：角色身份不一致";
@@ -288,8 +307,17 @@ namespace GakuMotion::webpanel
 			",\"mikuFitAllowUnverified\":" + JBool(allow) +
 			",\"waistSupport\":true" +
 			",\"beforeQuartz\":" + JBool(core_.guiPhysicsBackend.load() == 2) +
+			",\"sleeveCorrection\":" + JBool(core_.sleeveCorrectionEnabled) +
+			",\"soleIkEnabled\":" + JBool(core_.experimentalSoleIk.enabled) +
+			",\"soleIkHorizontal\":" + JBool(core_.experimentalSoleIk.allowHorizontal) +
+			",\"soleIkVertical\":" + JBool(core_.experimentalSoleIk.allowFloorLift) +
 			",\"muteNativeSoundEffects\":" + JBool(core_.guiMuteNativeSoundEffects.load()) + "}";
 		return "{\"settings\":" + settingsJson +
+#ifdef GKMOTION_ENABLE_SLEEVE_CORRECTION
+			",\"sleeveCorrectionAvailable\":" + JBool(core_.sleeveCorrectionAvailable) +
+#endif
+			",\"soleIkAvailable\":" + JBool(Core::SoleIkDeveloperExperimentAvailable) +
+			",\"soleIkReady\":" + JBool(core_.SoleIkReady()) +
 			",\"mouthFitStatus\":" + JString(mouthFitStatus) +
 			",\"eyeFitStatus\":" + JString(eyeFitStatus) +
 			",\"fittedFaceLabel\":" + JString(fittedFaceLabel) +
@@ -351,17 +379,48 @@ namespace GakuMotion::webpanel
 			",\"physicsBackend\":" + JNum(core_.guiPhysicsBackend.load()) + "}";
 	}
 
+	inline std::string Bridge::NormalizeLanguageTag(const std::string& lang)
+	{
+		if (lang == "en" || lang == "zh-CN" || lang == "zh-TW" || lang == "ja") return lang;
+		if (lang == "zh-Hans") return "zh-CN";
+		if (lang == "zh-Hant") return "zh-TW";
+		return {};
+	}
+
+	inline std::string Bridge::ResolveHostLanguage() const
+	{
+		if (hooks_.language)
+		{
+			const std::string normalized = NormalizeLanguageTag(hooks_.language());
+			if (!normalized.empty()) return normalized;
+		}
+		if (hooks_.appearance)
+		{
+			const std::string normalized = NormalizeLanguageTag(hooks_.appearance().language);
+			if (!normalized.empty()) return normalized;
+		}
+		return "zh-CN";
+	}
+
 	inline std::string Bridge::BuildAppearanceJsonFromInfo(const AppearanceInfo& info)
 	{
+		std::string lang = NormalizeLanguageTag(info.language);
+		if (lang.empty()) lang = "zh-CN";
 		return "{\"theme\":" + JNum(info.theme) +
 			",\"uiScale\":" + JNum(info.uiScale) +
-			",\"dpiScale\":1,\"scaleLimited\":false}";
+			",\"dpiScale\":1,\"scaleLimited\":false" +
+			",\"language\":" + JString(lang) + "}";
 	}
 
 	inline std::string Bridge::BuildAppearanceJson() const
 	{
 		AppearanceInfo info;
 		if (hooks_.appearance) info = hooks_.appearance();
+		if (hooks_.language)
+		{
+			const std::string lang = NormalizeLanguageTag(hooks_.language());
+			if (!lang.empty()) info.language = lang;
+		}
 		return BuildAppearanceJsonFromInfo(info);
 	}
 
@@ -380,7 +439,8 @@ namespace GakuMotion::webpanel
 			default: return "audio";
 			}
 		};
-		std::string meta = "{\"runMode\":" + JString(rm) +
+		std::string meta = "{\"autoMode\":" + JBool(core_.player.clockConfig.autoMode) +
+			",\"runMode\":" + JString(rm) +
 			",\"configuredSource\":" + JString(srcName(snap.configuredSource)) +
 			",\"effectiveSource\":" + JString(srcName(snap.effectiveSource)) +
 			",\"fpsNumerator\":" + JNum(snap.fpsNumerator) +
@@ -453,6 +513,7 @@ namespace GakuMotion::webpanel
 			",\"studio\":" + StudioJsonLocked() +
 			",\"experiments\":" + ExperimentsJsonLocked() +
 			",\"clock\":" + ClockJsonLocked() +
-			",\"audioEffect\":" + BuildAudioEffectJson() + "}";
+			",\"audioEffect\":" + BuildAudioEffectJson() +
+			",\"language\":" + JString(ResolveHostLanguage()) + "}";
 	}
 } // namespace GakuMotion::webpanel

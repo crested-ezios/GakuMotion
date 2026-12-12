@@ -421,4 +421,97 @@ static void TestEnsembleRuntime(const std::string& repoRoot)
             EnsembleNear(core.TrackForSlot(1)->timing.motion.speed, 0.5f),
             "SwapSlots binds swapped actors to each slot position's timing");
     }
+
+    BeginTest("surviving extra actor keeps slot on epoch bump and preserves clean rest baseline");
+    {
+        Fixture fixture(repoRoot); auto& core = fixture.core;
+        std::array<Actor, 5> actors5;
+        std::vector<SceneActorObservation> roster4;
+        for (size_t i = 0; i < actors5.size(); ++i)
+        {
+            auto& a = actors5[i];
+            a.root.owner = &a; a.root.localPosition = {0.0f, 0.0f, 0.0f};
+            a.hips.owner = &a; a.hips.parent = &a.root; a.hips.localPosition = {0.0f, 1.0f, 0.0f};
+            a.animator.owner = &a;
+            a.animator.controller = reinterpret_cast<void*>(uintptr_t{0x200} + i);
+            if (i < 4) roster4.push_back({&a, static_cast<int>(800 + i), "hski"});
+        }
+        // Solo song dir + 5-slot group song dir
+        const auto groupDir = fixture.root / "motions" / "group-0";
+        {
+            std::ofstream info(groupDir / "info.json", std::ios::binary | std::ios::trunc);
+            info << R"({"version":1,"title":"Group 5","is_group":true,"position_count":5,"positions":[{"slot":1,"x":0,"y":0,"z":0},{"slot":2,"x":-1,"y":0,"z":0},{"slot":3,"x":1,"y":0,"z":0},{"slot":4,"x":-2.269,"y":0,"z":1.231},{"slot":5,"x":-3.051,"y":0,"z":0}]})";
+        }
+        const auto soloDir = fixture.root / "motions" / "solo-1";
+        WriteClip(soloDir / "motion.gkclip", 30.0f, 30, 10.0f);
+        {
+            std::ofstream info(soloDir / "info.json", std::ios::binary | std::ios::trunc);
+            info << R"({"version":1,"title":"Solo 1","is_group":false,"position_count":1,"positions":[{"slot":1,"x":0,"y":0,"z":0}]})";
+        }
+        static int s_probeMode = 0; // 0: actors 0..3 eligible; 1: actor 3 transiently false (epoch bump); 2: actors 0..4 eligible
+        s_probeMode = 0;
+        static Actor* s_actor3Ptr = nullptr;
+        static Actor* s_actor4Ptr = nullptr;
+        s_actor3Ptr = &actors5[3];
+        s_actor4Ptr = &actors5[4];
+        core.fnEnsembleActorEligible = [](void* actor) -> bool {
+            if (actor == s_actor3Ptr && s_probeMode == 1) return false;
+            if (actor == s_actor4Ptr && s_probeMode != 2) return false;
+            return true;
+        };
+
+        core.PublishSceneActors(roster4);
+        const uint64_t token3 = core.sceneActorRegistry.Find(&actors5[3]) ? core.sceneActorRegistry.Find(&actors5[3])->token : 0;
+        core.RefreshMotionLibrary();
+        const int groupIdx = [&] {
+            for (int i = 0; i < static_cast<int>(core.motions.size()); ++i)
+                if (core.motions[static_cast<size_t>(i)].title == "Group 5") return i;
+            return -1;
+        }();
+        const int soloIdx = [&] {
+            for (int i = 0; i < static_cast<int>(core.motions.size()); ++i)
+                if (core.motions[static_cast<size_t>(i)].title == "Solo 1") return i;
+            return -1;
+        }();
+        Check(groupIdx >= 0 && soloIdx >= 0, "found group-5 and solo-1 fixtures");
+        Check(core.SelectMotionByIndex(groupIdx, false, true) && core.formation.active, "4-actor formation active");
+        for (int i = 0; i < 4; ++i)
+            core.OnLateUpdate(&actors5[static_cast<size_t>(i)], &actors5[static_cast<size_t>(i)].animator, nullptr, 0.0f, i == 0, 0.0f, 1);
+        auto* origTrack3 = core.TrackForSlot(3);
+        Check(origTrack3 && EnsembleNear(Position(&actors5[3].hips), {-2.269f, 1.0f, 1.231f}),
+            "slot 3 initially binds and moves to expected offset");
+
+        // 5th actor arrives bumping epoch; actor 3 fails probe once while actors 0..2 stay eligible (>= 2).
+        s_probeMode = 1;
+        std::vector<SceneActorObservation> roster5 = roster4;
+        roster5.push_back({&actors5[4], 804, "fktn"});
+        core.PublishSceneActors(roster5);
+        Check(core.TrackForSlot(3) == origTrack3 && core.formation.slots[3].occupied &&
+            core.formation.slots[3].actorToken == token3,
+            "surviving extra actor keeps its track across transient epoch-bump probe miss");
+
+        // Now simulate prolonged (>5 misses) forced eviction + re-addition even if Hips remained shifted on disk/scene,
+        // then switch Solo -> Group back and verify no double-shift occurs.
+        for (int miss = 0; miss < 6; ++miss) core.SyncFormationWithRoster();
+        Check(core.TrackForSlot(3) == nullptr && !core.formation.slots[3].occupied,
+            "genuine prolonged probe miss past grace window still retires the slot");
+        // Simulate external Hips staying at shifted offset prior to re-addition:
+        SetPosition(&actors5[3].hips, -2.269f, 1.0f, 1.231f);
+        s_probeMode = 2;
+        core.PublishSceneActors(roster5);
+        for (int i = 0; i < 5; ++i)
+            core.OnLateUpdate(&actors5[static_cast<size_t>(i)], &actors5[static_cast<size_t>(i)].animator, nullptr, 0.0f, i == 0, 0.0f, 2);
+        Check(EnsembleNear(Position(&actors5[3].hips), {-2.269f, 1.0f, 1.231f}),
+            "rebound actor reuses clean baseline instead of double-shifting");
+
+        Check(core.SelectMotionByIndex(soloIdx, true, false), "switch to solo track");
+        for (int i = 0; i < 5; ++i)
+            core.OnLateUpdate(&actors5[static_cast<size_t>(i)], &actors5[static_cast<size_t>(i)].animator, nullptr, 0.0f, i == 0, 0.0f, 3);
+        Check(core.SelectMotionByIndex(groupIdx, false, false), "switch back to group track");
+        for (int i = 0; i < 5; ++i)
+            core.OnLateUpdate(&actors5[static_cast<size_t>(i)], &actors5[static_cast<size_t>(i)].animator, nullptr, 0.0f, i == 0, 0.0f, 4);
+        Check(EnsembleNear(Position(&actors5[3].hips), {-2.269f, 1.0f, 1.231f}),
+            "switching solo and back to group keeps slot 3 at exact single offset");
+        core.fnEnsembleActorEligible = nullptr;
+    }
 }

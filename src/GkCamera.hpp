@@ -3,6 +3,8 @@
 #include "GkMotionData.hpp"
 #include "GkRestoreChecks.hpp"
 #include <array>
+#include <atomic>
+#include <cstdint>
 #include <mutex>
 
 namespace GakuMotion
@@ -341,6 +343,13 @@ namespace GakuMotion
 		}
 	};
 
+	struct CameraStageAnchor
+	{
+		bool valid{false};
+		Vector3 origin{};
+		Quaternion rotation{Quaternion::Identity()};
+	};
+
 	// Pure controller: Unity access is supplied by the plugin, only on the main thread.
 	// An active session includes Pause, so a paused MMD frame cannot be moved manually.
 	class CameraController
@@ -651,7 +660,8 @@ namespace GakuMotion
 		}
 
 		void TickMulti(bool active, float time, float dt, const std::vector<void*>& targetActors,
-		               void* anchorActor, uint64_t physicalFrame = 0, float placementYawDegrees = 0.0f)
+		               void* anchorActor, uint64_t physicalFrame = 0, float placementYawDegrees = 0.0f,
+		               const CameraStageAnchor* stageAnchor = nullptr)
 		{
 			if (handoffSuspended) return;
 			if (!active || !settings.enabled || !settings.IsValid() || targetActors.empty())
@@ -716,7 +726,18 @@ namespace GakuMotion
 			Vector3 actorOrigin = Vector3{sumOrigin.x * invPoseCount, sumOrigin.y * invPoseCount, sumOrigin.z * invPoseCount};
 			const Vector3 hips = Vector3{sumHips.x * invPoseCount, sumHips.y * invPoseCount, sumHips.z * invPoseCount};
 			Quaternion actorRotation = firstRotation;
-			if (anchorActor && fnAlive(anchorActor))
+			bool hasStageRotation = false;
+			if (stageAnchor && stageAnchor->valid && CameraFinite(stageAnchor->origin))
+			{
+				actorOrigin = stageAnchor->origin;
+				const float n2 = Quaternion::Dot(stageAnchor->rotation, stageAnchor->rotation);
+				if (std::isfinite(n2) && n2 > 1e-8f)
+				{
+					actorRotation = stageAnchor->rotation.Normalized();
+					hasStageRotation = true;
+				}
+			}
+			else if (anchorActor && fnAlive(anchorActor))
 			{
 				Vector3 anchorOrigin{}, anchorHips{};
 				Quaternion anchorRot{};
@@ -809,7 +830,9 @@ namespace GakuMotion
 				// translation must move the VMD path as well. Full hips following
 				// already includes that translation, so use the captured anchor
 				// in that mode to avoid applying placement twice.
-				TransformTrackFrame(frame, settings.followActor ? origin : actorOrigin, viewBasis);
+				// The formation can finish placing its anchor after the camera lease is acquired.
+				const Quaternion trackBasis = hasStageRotation ? placementYaw * actorRotation : viewBasis;
+				TransformTrackFrame(frame, settings.followActor ? origin : actorOrigin, trackBasis);
 			}
 			else if (settings.mode == CameraMode::Track)
 			{
@@ -973,4 +996,48 @@ namespace GakuMotion
 		mutable std::mutex snapshotMutex_;
 		Snapshot snapshot_;
 	};
+
+	inline constexpr char kCameraHandoffService[] = "gakumotion.camera-handoff";
+	inline constexpr uint32_t kCameraHandoffVersion = 1u;
+
+	struct CameraHandoffServiceV1
+	{
+		uint32_t abiVersion;
+		uint32_t structSize;
+		uint32_t (*request)(uint32_t value);
+		uint32_t (*isReleased)();
+	};
+
+	namespace StageCameraHandoff
+	{
+		inline std::atomic_bool requested{false};
+		inline std::atomic_bool released{false};
+
+		inline uint32_t Request(uint32_t value) noexcept
+		{
+			if (value == 0)
+			{
+				requested.store(false, std::memory_order_release);
+				released.store(false, std::memory_order_release);
+				return 1u;
+			}
+			const bool prev = requested.exchange(true, std::memory_order_acq_rel);
+			if (!prev) released.store(false, std::memory_order_release);
+			return 1u;
+		}
+
+		inline uint32_t IsReleased() noexcept
+		{
+			return (requested.load(std::memory_order_acquire) &&
+				released.load(std::memory_order_acquire)) ? 1u : 0u;
+		}
+
+		inline bool Requested() noexcept { return requested.load(std::memory_order_acquire); }
+
+		inline void ClearRequest() noexcept
+		{
+			requested.store(false, std::memory_order_release);
+			released.store(false, std::memory_order_release);
+		}
+	}
 } // namespace GakuMotion

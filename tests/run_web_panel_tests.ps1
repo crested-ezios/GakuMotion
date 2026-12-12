@@ -12,7 +12,8 @@ param(
     [string]$RepoRoot = '',
     [string]$VisualStudioPath = '',
     [string]$WindowsSdkRoot = '',
-    [string]$OutputRoot = ''
+    [string]$OutputRoot = '',
+    [switch]$SoleIkDeveloperExperiment
 )
 $ErrorActionPreference = 'Stop'
 if ([string]::IsNullOrWhiteSpace($RepoRoot)) { $RepoRoot = Split-Path -Parent $PSScriptRoot }
@@ -57,6 +58,9 @@ $compilerArgs = @('/nologo', '/std:c++20', '/utf-8', '/EHsc', '/MT', '/W3', '/D_
     "/I$(Join-Path $RepoRoot 'src')", "/I$(Join-Path $RepoRoot 'include')", "/I$(Join-Path $RepoRoot 'tests')",
     "/I$(Join-Path $RepoRoot 'deps\KineTexture\src')",
     $source, "/Fe:$exe", "/Fo:$obj")
+if ($SoleIkDeveloperExperiment) {
+    $compilerArgs += '/DGKMOTION_ENABLE_SOLE_IK_DEVELOPER_EXPERIMENT'
+}
 Push-Location -LiteralPath $buildDir
 try {
     & $compiler @compilerArgs

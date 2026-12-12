@@ -309,6 +309,7 @@
 		hooks.dropPeek = WebPanelDropPeek;
 		hooks.dropConsume = WebPanelDropConsume;
 		hooks.appearance = WebPanelAppearance;
+		hooks.language = WebPanelLanguage;
 		hooks.probeAudio = WebPanelProbeAudio;
 		hooks.getTrackCoverDataUri = WebPanelGetTrackCoverDataUri;
 		hooks.queryTrackCoverAsync = [](const std::string& key, const std::string& trackDirUtf8,

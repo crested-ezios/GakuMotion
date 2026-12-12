@@ -3,6 +3,7 @@
 #include "GakuCamera.h"
 #include "GakuCameraAuthority.h"
 #include "GakuFileDrop.h"
+#include "GakuLanguage.h"
 #include "GakuPaths.hpp"
 #include "GakuMotionServices.h"
 #include "GkRinhaFacialFit.hpp"
@@ -28,6 +29,7 @@ inline GakuFileDropService fileDrop{};
 inline GakuFileDragService fileDrag{};
 inline GakuHotkeyService hotkeys{};
 inline GakuAppearanceService appearance{};
+inline GakuLanguageServiceV1 language{};
 inline GakuPathsV1 paths{};
 inline GakuCameraServiceV1 camera{};
 inline GakuCameraAuthorityServiceV1 cameraAuthority{};
@@ -89,6 +91,15 @@ inline GakuStatus Connect(const GakuHostApi* host) {
     appearance = {};
     Query(GAKU_SERVICE_APPEARANCE, appearance);
     if (!appearance.getAppearance) appearance = {};
+    // Language service is optional: older hosts keep the default UI language.
+    language = {};
+    if (api.queryService(api.hostContext, GAKU_SERVICE_LANGUAGE, GAKU_LANGUAGE_VERSION,
+            sizeof(language), &language) != GAKU_OK ||
+        language.abiVersion != GAKU_LANGUAGE_VERSION ||
+        language.structSize < sizeof(language) ||
+        !language.getLanguage) {
+        language = {};
+    }
     paths = {};
     GakuPaths::Query(host, paths); // Optional; legacy installations keep their layout.
     camera = {};
@@ -129,6 +140,25 @@ inline float GetCurrentUiScale() {
         }
     }
     return 1.0f;
+}
+inline const char* GetCurrentLanguageTag() {
+    if (language.getLanguage) {
+        GakuUiLanguageV1 data{};
+        data.abiVersion = GAKU_LANGUAGE_VERSION;
+        data.structSize = sizeof(data);
+        if (language.getLanguage(sizeof(data), &data) == GAKU_OK &&
+            data.abiVersion == GAKU_LANGUAGE_VERSION &&
+            data.structSize >= sizeof(data)) {
+            switch (data.language) {
+            case GAKU_LANGUAGE_ENGLISH: return "en";
+            case GAKU_LANGUAGE_SIMPLIFIED_CHINESE: return "zh-CN";
+            case GAKU_LANGUAGE_TRADITIONAL_CHINESE: return "zh-TW";
+            case GAKU_LANGUAGE_JAPANESE: return "ja";
+            default: break;
+            }
+        }
+    }
+    return "";
 }
 inline void Write(GakuLogLevel level, const char* format, va_list args) {
     if (!log.write) return;

@@ -19,4 +19,9 @@ namespace GakuMotion::mouth_source
         "miku.rawmouth.v2.口角上げ", "miku.rawmouth.v2.smirk", "miku.rawmouth.v2.corner_down",
         "miku.rawmouth.v2.smile", "miku.rawmouth.v2.wide_open", "miku.rawmouth.v2.present",
         "miku.rawmouth.v2.unsupported", "miku.rawmouth.v2.native_authored"};
+    enum CustomChannel : std::size_t { CustomPresent, CustomDespair, CustomAngry, CustomCall, CustomUnsupported };
+    inline constexpr std::array<const char*, 5> CustomNames{
+        "miku.rawmouth.custom.v1.present", "miku.rawmouth.custom.v1.絶望",
+        "miku.rawmouth.custom.v1.怒り口", "miku.rawmouth.custom.v1.おーい",
+        "miku.rawmouth.custom.v1.unsupported"};
 }

@@ -2,6 +2,7 @@
 #include "GkMikuFacialFitModel.hpp"
 #include "GkRinhaFacialFit.hpp"
 #include "GkMouthSourceChannels.hpp"
+#include "GkVmdSourceMorph.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -28,7 +29,7 @@ namespace GakuMotion
                                  // and the packed snapshot mask are keyed by ordinal, so a
                                  // new value may only ever grow the tail.
                                  ExternalApplied, ExternalUnverified, MissingRawEyeSource,
-                                 UnsupportedEyeSource, ExternalSoftA, ExternalMouthV2 };
+                                 UnsupportedEyeSource, ExternalSoftA, ExternalMouthV2, ExternalCustomSurrogate };
     inline const char* MikuFitDecisionName(MikuFitDecision value)
     {
         switch (value) {
@@ -49,6 +50,7 @@ namespace GakuMotion
         case MikuFitDecision::UnsupportedEyeSource: return "unsupported_source_eye";
         case MikuFitDecision::ExternalSoftA: return "applied_krnh_soft_a";
         case MikuFitDecision::ExternalMouthV2: return "applied_krnh_mouth_v2";
+        case MikuFitDecision::ExternalCustomSurrogate: return "applied_krnh_custom_surrogate";
         }
         return "unknown";
     }
@@ -216,16 +218,21 @@ namespace GakuMotion
     struct PublishedMouthFit
     {
         const GakuMouthFitFace* face{};
+        vmd_source_morph::Binding sourceFit;
         std::vector<int> inputSlots, outputSlots;
         std::vector<float> inputs, output;
         std::array<int, mouth_source::ExtraNames.size()> extraSlots{-1, -1, -1, -1};
         std::array<int, 5> vowelSlots{-1, -1, -1, -1, -1};
         std::array<int, mouth_source::V2Names.size()> v2Slots{};
         int softAOutput{-1};
-        int oldAuthoredSlot{-1}, smileSlot{-1};
+        int oldAuthoredSlot{-1}, classicAuthoredSlot{-1}, smileSlot{-1};
         int presentSlot{-1}, unsupportedSlot{-1}, nativeAuthoredSlot{-1};
         MikuFitDecision bindingDecision{MikuFitDecision::UnknownFace};
         bool claim{}, krnh{}, useV2{};
+
+        bool HasProfile() const { return face || sourceFit.profile; }
+        const char* DataSha256() const { return sourceFit.profile ? sourceFit.profile->dataSha256 : face->tableSha256; }
+        uint32_t QualityGrade() const { return sourceFit.profile ? sourceFit.profile->qualityGrade : face->qualityGrade; }
     };
 
     inline float SmoothMouthWeight(float value, float low, float high)
@@ -238,6 +245,14 @@ namespace GakuMotion
         const std::vector<std::string>& clipNames, const std::vector<std::string>& modelNames)
     {
         PublishedMouthFit fit;
+        facial_fit::Ensure();
+        fit.sourceFit = vmd_source_morph::Bind(facial_fit::sourceMorphService, facial_fit::StripCloneSuffix(faceName),
+            clipNames, modelNames, "b_mouth.mouth_");
+        if (fit.sourceFit.profile)
+        {
+            fit.claim = true;
+            return fit;
+        }
         fit.face = facial_fit::FindMouth(faceName);
         if (!fit.face) return fit;
         const auto& face = *fit.face;
@@ -264,6 +279,7 @@ namespace GakuMotion
         fit.unsupportedSlot = FindClipSlot(clipNames, prefix + "unsupported");
         fit.nativeAuthoredSlot = FindClipSlot(clipNames, prefix + "native_authored");
         fit.oldAuthoredSlot = FindClipSlot(clipNames, std::string(kPublishedMouthPrefix) + "native_authored");
+        fit.classicAuthoredSlot = FindClipSlot(clipNames, kMikuRawNames[7]);
         fit.bindingDecision = MikuFitDecision::MissingRawSource;
         if (fit.presentSlot < 0 || fit.unsupportedSlot < 0 || fit.nativeAuthoredSlot < 0) return fit;
         constexpr const char* vowels[]{"a", "i", "u", "e", "o"};
@@ -303,6 +319,11 @@ namespace GakuMotion
     {
         fit.outputSlots.clear();
         if (!fit.claim) return;
+        if (fit.sourceFit.profile)
+        {
+            vmd_source_morph::BindOutputs(fit.sourceFit, available);
+            return;
+        }
         for (uint32_t output = 0; output < fit.face->outputCount; ++output)
             fit.outputSlots.push_back(FindClipSlot(available, fit.face->outputNames[output]));
         fit.smileSlot = fit.krnh ? FindClipSlot(available, "b_mouth.mouth_002") : -1;
@@ -313,8 +334,27 @@ namespace GakuMotion
         const std::vector<std::string>& available, std::vector<float>& adapted)
     {
         if (!fit.claim) return fit.bindingDecision;
-        if (!characterOverride.empty() && characterOverride != "auto" && characterOverride != fit.face->character)
+        const char* character = fit.sourceFit.profile ? fit.sourceFit.profile->character : fit.face->character;
+        if (!characterOverride.empty() && characterOverride != "auto" && characterOverride != character)
             return MikuFitDecision::CharacterMismatch;
+        if (fit.sourceFit.profile)
+        {
+            uint32_t decision{};
+            if (vmd_source_morph::Apply(fit.sourceFit, input, available, adapted, decision) != GAKU_OK)
+                return MikuFitDecision::InvalidModel;
+            switch (decision)
+            {
+            case GAKU_VMD_MORPH_INVALID_SOURCE: return MikuFitDecision::InvalidRawSource;
+            case GAKU_VMD_MORPH_AUTHORED: return MikuFitDecision::NativeAuthored;
+            case GAKU_VMD_MORPH_UNSUPPORTED: return MikuFitDecision::UnsupportedSource;
+            case GAKU_VMD_MORPH_MISSING_OUTPUT: return MikuFitDecision::MissingOutput;
+            case GAKU_VMD_MORPH_BASE: return MikuFitDecision::ExternalApplied;
+            case GAKU_VMD_MORPH_BLEND: return MikuFitDecision::ExternalSoftA;
+            case GAKU_VMD_MORPH_GESTURE: return MikuFitDecision::ExternalMouthV2;
+            case GAKU_VMD_MORPH_RESIDUAL: return MikuFitDecision::ExternalCustomSurrogate;
+            }
+            return MikuFitDecision::InvalidModel;
+        }
         auto sample = [&](int slot) { return slot >= 0 && static_cast<size_t>(slot) < input.size()
             ? input[static_cast<size_t>(slot)] : std::numeric_limits<float>::quiet_NaN(); };
         if (sample(fit.presentSlot) != 1.0f) return MikuFitDecision::InvalidRawSource;
@@ -322,11 +362,15 @@ namespace GakuMotion
         if (!std::isfinite(authored) || authored < 0 || !std::isfinite(unsupported) || unsupported < 0)
             return MikuFitDecision::InvalidRawSource;
         if (authored != 0) return MikuFitDecision::NativeAuthored;
-        if (fit.useV2 && fit.oldAuthoredSlot >= 0)
+        if (fit.useV2)
         {
-            const float previousAuthored = sample(fit.oldAuthoredSlot);
-            if (!std::isfinite(previousAuthored) || previousAuthored < 0) return MikuFitDecision::InvalidRawSource;
-            if (previousAuthored != 0) return MikuFitDecision::NativeAuthored;
+            for (int slot : {fit.oldAuthoredSlot, fit.classicAuthoredSlot})
+            {
+                if (slot < 0) continue;
+                const float previousAuthored = sample(slot);
+                if (!std::isfinite(previousAuthored) || previousAuthored < 0) return MikuFitDecision::InvalidRawSource;
+                if (previousAuthored != 0) return MikuFitDecision::NativeAuthored;
+            }
         }
         for (size_t channel = 0; channel < fit.inputSlots.size(); ++channel)
         {

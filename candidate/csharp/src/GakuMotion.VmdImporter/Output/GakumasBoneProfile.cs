@@ -28,7 +28,7 @@ public sealed class GakumasBoneProfile
 {
     public string ProfileName { get; init; } = string.Empty;
     public string Version { get; init; } = "1.2";
-    public float RootDisplacementScale { get; init; } = 0.07795f;
+    public float RootDisplacementScale { get; init; } = 0.080f;
     public float Fps { get; init; } = 30.0f;
     public IReadOnlyList<GakumasBoneEntry> Bones { get; init; } = Array.Empty<GakumasBoneEntry>();
 
@@ -49,7 +49,7 @@ public sealed class GakumasBoneProfile
         var root = doc.RootElement;
         string profileName = root.TryGetProperty("profile_name", out var pn) ? pn.GetString() ?? "" : "";
         string version = root.TryGetProperty("version", out var ver) ? ver.GetString() ?? "1.2" : "1.2";
-        float rootScale = 0.07795f;
+        float rootScale = 0.080f;
         float fps = 30.0f;
         if (root.TryGetProperty("general", out var gen))
         {

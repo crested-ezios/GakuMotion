@@ -3,6 +3,8 @@ import { RiRefreshLine, RiZoomInLine } from '@remixicon/react'
 import { Button } from '@/components/ui/button'
 import { Slider } from '@/components/ui/slider'
 import { cn } from '@/lib/utils'
+import { t } from '../../i18n'
+import { useMotionLanguage } from '../../store'
 import { DefaultAlbumCover } from '../AlbumCover'
 import { CROP_VIEW_SIZE, clampPan, computeCropLayout, type NaturalSize } from './coverCropMath'
 
@@ -37,6 +39,7 @@ export function CoverCropCanvas({
   onDragLeave: (event: React.DragEvent<HTMLDivElement>) => void
   onDrop: (event: React.DragEvent<HTMLDivElement>) => void
 }) {
+  const lang = useMotionLanguage()
   const dragRef = React.useRef<{ pointerId: number; startX: number; startY: number; baseX: number; baseY: number } | null>(
     null,
   )
@@ -110,7 +113,7 @@ export function CoverCropCanvas({
               <img
                 ref={imgRef}
                 src={sourceImageUri}
-                alt="封面裁切预览"
+                alt={t(lang, 'cover.previewCover')}
                 draggable={false}
                 onLoad={(event) => {
                   const img = event.currentTarget
@@ -143,7 +146,7 @@ export function CoverCropCanvas({
               <div className="size-20 overflow-hidden rounded-md border border-border/60">
                 <DefaultAlbumCover />
               </div>
-              <p className="text-xs">拖入图片到此处，或点击上方“选择本地图片” / “拍照”</p>
+              <p className="text-xs">{t(lang, 'cover.dropHint')}</p>
             </div>
           )}
         </div>
@@ -152,7 +155,7 @@ export function CoverCropCanvas({
           <div className="flex w-full max-w-[272px] items-center gap-2">
             <RiZoomInLine className="size-4 shrink-0 text-muted-foreground" />
             <Slider
-              aria-label="封面缩放"
+              aria-label={t(lang, 'cover.zoomAria')}
               value={[zoom]}
               min={1}
               max={4}
@@ -167,8 +170,7 @@ export function CoverCropCanvas({
               variant="ghost"
               size="icon"
               className="size-7 shrink-0"
-              title="重置位置与缩放"
-              aria-label="重置裁切"
+              aria-label={t(lang, 'cover.resetCropAria')}
               onClick={onReset}
             >
               <RiRefreshLine className="size-3.5" />
@@ -179,7 +181,7 @@ export function CoverCropCanvas({
 
       {/* Live square previews */}
       <div className="flex flex-1 flex-col gap-3 rounded-lg border border-border/70 bg-muted/25 p-3">
-        <div className="text-sm font-medium text-foreground">实时 1:1 预览</div>
+        <div className="text-sm font-medium text-foreground">{t(lang, 'cover.previewTitle')}</div>
         <div className="flex items-end gap-3">
           <div className="space-y-1">
             <div className="relative size-20 overflow-hidden rounded-md border border-border/70 bg-muted">
@@ -199,7 +201,7 @@ export function CoverCropCanvas({
                 <DefaultAlbumCover />
               )}
             </div>
-            <div className="text-micro text-muted-foreground">曲目封面 (1:1)</div>
+            <div className="text-micro text-muted-foreground">{t(lang, 'cover.previewCover')}</div>
           </div>
 
           <div className="space-y-1">
@@ -220,12 +222,9 @@ export function CoverCropCanvas({
                 <DefaultAlbumCover />
               )}
             </div>
-            <div className="text-micro text-muted-foreground">列表图标</div>
+            <div className="text-micro text-muted-foreground">{t(lang, 'cover.previewRow')}</div>
           </div>
         </div>
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          固定 1:1 正方形裁切，保存后将输出 512×512 PNG（<code className="text-micro">cover.png</code>）到曲目目录。
-        </p>
       </div>
     </div>
   )

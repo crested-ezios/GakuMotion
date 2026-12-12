@@ -10,7 +10,7 @@ using GakuMotion.VmdImporter.Vmd;
 /// </summary>
 public sealed class SourceEvaluator
 {
-    public const float DefaultRootDisplacementScale = 0.07795f; // meters / MMD unit
+    public const float DefaultRootDisplacementScale = 0.080f; // meters / MMD unit
 
     public VirtualMMDRig Rig { get; }
     public float RootScale { get; }

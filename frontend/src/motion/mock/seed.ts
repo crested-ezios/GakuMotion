@@ -18,8 +18,6 @@ export const MOCK_AUDIO_EFFECT_PRESETS = [
   { id: 'mega_bass', name: '极重低音', category: 'bass', description: 'Sub-bass 与低频弹性强化' },
   { id: 'vocal_clear', name: '清澈人声', category: 'vocal', description: '突出偶像人声泛音与齿音透明度' },
   { id: 'symphony_hall', name: '音乐厅', category: 'space', description: '古典音乐厅自然早期反射' },
-  { id: 'surround_3d', name: '3D环绕', category: 'space', description: 'Haas + 立体声宽度增强' },
-  { id: 'pure_acg', name: '纯净ACG', category: 'eq', description: '二次元流行乐高频通透调音' },
 ]
 
 export const MOCK_KNOWN_IDOL_CODES = new Set([

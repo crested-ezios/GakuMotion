@@ -6,6 +6,7 @@ namespace GakuMotion::webpanel
 		// must not trigger a full slow-domain refresh on every RPC.
 		if (method == "bridge.hello" || method == "bridge.ping" || method == "motion.hello" ||
 			method == "state.get" || method == "telemetry.get" || method == "appearance.get" ||
+			method == "fork.get" ||
 			method == "dialog.pickFile" || method == "dialog.poll" ||
 			method == "drop.setTarget" || method == "drop.poll" || method == "drop.peek" ||
 			method == "shell.setTextInputActive" ||
@@ -163,6 +164,7 @@ namespace GakuMotion::webpanel
 			if (static_cast<uint64_t>(revision) != core_.libraryRevision)
 				return CmdResult::Err("stale_revision", "Motion library changed; refresh before selecting");
 			if (const auto guard = MutationGuardLocked(); !guard.ok) return guard;
+			if (core_.libraryRebakeActive) return CmdResult::Err("busy", "动作库正在重烘焙。");
 			const int index = FindPlaylistIndex(core_.motions, key);
 			if (index < 0) return CmdResult::Err("invalid_params", "Motion key not found: " + key);
 			core_.QueueSelectMotion(index, autoplay);
@@ -199,6 +201,20 @@ namespace GakuMotion::webpanel
 			return CmdResult::Ok();
 		}
 		if (method == "library.import") return LibraryImport(params);
+		if (method == "library.rebakeAll")
+		{
+			if (!params.IsObject() || params.Size() != 0)
+				return CmdResult::Err("invalid_params", "library.rebakeAll takes no parameters");
+			std::lock_guard<std::recursive_mutex> lock(core_.stateMutex);
+			if (core_.player.state == PlaybackState::Playing || core_.player.state == PlaybackState::Paused ||
+				core_.captureSuspended)
+				return CmdResult::Err("protected", "请停止播放后再重烘焙动作库。");
+			if (core_.motions.empty())
+				return CmdResult::Err("not_ready", "动作库为空。");
+			if (!core_.QueueLibraryRebake())
+				return CmdResult::Err("busy", "已有动作库任务，请等待完成。");
+			return CmdResult::Ok("{\"started\":true}");
+		}
 		if (method == "library.probeFiles") return LibraryProbeFiles(params);
 		if (method == "library.startEdit") return LibraryStartEdit(params);
 		if (method == "library.probeAudio") return LibraryProbeAudio(params);
@@ -326,6 +342,13 @@ namespace GakuMotion::webpanel
 		}
 		if (method == "stage.toggleNode") return StageToggleNode(params);
 		if (method == "stage.setLoadReplacement") return StageSetLoadReplacement(params);
+		if (method == "fork.get")
+		{
+			std::lock_guard<std::recursive_mutex> lock(core_.stateMutex);
+			const bool busy = core_.stageManager.BackgroundBusyForHandoff();
+			return CmdResult::Ok("{\"externalStageEnabled\":" + JBool(busy) +
+				",\"externalStageStatus\":" + JNum(busy ? 1 : 0) + "}");
+		}
 
 		// Settings / shell / appearance ---------------------------------------
 		if (method == "settings.setPhysics")

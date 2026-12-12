@@ -1,3 +1,5 @@
+**简体中文** | [English](INSTALLATION.en.md) | [日本語](INSTALLATION.ja.md)
+
 # 安装与更新
 
 GakuMotion 在 Windows x64 的 PC DMM 版中由 GakuLoader 加载。

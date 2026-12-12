@@ -9,6 +9,7 @@ namespace GakuMotion
 		experimentalSolePitchConsumedActor = nullptr;
 		soleSnapshot = {};
 		soleObservedActor = nullptr;
+		if (experimentalSoleIk.enabled) ClearSoleIk();
 		++soleCalibrationGeneration;
 		// A saved shape remains a draft when the actor/scene changes. Neither the
 		// costume identity nor the physical floor is inferred from actor pivot.

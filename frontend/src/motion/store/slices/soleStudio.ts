@@ -57,8 +57,9 @@ export function createSoleStudioSlice(
     }
 
     const applySoleSettings = async (settings?: SoleSettings): Promise<void> => {
-      const draft = settings ?? ctx.getState().soleDraft
-      const error = validateSole(draft)
+      const state = ctx.getState()
+      const draft = settings ?? state.soleDraft
+      const error = validateSole(draft, state.language)
       if (error) {
         ctx.set({ actionError: error })
         return
@@ -194,13 +195,13 @@ export function createSoleStudioSlice(
       studioVideoError: (): string | null => {
         const state = ctx.getState()
         const next = { ...state.studio.settings, video: { ...state.studioDraft.video, path: state.studioVideoPath } }
-        return validateStudio(next)
+        return validateStudio(next, state.language)
       },
 
       applyStudioLighting: async (): Promise<void> => {
         const state = ctx.getState()
         const next = { ...state.studio.settings, lighting: state.studioDraft.lighting }
-        const error = validateStudio(next)
+        const error = validateStudio(next, state.language)
         if (error) {
           ctx.set({ actionError: error })
           return
@@ -229,7 +230,7 @@ export function createSoleStudioSlice(
       applyStudioVideo: async (): Promise<void> => {
         const state = ctx.getState()
         const next = { ...state.studio.settings, video: { ...state.studioDraft.video, path: state.studioVideoPath } }
-        const error = validateStudio(next)
+        const error = validateStudio(next, state.language)
         if (error) {
           ctx.set({ actionError: error })
           return

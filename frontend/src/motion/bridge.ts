@@ -21,7 +21,10 @@ let client: MotionBridgeClient | null = null
 export function getMotionBridge(): MotionBridgeClient | null {
   if (!client) {
     if (isWebView2Available()) client = new MotionWebView2Client()
-    else if (import.meta.env.DEV || import.meta.env.MODE === 'preview') client = new MotionMockBridgeClient()
+    else if (import.meta.env.DEV || import.meta.env.MODE === 'preview') {
+      const scenario = new URLSearchParams(window.location.search).get('rebake')
+      client = new MotionMockBridgeClient({ rebakeScenario: scenario === 'failures' ? 'failures' : undefined })
+    }
     else return null
   }
   return client

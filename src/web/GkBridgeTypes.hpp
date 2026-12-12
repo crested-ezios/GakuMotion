@@ -36,6 +36,7 @@ namespace GakuMotion::webpanel
 		bool ok{false};
 		int theme{0};
 		float uiScale{1.0f};
+		std::string language{"zh-CN"};
 	};
 
 	struct AudioEffectPresetView
@@ -106,6 +107,7 @@ namespace GakuMotion::webpanel
 		std::function<DropPeek()> dropPeek;
 		std::function<DropBatch()> dropConsume;
 		std::function<AppearanceInfo()> appearance;
+		std::function<std::string()> language;
 		std::function<AudioProbeView(const std::string& pathUtf8, bool includeCover)> probeAudio;
 		std::function<std::string(const std::string& trackDirUtf8)> getTrackCoverDataUri;
 		std::function<bool(const std::string& key, const std::string& trackDirUtf8, std::string& outDataUri, bool& outPending)> queryTrackCoverAsync;
@@ -151,7 +153,7 @@ namespace GakuMotion::webpanel
 		"player.setSpeed", "player.setVolume", "player.saveVolume", "player.reload",
 		"playlist.setMode",
 		"library.refresh", "library.select", "library.delete", "library.openFolder",
-		"library.import", "library.probeFiles", "library.startEdit",
+		"library.import", "library.rebakeAll", "library.probeFiles", "library.startEdit",
 		"library.probeAudio", "library.getCover", "library.setCover", "library.readImagePreview",
 		"screenshot.capabilities", "screenshot.capture",
 		"clock.setRunMode", "clock.configure",
@@ -162,7 +164,7 @@ namespace GakuMotion::webpanel
 		"facial.setWeights", "facial.save",
 		"position.set", "position.save",
 		"camera.set", "camera.save",
-		"stage.set", "stage.scan", "stage.toggleNode", "stage.setLoadReplacement",
+		"stage.set", "stage.scan", "stage.toggleNode", "stage.setLoadReplacement", "fork.get",
 		"settings.setPhysics",
 		"shell.setTextInputActive",
 		"appearance.get",
@@ -183,7 +185,7 @@ namespace GakuMotion::webpanel
 		"playlist.changed", "actors.changed", "formation.changed", "camera.changed", "stage.changed",
 		"stage.nodesChanged",
 		"facial.changed", "position.changed", "settings.changed",
-		"import.progress", "appearance.changed", "bridge.closed",
+		"import.progress", "appearance.changed", "language.changed", "bridge.closed",
 		"gaze.changed", "bone.changed", "sole.changed", "solePitch.changed",
 		"studio.changed", "experiments.changed",
 		"clock.changed", "audioEffect.changed",

@@ -23,8 +23,9 @@
 			if (!active)
 			{
 				controlRequests.CancelPending();
+				controlV1Requests.CancelPending();
 				std::lock_guard<std::mutex> queueLock(guiCommandMutex);
-				std::erase_if(guiCommands, [](const GuiCommand& command) { return command.action == GuiAction::Control; });
+				std::erase_if(guiCommands, [](const GuiCommand& command) { return command.action == GuiAction::Control || command.action == GuiAction::ControlV1; });
 			}
 		}
 
@@ -207,9 +208,11 @@
 				if (player.state == PlaybackState::Paused) player.Resume();
 				else if (player.state != PlaybackState::Playing) player.Play();
 				if (player.state != PlaybackState::Playing) return Error::Failed;
+				SyncFormationTracksToPlayer();
 				break;
 			case CommandKind::Pause:
 				player.Pause();
+				SyncFormationTracksToPlayer();
 				break;
 			case CommandKind::Stop:
 				StopPerformance();
@@ -218,8 +221,14 @@
 					if (camera.captureRestorePending || !stageManager.suspensionRestored) return Error::Failed;
 				}
 				break;
-			case CommandKind::Seek: player.Seek(command.value); break;
-			case CommandKind::Speed: player.SetPlaybackSpeed(command.value); break;
+			case CommandKind::Seek:
+				player.Seek(command.value);
+				SyncFormationTracksToPlayer();
+				break;
+			case CommandKind::Speed:
+				player.SetPlaybackSpeed(command.value);
+				SyncFormationTracksToPlayer();
+				break;
 			case CommandKind::Offset:
 				if (!player.controller.SetInitialPositionOffset({command.offset.x, command.offset.y, command.offset.z}))
 					return Error::InvalidArgument;
@@ -265,6 +274,14 @@
 			std::lock_guard<std::mutex> queueLock(guiCommandMutex);
 			for (auto it = guiCommands.begin(); it != guiCommands.end();)
 			{
+				if (it->action == GuiAction::ControlV1)
+				{
+					const auto checked = CheckControlV1(it->controlV1Command);
+					if (checked == control_v1::Error::Ok) { ++it; continue; }
+					controlV1Requests.Complete(it->controlV1Ticket, checked);
+					it = guiCommands.erase(it);
+					continue;
+				}
 				if (it->action != GuiAction::Control) { ++it; continue; }
 				const auto checked = CheckControl(it->controlCommand);
 				if (checked == control_v0::Error::Ok) { ++it; continue; }

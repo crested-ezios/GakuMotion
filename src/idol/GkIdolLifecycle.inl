@@ -29,6 +29,7 @@ namespace GakuMotion
 	{
 		b.groundLift = b.bindGroundLift;
 		b.calibratedRootHeight = 0.0f;
+		b.compensatedRootY.clear();
 		b.clipGroundAnchored = false;
 		if (clip.version >= 2 &&
 			b.actorTransform && fnGetLocalPosition)
@@ -45,15 +46,28 @@ namespace GakuMotion
 				present[hid] = true;
 			}
 			float lift = 0.0f;
-			b.clipGroundAnchored = ComputeClipGroundLift(clip, offsets, present, lift);
-			if (b.clipGroundAnchored)
+			std::vector<float> matchedRootY;
+			if (ComputeSourceMatchedRootY(clip, offsets, present, matchedRootY, lift,
+			                              kDefaultFootSoleClearanceM, kDefaultToeSoleClearanceM))
 			{
+				b.clipGroundAnchored = true;
 				b.groundLift = lift;
+				b.compensatedRootY = std::move(matchedRootY);
 				b.calibratedRootHeight = rootHeightCalibration.Match(offsets, present);
 			}
+			else
+			{
+				b.clipGroundAnchored = ComputeClipGroundLift(
+					clip, offsets, present, lift, kDefaultFootSoleClearanceM, kDefaultToeSoleClearanceM);
+				if (b.clipGroundAnchored)
+				{
+					b.groundLift = lift;
+					b.calibratedRootHeight = rootHeightCalibration.Match(offsets, present);
+				}
+			}
 			GM_DEBUG(
-				"[GakuMotion][GroundAnchor] actor=%p version=%u valid=%d lift=%.4f (foot/toe markers; actor pivot floor)",
-				b.actor, clip.version, int(b.clipGroundAnchored), b.groundLift);
+				"[GakuMotion][GroundAnchor] actor=%p version=%u valid=%d sourceMatched=%d lift=%.4f (foot/toe markers; actor pivot floor)",
+				b.actor, clip.version, int(b.clipGroundAnchored), int(!b.compensatedRootY.empty()), b.groundLift);
 		}
 	}
 
@@ -291,6 +305,7 @@ namespace GakuMotion
 		facialBaselineMultiplier = source.facialBaselineMultiplier; facialCharacterOverride = source.facialCharacterOverride;
 		SetExperimentalWaistSupportEnabled(source.experimentalWaistSupportEnabled);
 		auxDriveMode = source.auxDriveMode; rootHeightCalibrationEnabled = source.rootHeightCalibrationEnabled;
+		forearmHContinuity = source.forearmHContinuity;
 		eyePoseRelativeGain = source.eyePoseRelativeGain;
 	}
 } // namespace GakuMotion

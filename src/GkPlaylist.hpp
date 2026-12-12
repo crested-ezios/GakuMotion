@@ -50,7 +50,7 @@ namespace GakuMotion
 		std::string cameraVmd;
 		std::string cameraRootRegistration{"auto"}; // auto | off | required (camera root pairing)
 		float cameraFps{60.0f};
-		float cameraScale{0.083f};
+		float cameraScale{0.080f};
 		std::string editKey;      // Non-empty when editing an existing library entry (directory key)
 		std::string editDir;      // Filled by Core from editKey
 		bool disableMorph{false}; // True when user explicitly selects (留空) for facial track
@@ -61,6 +61,7 @@ namespace GakuMotion
 		float fps{0.0f}; // 0 = auto-detect
 		float sourceFps{0.0f}; // 0 = auto-detect source timeline
 		bool rebakeOutput{false};
+		bool rebakeLibrary{false};
 		PerformanceTiming timing;
 		// 兼容旧请求结构；产品始终使用 NativeAOT，不再回落解释器。
 		bool useCsharp{true};
@@ -77,6 +78,10 @@ namespace GakuMotion
 		std::string stage;
 		std::string statusText;
 		std::string errorDetail;
+		std::string committedDirectory;
+		uint64_t rebakeRunId{0};
+		std::vector<std::string> rebakeFailedTracks;
+		bool rebakeFailedTracksTruncated{false};
 	};
 
 	inline int FindPlaylistIndex(const std::vector<MotionEntry>& entries, const std::string& key)

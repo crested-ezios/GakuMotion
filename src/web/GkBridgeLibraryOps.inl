@@ -269,14 +269,16 @@ namespace GakuMotion::webpanel
 
 	inline CmdResult Bridge::ClockSetRunMode(const jsonlite::Value& params)
 	{
+		bool setAuto = false;
 		uint32_t rawMode = GAKUMOTION_RUN_REALTIME;
 		if (const auto* rm = params.Find("runMode"))
 		{
 			if (rm->IsString())
 			{
-				if (rm->stringValue == "recording") rawMode = GAKUMOTION_RUN_RECORDING;
+				if (rm->stringValue == "auto") setAuto = true;
+				else if (rm->stringValue == "recording") rawMode = GAKUMOTION_RUN_RECORDING;
 				else if (rm->stringValue == "realtime") rawMode = GAKUMOTION_RUN_REALTIME;
-				else return CmdResult::Err("invalid_params", "runMode must be realtime or recording");
+				else return CmdResult::Err("invalid_params", "runMode must be auto, realtime or recording");
 			}
 			else if (rm->IsNumber())
 			{
@@ -284,11 +286,12 @@ namespace GakuMotion::webpanel
 				if (v != 0 && v != 1) return CmdResult::Err("invalid_params", "runMode must be 0 or 1");
 				rawMode = static_cast<uint32_t>(v);
 			}
-			else return CmdResult::Err("invalid_params", "runMode must be realtime or recording");
+			else return CmdResult::Err("invalid_params", "runMode must be auto, realtime or recording");
 		}
 		else return CmdResult::Err("invalid_params", "runMode is required");
 
-		if (core_.SetClockRunMode(rawMode) != GAKU_OK)
+		const GakuStatus st = setAuto ? core_.SetClockAutoMode(true) : core_.SetClockRunMode(rawMode);
+		if (st != GAKU_OK)
 			return CmdResult::Err("failed", "Failed to update run mode");
 		std::lock_guard<std::recursive_mutex> lock(core_.stateMutex);
 		return CmdResult::Ok(ClockJsonLocked());
@@ -301,6 +304,19 @@ namespace GakuMotion::webpanel
 		uint32_t source = cur.configuredSource;
 		uint32_t fpsNum = cur.fpsNumerator > 0 ? cur.fpsNumerator : 60u;
 		uint32_t fpsDen = cur.fpsDenominator > 0 ? cur.fpsDenominator : 1u;
+
+		if (const auto* a = params.Find("auto"))
+		{
+			if (!a->IsBool())
+				return CmdResult::Err("invalid_params", "auto must be boolean");
+			if (a->boolValue)
+			{
+				if (core_.SetClockAutoMode(true) != GAKU_OK)
+					return CmdResult::Err("failed", "Failed to enable auto clock");
+				std::lock_guard<std::recursive_mutex> lock(core_.stateMutex);
+				return CmdResult::Ok(ClockJsonLocked());
+			}
+		}
 
 		if (const auto* s = params.Find("source"))
 		{

@@ -22,6 +22,8 @@
 	std::string g_importLog;
 	uint64_t g_importLogReadOffset{0};
 	std::string g_importPendingLine;
+	bool g_importRebakeLibrary{false};
+	size_t g_importFailureNameBytes{0};
 	uint64_t g_fileDialogTicket{0};
 
 	// Resident web-panel bridge (gakumotion.web-panel/v1). Created during
@@ -160,7 +162,7 @@
 		return true;
 	}
 
-	void DrainImportProgressLog(GakuMotion::ImportProgressState* progress)
+	void DrainImportProgressLog(GakuMotion::ImportProgressState* progress, bool acceptProgress = true)
 	{
 		if (g_importLog.empty()) return;
 		HANDLE h = CreateFileW(ToWide(g_importLog, CP_UTF8).c_str(), GENERIC_READ,
@@ -192,7 +194,23 @@
 			g_importPendingLine.erase(0, pos + 1);
 			if (!line.empty() && line.back() == '\r') line.pop_back();
 
-			if (line.rfind("@PROGRESS:", 0) == 0)
+			constexpr std::string_view rebakeFailedPrefix = "@REBAKE_FAILED:";
+			if (g_importRebakeLibrary && progress && line.starts_with(rebakeFailedPrefix))
+			{
+				const std::string_view name(line.data() + rebakeFailedPrefix.size(), line.size() - rebakeFailedPrefix.size());
+				if (name.empty()) continue;
+				// Full names stay in import.log if the Web Panel event grows too large.
+				constexpr size_t nameBudget = 32 * 1024;
+				if (progress->rebakeFailedTracks.size() >= 256 || g_importFailureNameBytes + name.size() > nameBudget)
+					progress->rebakeFailedTracksTruncated = true;
+				else
+				{
+					progress->rebakeFailedTracks.emplace_back(name);
+					g_importFailureNameBytes += name.size();
+				}
+				continue;
+			}
+			if (acceptProgress && line.rfind("@PROGRESS:", 0) == 0)
 			{
 				const size_t c1 = line.find(':', 10);
 				if (c1 != std::string::npos)
@@ -230,6 +248,8 @@
 		g_importLog = r.log;
 		g_importLogReadOffset = 0;
 		g_importPendingLine.clear();
+		g_importRebakeLibrary = r.rebakeLibrary;
+		g_importFailureNameBytes = 0;
 		return true;
 	}
 
@@ -237,7 +257,20 @@
 	{
 		if (!GakuMotion::csharp_import::Busy()) return 0;
 		DrainImportProgressLog(progress);
-		return GakuMotion::csharp_import::Poll(message, progress);
+		const int result = GakuMotion::csharp_import::Poll(message, progress);
+		if (result != 0 && g_importRebakeLibrary)
+		{
+			// The worker may have written the last failure between the first read and Poll.
+			DrainImportProgressLog(progress, result > 0);
+			if (result > 0 && progress)
+			{
+				progress->active = false;
+				progress->progress = 1.0f;
+				message = progress->statusText;
+			}
+			g_importRebakeLibrary = false;
+		}
+		return result;
 	}
 
 	int PollMotionImport(std::string& message)

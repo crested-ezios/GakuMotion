@@ -158,8 +158,15 @@ internal static partial class ImportPipeline
         }
 
         sw.Restart();
-        VmdMotion motion = VmdReader.Parse(vmdPath);
-        slotTiming.ParseMs = sw.Elapsed.TotalMilliseconds;
+        VmdMotion motion;
+        string sourceVmdSha256;
+        using (FileStream input = File.OpenRead(vmdPath))
+        {
+            motion = VmdReader.Parse(input);
+            slotTiming.ParseMs = sw.Elapsed.TotalMilliseconds;
+            input.Position = 0;
+            sourceVmdSha256 = Convert.ToHexString(SHA256.HashData(input)).ToLowerInvariant();
+        }
         progress(progressBase, "PARSE",
             $"VMD 已解析：{motion.BoneKeyframes.Count} 条骨骼轨道 / {motion.MorphKeyframes.Count} 条表情轨道，最大帧 {motion.MaxFrame}");
 
@@ -184,7 +191,11 @@ internal static partial class ImportPipeline
             log.Line("Detected baked leg tracks; adapted sides: " + string.Join(", ", deformLegSides));
 
         sw.Restart();
-        var evaluator = new SourceEvaluator();
+        bool restoreOfficialRoot =
+            OfficialBoomRoot.Matches(sourceVmdSha256, sourceFps, outputFps, motion.MaxFrame);
+        var evaluator = restoreOfficialRoot
+            ? new SourceEvaluator(rootScale: OfficialBoomRoot.EvaluatedMetersPerUnit)
+            : new SourceEvaluator();
         SourceEvaluationResult result = evaluator.Evaluate(effective, fps: sourceFps);
         slotTiming.EvaluateMs = sw.Elapsed.TotalMilliseconds;
         progress(Math.Min(88, progressBase + (progressSpan * 65) / 100), "RETARGET", "正在转换全身骨骼局部姿态...");
@@ -198,6 +209,11 @@ internal static partial class ImportPipeline
 
         GkClipData clip = GkClipEncoder.FromEvaluationResult(result, profile, evaluator.Rig, version);
         DisabledLegIkFk.Apply(effective, result, evaluator.Rig, clip);
+        if (restoreOfficialRoot)
+        {
+            OfficialBoomRoot.Apply(clip, motion.BoneKeyframes[evaluator.Rig.Center.Name]);
+            log.Line("已恢复 Boom Boom Pow Official 的水平根轨。");
+        }
         slotTiming.RetargetEncodeMs = sw.Elapsed.TotalMilliseconds;
 
         sw.Restart();
@@ -235,9 +251,6 @@ internal static partial class ImportPipeline
                  (report.ToothStatus != null ? $" | tooth={report.ToothStatus}" : string.Empty));
         if (report.UnmappedActive.Count > 0)
             log.Line("  WARNING unmapped active morphs: " + string.Join(", ", report.UnmappedActive));
-
-        using var sha = SHA256.Create();
-        string sourceVmdSha256 = Convert.ToHexString(sha.ComputeHash(File.ReadAllBytes(vmdPath))).ToLowerInvariant();
 
         return new BakedSlotResult(clip, bytes, report, sourceFps, vmdPath, resolvedMorph, sourceVmdSha256, vmdBytes, result.RootOrigin, slotTiming);
     }

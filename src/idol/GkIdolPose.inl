@@ -16,7 +16,12 @@ namespace GakuMotion
 
 		Vector3 vmdRootPos;
 		std::vector<Quaternion> vmdRotations;
+#ifdef GKMOTION_ENABLE_WRIST_MESH_PROBE
+		bodySourceWriteStamp = {b.actor, footPoseWriteStamp.serial, {}};
+		clip.Sample(currentTimeSeconds, vmdRootPos, vmdRotations, &bodySourceWriteStamp.sample);
+#else
 		clip.Sample(currentTimeSeconds, vmdRootPos, vmdRotations);
+#endif
 		// A partial clip may omit Hips. Start that unkeyed root from its original
 		// local pose, never from the preceding frame's placed rotation.
 		const bool clipWritesRoot = [&]
@@ -88,9 +93,22 @@ namespace GakuMotion
 		// expressed in slot-1 local coordinates and rotated by curActorRot.
 		if (b.rootTransform)
 		{
+			float rootY = vmdRootPos.y;
+			if (b.compensatedRootY.size() == clip.total_frames && clip.total_frames > 0 &&
+				std::isfinite(currentTimeSeconds) && std::isfinite(clip.fps) && clip.fps > 0.0f)
+			{
+				const size_t lastFrame = static_cast<size_t>(clip.total_frames - 1);
+				const float position = (std::max)(0.0f, currentTimeSeconds * clip.fps);
+				const bool atEnd = position >= static_cast<float>(lastFrame);
+				const size_t frame0 = atEnd ? lastFrame : static_cast<size_t>(position);
+				const size_t frame1 = (std::min)(frame0 + 1, lastFrame);
+				const float alpha = atEnd ? 0.0f : position - static_cast<float>(frame0);
+				rootY = b.compensatedRootY[frame0] +
+					(b.compensatedRootY[frame1] - b.compensatedRootY[frame0]) * alpha;
+			}
 			Vector3 localTarget(
 				b.restRootPos.x + vmdRootPos.x,
-				(b.clipGroundAnchored ? 0.0f : b.restRootPos.y) + vmdRootPos.y + b.groundLift +
+				(b.clipGroundAnchored ? 0.0f : b.restRootPos.y) + rootY + b.groundLift +
 				(rootHeightCalibrationEnabled ? b.calibratedRootHeight : 0.0f),
 				b.restRootPos.z + vmdRootPos.z
 			);
@@ -262,6 +280,7 @@ namespace GakuMotion
 #if GAKUMOTION_ENABLE_GEOMETRY_PROBE
 			ProbeMotionPostApplyGeometry(b, clip, vmdRootPos, curActorRot, currentTimeSeconds, probeA3Pending);
 #endif
+		b.poseApplied = true;
 		lastAppliedOverrideCount = appliedOverrides;
 		probeFirstFrameDone = true; // PROBE A3/A6 are strictly one-shot
 	}

@@ -5,6 +5,7 @@ using System.Numerics;
 using System.Security.Cryptography;
 using System.Text.Json;
 using GakuMotion.VmdImporter.Output;
+using GakuMotion.VmdImporter.Rig;
 using GakuMotion.VmdImporter.Vmd;
 
 /// <summary>A legacy/unpaired track lacks the inputs this registration supports.</summary>
@@ -87,9 +88,27 @@ internal static class CameraRegistration
     /// </summary>
     private const InterpolationLayout BodyInterpolationLayout = InterpolationLayout.ChannelBlocks;
 
-    private static readonly string[] Controllers = { "全ての親", "センター", "グルーブ" };
+    private static readonly string[] Controllers = { "全ての親", "センター", "グルーブ", "腰" };
 
     // ---------------------------------------------------------------- helpers
+
+    private static (double X, double Y, double Z, double W) Multiply(
+        (double X, double Y, double Z, double W) a,
+        (double X, double Y, double Z, double W) b) =>
+        (a.W * b.X + a.X * b.W + a.Y * b.Z - a.Z * b.Y,
+         a.W * b.Y + a.Y * b.W + a.Z * b.X - a.X * b.Z,
+         a.W * b.Z + a.Z * b.W + a.X * b.Y - a.Y * b.X,
+         a.W * b.W - a.X * b.X - a.Y * b.Y - a.Z * b.Z);
+
+    private static (double X, double Y, double Z, double W) ToUnityQuaternion(Quaternion q)
+    {
+        double qx = -(double)q.X;
+        double qy = (double)q.Y;
+        double qz = -(double)q.Z;
+        double qw = (double)q.W;
+        double norm = Math.Sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
+        return norm > 0.0 ? (qx / norm, qy / norm, qz / norm, qw / norm) : (0.0, 0.0, 0.0, 1.0);
+    }
 
     private static (double X, double Y, double Z) Rotate((double X, double Y, double Z, double W) q,
         (double X, double Y, double Z) p)
@@ -131,91 +150,10 @@ internal static class CameraRegistration
     // ----------------------------------------------------- controller sampling
 
     /// <summary>
-    /// _sample_controller: Bezier position + normalized slerp, stored float32
-    /// like the golden implementation (it is NOT the body sampler: the body
-    /// uses the profile's declared component interpolation).
-    /// </summary>
-    private static (float[] Positions, float[] Rotations) SampleController(
-        IReadOnlyList<BoneKeyframe>? keys, int count)
-    {
-        var positions = new float[count * 3];
-        var rotations = new float[count * 4];
-        for (int f = 0; f < count; f++) rotations[f * 4 + 3] = 1.0f;
-        if (keys == null || keys.Count == 0) return (positions, rotations);
-
-        int index = 0;
-        for (int frame = 0; frame < count; frame++)
-        {
-            while (index + 1 < keys.Count && keys[index + 1].Frame <= frame) index++;
-            BoneKeyframe a = keys[index];
-            if (index + 1 == keys.Count || frame <= a.Frame)
-            {
-                Write(positions, rotations, frame, a.Position.X, a.Position.Y, a.Position.Z,
-                    a.Rotation.X, a.Rotation.Y, a.Rotation.Z, a.Rotation.W);
-                continue;
-            }
-
-            BoneKeyframe b = keys[index + 1];
-            double t = (frame - a.Frame) / (double)(b.Frame - a.Frame);
-            double cx = BezierCurve.EvalBezier(b.CurveX.P1X, b.CurveX.P1Y, b.CurveX.P2X, b.CurveX.P2Y, t);
-            double cy = BezierCurve.EvalBezier(b.CurveY.P1X, b.CurveY.P1Y, b.CurveY.P2X, b.CurveY.P2Y, t);
-            double cz = BezierCurve.EvalBezier(b.CurveZ.P1X, b.CurveZ.P1Y, b.CurveZ.P2X, b.CurveZ.P2Y, t);
-            double cr = BezierCurve.EvalBezier(b.CurveR.P1X, b.CurveR.P1Y, b.CurveR.P2X, b.CurveR.P2Y, t);
-
-            double px = a.Position.X + (b.Position.X - a.Position.X) * cx;
-            double py = a.Position.Y + (b.Position.Y - a.Position.Y) * cy;
-            double pz = a.Position.Z + (b.Position.Z - a.Position.Z) * cz;
-
-            double qx = a.Rotation.X, qy = a.Rotation.Y, qz = a.Rotation.Z, qw = a.Rotation.W;
-            double rx = b.Rotation.X, ry = b.Rotation.Y, rz = b.Rotation.Z, rw = b.Rotation.W;
-            double qn = Math.Sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
-            double rn = Math.Sqrt(rx * rx + ry * ry + rz * rz + rw * rw);
-            if (qn > 0.0) { qx /= qn; qy /= qn; qz /= qn; qw /= qn; }
-            if (rn > 0.0) { rx /= rn; ry /= rn; rz /= rn; rw /= rn; }
-
-            double dot = qx * rx + qy * ry + qz * rz + qw * rw;
-            if (dot < 0.0) { rx = -rx; ry = -ry; rz = -rz; rw = -rw; dot = -dot; }
-            double angle = Math.Acos(Math.Min(1.0, dot));
-            double u = cr;
-            double ox, oy, oz, ow;
-            if (angle < 1e-10)
-            {
-                ox = (1.0 - u) * qx + u * rx;
-                oy = (1.0 - u) * qy + u * ry;
-                oz = (1.0 - u) * qz + u * rz;
-                ow = (1.0 - u) * qw + u * rw;
-            }
-            else
-            {
-                double sa = Math.Sin(angle);
-                ox = (Math.Sin((1.0 - u) * angle) * qx + Math.Sin(u * angle) * rx) / sa;
-                oy = (Math.Sin((1.0 - u) * angle) * qy + Math.Sin(u * angle) * ry) / sa;
-                oz = (Math.Sin((1.0 - u) * angle) * qz + Math.Sin(u * angle) * rz) / sa;
-                ow = (Math.Sin((1.0 - u) * angle) * qw + Math.Sin(u * angle) * rw) / sa;
-            }
-
-            Write(positions, rotations, frame, px, py, pz, ox, oy, oz, ow);
-        }
-
-        return (positions, rotations);
-    }
-
-    private static void Write(float[] positions, float[] rotations, int frame,
-        double px, double py, double pz, double qx, double qy, double qz, double qw)
-    {
-        positions[frame * 3 + 0] = (float)px;
-        positions[frame * 3 + 1] = (float)py;
-        positions[frame * 3 + 2] = (float)pz;
-        rotations[frame * 4 + 0] = (float)qx;
-        rotations[frame * 4 + 1] = (float)qy;
-        rotations[frame * 4 + 2] = (float)qz;
-        rotations[frame * 4 + 3] = (float)qw;
-    }
-
-    /// <summary>
-    /// sample_source_controllers: controller displacement in axis-mapped MMD
-    /// units, no rest height. A rotating 全ての親 is refused because the static
-    /// center height would manufacture a model-dependent origin correction.
+    /// Samples the source controller chain (全ての親 -> センター -> グルーブ -> 腰 -> 下半身)
+    /// using the body sampler's NormalizedComponent nlerp and MmdSourceSkeleton rest offsets.
+    /// A rotating 全ての親 is refused because the static center height would manufacture a
+    /// model-dependent origin correction.
     /// </summary>
     public static double[] SampleSourceControllers(VmdMotion motion)
     {
@@ -223,7 +161,7 @@ internal static class CameraRegistration
         if (motion.BoneKeyframes.Count == 0 || count <= 0 || count > 1_000_000)
             throw new InvalidDataException("motion VMD must contain bone keys and at most 1,000,000 frames");
 
-        var tracks = new Dictionary<string, (float[] Positions, float[] Rotations)>(StringComparer.Ordinal);
+        var tracks = new Dictionary<string, (Vector3[] Positions, Quaternion[] Rotations)>(StringComparer.Ordinal);
         foreach (string name in Controllers)
         {
             motion.BoneKeyframes.TryGetValue(name, out IReadOnlyList<BoneKeyframe>? keys);
@@ -251,34 +189,49 @@ internal static class CameraRegistration
                     }
                 }
             }
-            tracks[name] = SampleController(keys, count);
+            tracks[name] = MotionSampling.SampleBoneKeyframes(
+                keys ?? Array.Empty<BoneKeyframe>(), count, RotationInterpolationMode.NormalizedComponent);
         }
+
+        IReadOnlyDictionary<string, BoneRecord> skelBones = MmdSourceSkeleton.Instance.Bones;
+        Vector3 offGroove = skelBones["グルーブ"].RestOffset;
+        Vector3 offWaist = skelBones["腰"].RestOffset;
+        Vector3 offLower = skelBones["下半身"].RestOffset;
 
         var roots = new double[count * 3];
         for (int frame = 0; frame < count; frame++)
         {
-            double parentX = tracks["全ての親"].Positions[frame * 3 + 0];
-            double parentY = tracks["全ての親"].Positions[frame * 3 + 1];
-            double parentZ = tracks["全ての親"].Positions[frame * 3 + 2];
-            double centerX = tracks["センター"].Positions[frame * 3 + 0];
-            double centerY = tracks["センター"].Positions[frame * 3 + 1];
-            double centerZ = tracks["センター"].Positions[frame * 3 + 2];
-            double grooveX = tracks["グルーブ"].Positions[frame * 3 + 0];
-            double grooveY = tracks["グルーブ"].Positions[frame * 3 + 1];
-            double grooveZ = tracks["グルーブ"].Positions[frame * 3 + 2];
+            Vector3 parentPos = tracks["全ての親"].Positions[frame];
+            Vector3 centerPos = tracks["センター"].Positions[frame];
+            Vector3 groovePos = tracks["グルーブ"].Positions[frame];
+            Vector3 waistPos = tracks["腰"].Positions[frame];
 
-            double qx = tracks["センター"].Rotations[frame * 4 + 0] * -1.0;
-            double qy = tracks["センター"].Rotations[frame * 4 + 1];
-            double qz = tracks["センター"].Rotations[frame * 4 + 2] * -1.0;
-            double qw = tracks["センター"].Rotations[frame * 4 + 3];
-            double norm = Math.Sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
-            if (norm > 0.0) { qx /= norm; qy /= norm; qz /= norm; qw /= norm; }
+            var qCenter = ToUnityQuaternion(tracks["センター"].Rotations[frame]);
+            var qGroove = ToUnityQuaternion(tracks["グルーブ"].Rotations[frame]);
+            var qWaist = ToUnityQuaternion(tracks["腰"].Rotations[frame]);
+            var qCG = Multiply(qCenter, qGroove);
+            var qCGW = Multiply(qCG, qWaist);
 
-            var groove = (-grooveX, grooveY, -grooveZ);
-            (double X, double Y, double Z) spun = Rotate((qx, qy, qz, qw), groove);
-            roots[frame * 3 + 0] = -(parentX + centerX) + spun.X;
-            roots[frame * 3 + 1] = (parentY + centerY) + spun.Y;
-            roots[frame * 3 + 2] = -(parentZ + centerZ) + spun.Z;
+            double dispCenterX = -((double)parentPos.X + (double)centerPos.X);
+            double dispCenterY = (double)parentPos.Y + (double)centerPos.Y;
+            double dispCenterZ = -((double)parentPos.Z + (double)centerPos.Z);
+
+            var spunGroove = Rotate(qCenter, (
+                (double)offGroove.X - (double)groovePos.X,
+                (double)offGroove.Y + (double)groovePos.Y,
+                (double)offGroove.Z - (double)groovePos.Z));
+            var spunWaist = Rotate(qCG, (
+                (double)offWaist.X - (double)waistPos.X,
+                (double)offWaist.Y + (double)waistPos.Y,
+                (double)offWaist.Z - (double)waistPos.Z));
+            var spunLower = Rotate(qCGW, (
+                (double)offLower.X,
+                (double)offLower.Y,
+                (double)offLower.Z));
+
+            roots[frame * 3 + 0] = dispCenterX + (spunGroove.X - offGroove.X) + (spunWaist.X - offWaist.X) + (spunLower.X - offLower.X);
+            roots[frame * 3 + 1] = dispCenterY + (spunGroove.Y - offGroove.Y) + (spunWaist.Y - offWaist.Y) + (spunLower.Y - offLower.Y);
+            roots[frame * 3 + 2] = dispCenterZ + (spunGroove.Z - offGroove.Z) + (spunWaist.Z - offWaist.Z) + (spunLower.Z - offLower.Z);
         }
 
         foreach (double value in roots)
@@ -397,9 +350,13 @@ internal static class CameraRegistration
                     : axis == 1 ? clip.RootPositions[i].Y
                     : clip.RootPositions[i].Z;
 
+            // Keep XZ aligned with the frame-0 actor placement origin, while preserving
+            // ground-referenced Y (clip Y is already anchored to the stage floor via
+            // ComputeClipGroundLift instead of keeping frame-0 crouch in world Y).
+            double yOrigin = axis == 1 ? sourceRoots[1] : 0.0;
             for (int i = 0; i < sampleTimes.Length; i++)
             {
-                double source = Interp(sourceTimes, column, sampleTimes[i]);
+                double source = Interp(sourceTimes, column, sampleTimes[i]) - yOrigin;
                 double installed = Interp(bodyTimes, bodyColumn, sampleTimes[i]);
                 corrections[i * 3 + axis] = installed - scale * source;
             }

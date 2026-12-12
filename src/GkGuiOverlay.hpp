@@ -53,7 +53,7 @@ namespace GakuMotion
 	struct CameraImportRequest
 	{
 		std::string source, python, motionKey, motionDirectory, script, log;
-		float fps{60}, scale{0.083f};
+		float fps{60}, scale{0.080f};
 		bool detectCuts{true};
 	};
 
@@ -268,7 +268,7 @@ namespace GakuMotion
 		bool studioDraftReady{false};
 		char studioVideoPath[32768]{};
 		int importCameraFpsIndex{1}; // 60 fps
-		float importCameraScale{0.083f};
+		float importCameraScale{0.080f};
 		bool importCameraDetectCuts{true};
 		CameraSettings cameraDraft, cameraExpected, cameraLastSnapshot;
 		bool cameraDraftReady{false}, cameraSettingsPending{false};

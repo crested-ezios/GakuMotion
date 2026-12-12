@@ -143,7 +143,7 @@ result（完整形状见 protocol.ts `MotionStateSnapshot`）：
   "solePitch": { /* SolePitchState */ },
   "studio": { /* StudioState */ },
   "experiments": { /* ExperimentsState */ },
-  "clock": { "runMode": "realtime", "configuredSource": "audio", "effectiveSource": "audio",
+  "clock": { "autoMode": true, "runMode": "realtime", "configuredSource": "audio", "effectiveSource": "engine_delta",
              "fpsNumerator": 60, "fpsDenominator": 1, "waitingForRenderComplete": false,
              "leaseId": 0, "leaseOwner": "", "evaluatedFrameSerial": 0 },
   "audioEffect": { "available": false, "activeId": "flat", "presets": [] }
@@ -304,6 +304,7 @@ result（完整形状见 protocol.ts `MotionStateSnapshot`）：
 | `dialog.poll` | `{ dialogId }` | `{ state: pending/accepted/cancelled/failed, paths, notice }` |
 | `library.probeFiles` | `{ paths }` | `{ classification: ImportClassification, probes: VmdProbe[] }` |
 | `library.import` | `{ request: ImportRequest }` | `{ started }` |
+| `library.rebakeAll` | `{}` | `{ started }` |
 | `library.startEdit` | `{ key, revision }` | `EditEntryInfo { key, title, subtitle?, hasFacial, hasCamera, hasAudio, audioFile?, hasCover?, isGroup?, positionCount?, positions?, timing }` |
 | `library.probeAudio` | `{ path, includeCover? }` | `AudioProbeInfo` |
 | `library.getCover` | `{ key?, directory? }` | `{ hasCover, coverDataUri, pending? }` |
@@ -319,6 +320,7 @@ result（完整形状见 protocol.ts `MotionStateSnapshot`）：
   三态映射：新增 facial 自动=不传 morphVmd 也不 disableMorph；（不导入）=disableMorph；
   编辑（留空/清除）=disableMorph，[保持当前已导入轨道]=两者都不传。audio 同理用 clearAudio；
   camera 编辑清除=clearCamera。timing 每槽 `{ speed>=0, offsetSeconds }`（秒，正数后移）。
+- `library.rebakeAll` 由设置页提示不可逆并确认后启动。暂停或播放返回 `protected`，已有曲库任务返回 `busy`。使用新版导入器逐曲迁移身体动作，沿用可读取的项目内 VMD 源文件，无需旧指纹。每首多人曲的全部站位一起发布。进度与结束汇总复用 `import.progress`，`stage` 为 `REBAKE`，`rebakeRunId` 标记本批次。终态可返回 `rebakeFailedTracks` 曲名数组，`rebakeFailedTracksTruncated` 表示其余条目可查导入日志。批次不发送 `importedKey`。
 - `library.startEdit`：revision 不匹配→`stale_revision`；key 不存在→`invalid_params`。
 - 播放中编辑保护（`fix-issue-5`，已合入 `9051ce8`）：编辑已加载且 `Playing`/`Paused` 的曲目时 native 在 `library.import` 阶段即返回 `protected` 错误（`"当前曲目正在播放，无法替换其资源文件。请停止播放后重试。你的修改尚未丢失。"`）；前端弹窗保留用户输入并提供 **“停止并保存”**（先调用 `player.stop`，停止确认后自动重新提交），同时对导入失败自动切换至错误展示，防止进度模态卡死。
 - `import.progress` 事件与 `state.get.importProgress` 形状：
@@ -355,8 +357,8 @@ result（完整形状见 protocol.ts `MotionStateSnapshot`）：
 |---|---|---|
 | `screenshot.capabilities` | `{}` | `{ available, runtimeReady, cameraAvailable, windowWidth, windowHeight, notice }` |
 | `screenshot.capture` | `{}` | `{ dataUri, width, height }` |
-| `clock.setRunMode` | `{ runMode }` | `ClockState`（`'realtime' | 'recording'` 或 `0 | 1`） |
-| `clock.configure` | `{ source?, fpsNumerator?, fpsDenominator? }` | `ClockState`（`source`: `'audio' | 'engine_delta' | 'fixed_step' | 'external'`） |
+| `clock.setRunMode` | `{ runMode }` | `ClockState`（`'auto' | 'realtime' | 'recording'` 或 `0 | 1`） |
+| `clock.configure` | `{ auto?, source?, fpsNumerator?, fpsDenominator? }` | `ClockState`（`source`: `'audio' | 'engine_delta' | 'fixed_step' | 'external'`） |
 | `audioEffect.set` | `{ presetId }` | `AudioEffectState` |
 
 **骨骼微调 bone.***

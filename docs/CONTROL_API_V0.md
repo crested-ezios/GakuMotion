@@ -1,5 +1,7 @@
 # Control API v0 原型
 
+> **演进提示**：本文档记录 `gakumotion.control/v0` 兼容基线；当前全量控制契约已演进至 [`CONTROL_API_V1.md`](CONTROL_API_V1.md)（`gakumotion.control/v1`），面向 `GakuAutoTools` / MCP 的动态工具参数与示例见 [`MCP_TOOLS.md`](MCP_TOOLS.md)。`control/v0` 仍保留并继续受以下原有范围约束。
+
 GakuMotion 提供进程内 C++ 服务 `gakumotion.control/v0`，供 Desktop GUI、Trailer 编排器、未来 VR UI 和 Director 适配器使用同一控制合同。现有 Desktop GUI 仍使用原有回调；本轮复用其主线程队列与播放器方法，未迁移全部 GUI。API 不改 GakuLoader ABI、播放器或音频时钟。
 
 本候选已与 Clock 模块、Timeline tools 离线合入 `dev`；仍未提供两者的执行 Adapter 或外部 Director IPC。原整合说明文档（历史原型记录，未随当前仓库保留）记录了时间坐标、循环、异步应用与恢复缺口；合并不扩展本页列出的能力。

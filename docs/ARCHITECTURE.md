@@ -31,6 +31,8 @@ flowchart LR
 | [`deps/KineTexture/`](../deps/KineTexture/) | 通用动作计算、采样、变换与重定向核心 |
 | [`frontend/`](../frontend/) | WebView2 React 前端界面（`src/motion/`）、Mock 预览、单测与离线构建产物 `GakuMotion.UI/` |
 | [`src/GkWebPanelBridge.hpp`](../src/GkWebPanelBridge.hpp) | `gakumotion.web-panel/v1` Native Bridge 协议实现 |
+| [`src/GkControlV1Core.inl`](../src/GkControlV1Core.inl) & [`include/GakuMotionControlV1.h`](../include/GakuMotionControlV1.h) | `gakumotion.control/v1` 进程内 POD 控制契约与主线程执行核心 |
+| [`src/plugin/GkAutoToolsAdapter.hpp`](../src/plugin/GkAutoToolsAdapter.hpp) & [`include/GakuMotionDiagnostics.h`](../include/GakuMotionDiagnostics.h) | `gakuautotools.registry/v1` 零核心依赖适配器（暴露 16 个 MCP 自动化工具与诊断接口） |
 | [`src/gui/`](../src/gui/) | Legacy ImGui 回退界面（默认构建关闭，需 `-LegacyImGui` 显式启用） |
 
 ## 导入边界
@@ -40,6 +42,8 @@ flowchart LR
 新曲目与轨道编辑先在暂存区生成和校验产物，再发布到目标目录。编辑流程会检查原文件身份，避免覆盖同时发生的修改。已有曲目可编辑音频、表情与镜头；带匹配 SHA-256 绑定的 `target_leg_geometry.json` 仍不受原生目标几何烘焙支持，导入器会报告 `unsupported_target_geometry`。
 
 身体求值、表情映射和镜头烘焙是不同步骤。当前产品层使用冻结求值器，但另有禁用腿 IK 的 FK 修正和时基处理。
+
+对已验证的《Boom Boom Pow》Official 身体 VMD，导入器按源文件 SHA-256 和 60 Hz 源/输出时钟识别原录制，把相对首帧的 Center 水平位置按录制尺度写入 GKCLIP。垂直根轨仍由正常 FK 生成，保留原首帧摆位与骨骼、表情求值路径。既有 GKCLIP 会继续按其内容播放，显式重烘焙才会应用本项修复。
 
 ## 回放与资源所有权
 
@@ -60,5 +64,6 @@ Core 在宿主 LateUpdate 中消费声明式配置和排队的用户操作。ImG
 ## 深入开发
 
 - 构建命令、依赖前提和离线测试见 [构建与验证](../BUILD_NOTES.md)。
+- 进程内控制契约与 MCP 自动化工具见 [Control API v1](CONTROL_API_V1.md) 与 [MCP 工具手册](MCP_TOOLS.md)。
 - 格式维护见 [动作与镜头格式](formats/ACTION_FORMATS.md) 与 [原生表情尾部](formats/NATIVE_FACIAL_TAIL.md)。
 - Agent 工作规则见 [根指引](../AGENTS.md)；具体仓库中的历史记录保留原版本范围。

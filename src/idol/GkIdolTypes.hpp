@@ -104,6 +104,7 @@ namespace GakuMotion
 		float groundLift{0.0f};
 		float bindGroundLift{0.0f};
 		float calibratedRootHeight{0.0f};
+		std::vector<float> compensatedRootY;
 		bool clipGroundAnchored{false};
 		bool clipBindingDirty{false};
 		float lastGeometryProbeTime{-99.0f};
@@ -124,6 +125,7 @@ namespace GakuMotion
 		bool bindPoseCaptured{false};
 		bool defensivelyMuted{false};
 		bool eyePoseModified{false};
+		bool poseApplied{false};
 		std::array<NativeTalkBinding, 2> talks{};
 		size_t boundBoneCount{0}; // 成功绑定的骨骼数（日志/面板状态展示）
 
@@ -161,6 +163,7 @@ namespace GakuMotion
 			groundLift = 0.0f;
 			bindGroundLift = 0.0f;
 			calibratedRootHeight = 0.0f;
+			compensatedRootY.clear();
 			clipGroundAnchored = false;
 			clipBindingDirty = false;
 			lastGeometryProbeTime = -99.0f;
@@ -173,6 +176,7 @@ namespace GakuMotion
 			bindPoseCaptured = false;
 			defensivelyMuted = false;
 			eyePoseModified = false;
+			poseApplied = false;
 			talks = {};
 			boundBoneCount = 0;
 			cachedAnimator = nullptr;
@@ -191,5 +195,23 @@ namespace GakuMotion
 			upperChestRestRel = Quaternion::Identity();
 			upperChestInClip = false;
 		}
+	};
+
+	// Clean pre-injection rest-pose snapshot retained per live scene actor so
+	// temporary track retirement or solo/formation handoffs never recapture an
+	// already-offset Hips/bone pose.
+	struct RestPoseBaseline
+	{
+		void* actor{nullptr};
+		int32_t instanceId{0};
+		void* rootTransform{nullptr};
+		Vector3 restRootPos{0.0f, 0.0f, 0.0f};
+		Quaternion placementRestRootLocal{0.0f, 0.0f, 0.0f, 1.0f};
+		bool placementRestRootCaptured{false};
+		float groundLift{0.0f};
+		size_t boundBoneCount{0};
+		std::vector<uint16_t> boneHids;
+		std::vector<Quaternion> restRotations;
+		std::vector<Quaternion> restLocals;
 	};
 } // namespace GakuMotion

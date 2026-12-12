@@ -55,6 +55,22 @@ describe('MotionStore transport', () => {
     bridge.close()
   })
 
+  it('plays a preview from its current time and resumes a paused motion', async () => {
+    const { bridge, store } = await startedStore()
+    await store.selectMotion('hikari-no-saki', false)
+    await bridge.request('player.scrubBegin', { seconds: 12 })
+    await bridge.request('player.scrubEnd', { seconds: 12 })
+    expect(store.getState().player).toMatchObject({ state: 'preview', time: 12 })
+    const request = vi.spyOn(bridge, 'request')
+    await store.play()
+    expect(request).toHaveBeenLastCalledWith('player.play')
+    expect(store.getState().player).toMatchObject({ state: 'playing', time: 12 })
+    await store.pause()
+    await store.play()
+    expect(request).toHaveBeenLastCalledWith('player.resume')
+    bridge.close()
+  })
+
   it('seeks relative within clip bounds via seekRelative', async () => {
     const { bridge, store } = await startedStore()
     await store.selectMotion('hikari-no-saki', false)
@@ -96,6 +112,68 @@ describe('MotionStore transport', () => {
     ])
     expect(store.getState().scrub.active).toBe(false)
     bridge.close()
+  })
+
+  it('does not let an older scrub rejection cancel a newer drag', async () => {
+    const { bridge, store } = await startedStore()
+    await store.selectMotion('hikari-no-saki', false)
+    store.scrubStart(10)
+    vi.spyOn(bridge, 'request').mockRejectedValueOnce(new BridgeError('not_allowed', 'old scrub'))
+    store.scrubCommit(20)
+    store.scrubStart(30)
+    await Promise.resolve()
+    expect(store.getState().scrub).toEqual({ active: true, value: 30 })
+    expect(store.getState().actionError).toBeNull()
+    store.reset()
+    bridge.close()
+  })
+
+  it.each([false, true])('confirms the applied scrub beyond the target (event first: %s)', async (eventFirst) => {
+    const { bridge, store } = await startedStore()
+    await store.selectMotion('hikari-no-saki', false)
+    store.scrubStart(10)
+    vi.spyOn(bridge, 'request').mockResolvedValueOnce({ commitId: 8 })
+    const player = { ...store.getState().player, state: 'playing' as const, fps: 30 }
+    bridge.push('player.stateChanged', { ...player, time: 10, lastAppliedScrubCommitId: 7 })
+    store.scrubCommit(12)
+
+    bridge.push('player.stateChanged', { ...player, time: 12, lastAppliedScrubCommitId: 7 })
+    expect(store.getState().scrub.pending).toBe(true)
+    if (!eventFirst) await Promise.resolve()
+
+    bridge.push('player.stateChanged', { ...player, time: 12.05, lastAppliedScrubCommitId: 8 })
+    if (eventFirst) expect(store.getState().scrub.pending).toBe(true)
+    await Promise.resolve()
+    expect(store.getState().scrub.pending).toBeUndefined()
+    expect(store.getState().player.time).toBe(12.05)
+    store.reset()
+    bridge.close()
+  })
+
+  it('falls back to the native time on a rejected or unconfirmed scrub', async () => {
+    const { bridge, store } = await startedStore()
+    await store.selectMotion('hikari-no-saki', false)
+    vi.useFakeTimers()
+    try {
+      const request = vi.spyOn(bridge, 'request').mockResolvedValue({})
+      store.scrubStart(10)
+      request.mockRejectedValueOnce(new BridgeError('not_allowed', 'cannot scrub'))
+      store.scrubCommit(20)
+      await Promise.resolve()
+      expect(store.getState().scrub.pending).toBeUndefined()
+      expect(store.getState().actionError).toContain('cannot scrub')
+      store.scrubStart(30)
+      store.scrubCommit(40)
+      bridge.push('player.stateChanged', { ...store.getState().player, time: 30 })
+      expect(store.getState().scrub.pending).toBe(true)
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(store.getState().scrub.pending).toBeUndefined()
+      expect(store.getState().player.time).toBe(30)
+    } finally {
+      store.reset()
+      bridge.close()
+      vi.useRealTimers()
+    }
   })
 
   it('drops an active scrub without committing on permission loss', async () => {
@@ -209,6 +287,130 @@ describe('MotionStore library guards', () => {
     await store.cyclePlayMode()
     expect(store.getState().player.playMode).toBe((initial + 1) % 4)
     bridge.close()
+  })
+})
+
+describe('MotionStore import transaction', () => {
+  it.each(['library-first', 'receipt-first', 'unattributed', 'legacy-single'] as const)(
+    'uses the import result to assign selection, preview and cover (%s)',
+    async (order) => {
+      const { bridge, store } = await startedStore()
+      try {
+        const library = store.getState().library
+        const track = (id: string) => ({
+          ...library.entries[0], id, title: id, directory: id, hasCover: false, hasAudio: false,
+        })
+        const actual = track('committed-track')
+        const other = track('unrelated-track')
+        const cover = 'data:image/png;base64,dGVzdA=='
+        const updateLibrary = (...entries: typeof library.entries) => bridge.push('library.changed', {
+          ...library, revision: store.getState().library.revision + 1, entries: [...entries, ...library.entries],
+        })
+
+        await store.openImportNew(['C:\\Drop\\Performance_motion.vmd'])
+        store.setImportCover('custom', cover)
+        const request = bridge.request.bind(bridge)
+        const spy = vi.spyOn(bridge, 'request').mockImplementation(((method, params, options) =>
+          method === 'library.import' ? Promise.resolve({ started: true }) : request(method, params, options)
+        ) as typeof bridge.request)
+        await store.submitImport()
+        expect(spy).toHaveBeenCalledWith('library.import', expect.anything())
+        const running = {
+          active: true, finished: false, succeeded: false, progress: 0.5,
+          stage: 'IMPORT', statusText: '', errorDetail: '',
+        }
+        if (order !== 'receipt-first') bridge.push('import.progress', running)
+        const complete = {
+          ...running, active: false, finished: true, succeeded: true, progress: 1,
+          ...(order === 'legacy-single' ? {} : { importedKey: order === 'unattributed' ? '' : actual.id }),
+        }
+
+        if (order === 'library-first' || order === 'unattributed') {
+          updateLibrary(other, actual)
+          expect(store.getState().selectedLibraryKey).toBeNull()
+        }
+        bridge.push('import.progress', complete)
+        if (order === 'receipt-first') {
+          updateLibrary(other)
+          expect(store.getState().selectedLibraryKey).toBeNull()
+          updateLibrary(other, actual)
+        } else if (order === 'legacy-single') {
+          updateLibrary(actual)
+        }
+
+        if (order === 'unattributed') {
+          expect(store.getState().selectedLibraryKey).toBeNull()
+          expect(store.getState().coverCache[actual.id]).toBeUndefined()
+          expect(spy.mock.calls.some(([method]) => method === 'library.select')).toBe(false)
+        } else {
+          await vi.waitFor(() => expect(store.getState().loaded.motionKey).toBe(actual.id))
+          expect(store.getState().selectedLibraryKey).toBe(actual.id)
+          expect(store.getState().coverCache[actual.id]).toBe(cover)
+        }
+        expect(store.getState().coverCache[other.id]).toBeUndefined()
+      } finally {
+        store.reset()
+        bridge.close()
+      }
+    },
+  )
+
+  it('ignores a rejected submission from a closed draft and lets the new draft submit', async () => {
+    const { bridge, store } = await startedStore()
+    try {
+      await store.openImportNew(['C:\\Drop\\Old_motion.vmd'])
+      let rejectImport!: (error: Error) => void
+      vi.spyOn(bridge, 'request').mockImplementationOnce(() =>
+        new Promise((_, reject) => { rejectImport = reject }),
+      )
+      const stale = store.submitImport()
+      store.closeImportForm()
+      await store.openImportNew(['C:\\Drop\\Current_motion.vmd'])
+      store.setImportTitle('Current Draft')
+
+      rejectImport(new Error('Previous draft import failed'))
+      await stale
+      expect(store.getState().importForm).toMatchObject({ open: true, title: 'Current Draft' })
+      expect(store.getState().actionError).toBeNull()
+      await store.submitImport()
+      expect(store.getState().importForm.open).toBe(false)
+    } finally {
+      store.reset()
+      bridge.close()
+    }
+  })
+
+  it('keeps the current draft waiting when an older stop request fails', async () => {
+    const { bridge, store } = await startedStore()
+    try {
+      const key = 'hikari-no-saki'
+      await store.selectMotion(key, true)
+      await store.openImportEdit(key)
+      const request = bridge.request.bind(bridge)
+      const rejectStops: Array<(error: Error) => void> = []
+      vi.spyOn(bridge, 'request').mockImplementation(((method, params, options) =>
+        method === 'player.stop'
+          ? new Promise((_, reject) => { rejectStops.push(reject) })
+          : request(method, params, options)
+      ) as typeof bridge.request)
+      const previous = store.stopPlaybackAndSave()
+      store.closeImportForm()
+      await store.openImportEdit(key)
+      const current = store.stopPlaybackAndSave()
+
+      rejectStops[0](new Error('Previous stop failed'))
+      await previous
+      expect(store.getState().importForm.pendingStopAndSave).toBe(true)
+      expect(store.getState().actionError).toBeNull()
+
+      rejectStops[1](new Error('Current stop failed'))
+      await current
+      expect(store.getState().importForm.pendingStopAndSave).toBe(false)
+      expect(store.getState().actionError).toBe('Current stop failed')
+    } finally {
+      store.reset()
+      bridge.close()
+    }
   })
 })
 

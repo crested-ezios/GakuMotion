@@ -32,19 +32,26 @@ afterEach(() => {
 })
 
 describe('TransportBar', () => {
-  it('shows the stopped state and disables playback without a clip', () => {
+  it('shows the stopped state and disables playback without a clip', async () => {
+    const user = userEvent.setup()
     renderBar()
     expect(screen.getByTestId('transport-title')).toHaveTextContent('未加载曲目')
     expect(screen.getByRole('button', { name: '播放' })).toBeDisabled()
     expect(screen.getByRole('button', { name: '预览第一帧' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: '停止' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '快退' })).toBeDisabled()
     expect(screen.getByRole('button', { name: '快进' })).toBeDisabled()
     expect(screen.getByRole('slider', { name: '播放进度' })).toHaveAttribute('data-disabled', '')
     // Secondary prev/next controls are tucked inside PrecisionControlPanel, not in the center main bar
     expect(screen.queryByRole('button', { name: '上一曲' })).not.toBeInTheDocument()
+
+    // Stop & reset in precision menu is disabled when no clip is loaded
+    await user.click(screen.getByTestId('precision-control-trigger'))
+    const menu = await screen.findByTestId('precision-control-menu')
+    expect(within(menu).getByRole('menuitem', { name: '停止并复位' })).toHaveAttribute('aria-disabled', 'true')
   })
 
-  it('plays, pauses, fast-forwards, rewinds, and stops a loaded motion', async () => {
+  it('plays, pauses, fast-forwards, rewinds, and stops a loaded motion via precision menu', async () => {
     await motionStore.selectMotion('hikari-no-saki', false)
     const user = userEvent.setup()
     renderBar()
@@ -61,7 +68,11 @@ describe('TransportBar', () => {
     await user.click(screen.getByRole('button', { name: '暂停' }))
     await waitFor(() => expect(motionStore.getState().player.state).toBe('paused'))
 
-    await user.click(screen.getByRole('button', { name: '停止' }))
+    await user.click(screen.getByTestId('precision-control-trigger'))
+    const menu = await screen.findByTestId('precision-control-menu')
+    const stopItem = within(menu).getByRole('menuitem', { name: '停止并复位' })
+    expect(stopItem).not.toHaveAttribute('aria-disabled', 'true')
+    await user.click(stopItem)
     await waitFor(() => expect(motionStore.getState().player.state).toBe('stopped'))
   })
 
@@ -92,43 +103,81 @@ describe('TransportBar', () => {
     expect(methods.indexOf('player.scrubBegin')).toBeLessThan(methods.indexOf('player.scrubEnd'))
   })
 
-  it('opens precision control panel for frame stepping, time/frame seek, and fine speed', async () => {
+  it('keeps the scrubber at the chosen time until the native seek catches up', async () => {
+    await motionStore.selectMotion('hikari-no-saki', false)
+    renderBar()
+    const slider = screen.getByRole('slider', { name: '播放进度' })
+    const request = vi.spyOn(bridge, 'request')
+    act(() => {
+      motionStore.scrubStart(5)
+      request.mockResolvedValueOnce({})
+      motionStore.scrubCommit(12)
+      bridge.push('player.stateChanged', { ...motionStore.getState().player, time: 6 })
+    })
+    expect(slider).toHaveAttribute('aria-valuenow', '12')
+    act(() => bridge.push('player.stateChanged', { ...motionStore.getState().player, time: 12 }))
+    expect(motionStore.getState().scrub.pending).toBeUndefined()
+    expect(slider).toHaveAttribute('aria-valuenow', '12')
+  })
+
+  it('opens precision dropdown menu for frame stepping, step size, fine speed, and jump dialog', async () => {
     await motionStore.selectMotion('hikari-no-saki', false)
     const spy = vi.spyOn(bridge, 'request')
     const user = userEvent.setup()
     renderBar()
 
     await user.click(screen.getByTestId('precision-control-trigger'))
-    const panel = screen.getByTestId('precision-control-panel')
-    expect(panel).toBeInTheDocument()
+    const menu = await screen.findByTestId('precision-control-menu')
+    expect(menu).toBeInTheDocument()
+    expect(within(menu).getByTestId('transport-frame-info')).toHaveTextContent('动作帧')
+    expect(within(menu).queryAllByRole('textbox')).toHaveLength(0)
+
+    // Open 逐帧定位 submenu -> step frame & open jump dialog
+    const frameSubTrigger = within(menu).getByTestId('precision-frame-submenu-trigger')
+    act(() => frameSubTrigger.focus())
+    await user.keyboard('{ArrowRight}')
+    const nextFrameItem = await screen.findByRole('menuitem', { name: '下一帧' })
+    await user.click(nextFrameItem)
+    expect(spy.mock.calls.some((c) => c[0] === 'player.stepFrame')).toBe(true)
+
+    await user.click(await screen.findByRole('menuitem', { name: '精确时间 / 帧号跳转…' }))
+    await waitFor(() => expect(screen.queryByTestId('precision-control-menu')).not.toBeInTheDocument())
+    const dialog = await screen.findByTestId('precision-jump-dialog')
 
     // Invalid time & out-of-range frame checks
-    const timeInput = within(panel).getByRole('textbox', { name: '时间定位' })
+    const timeInput = within(dialog).getByRole('textbox', { name: '时间定位' })
     await user.clear(timeInput)
     await user.type(timeInput, 'abc{Enter}')
-    expect(within(panel).getByTestId('transport-navigation-error')).toHaveTextContent('时间格式无效')
+    expect(within(dialog).getByTestId('transport-navigation-error')).toHaveTextContent('时间格式无效')
 
-    const frameInput = within(panel).getByRole('textbox', { name: '动作帧定位' })
+    const frameInput = within(dialog).getByRole('textbox', { name: '动作帧定位' })
     await user.clear(frameInput)
     await user.type(frameInput, '999999{Enter}')
-    expect(within(panel).getByTestId('transport-navigation-error')).toHaveTextContent('帧号超出范围')
+    expect(within(dialog).getByTestId('transport-navigation-error')).toHaveTextContent('帧号超出范围')
 
     await user.clear(frameInput)
     await user.type(frameInput, '120{Enter}')
-    await waitFor(() => expect(within(panel).queryByTestId('transport-navigation-error')).not.toBeInTheDocument())
+    await waitFor(() => expect(within(dialog).queryByTestId('transport-navigation-error')).not.toBeInTheDocument())
 
-    // Step frame & fine speed nudge
-    await user.click(within(panel).getByRole('button', { name: '下一帧' }))
-    expect(spy.mock.calls.some((c) => c[0] === 'player.stepFrame')).toBe(true)
-
-    await user.click(within(panel).getByRole('button', { name: '+0.05x' }))
-    await waitFor(() => expect(motionStore.getState().player.speed).toBeCloseTo(1.05))
-    expect(within(panel).queryByRole('combobox', { name: '播放模式' })).not.toBeInTheDocument()
-
-    // Close panel does not affect playback/loaded state
-    await user.click(within(panel).getByRole('button', { name: '关闭精细控制' }))
-    expect(screen.queryByTestId('precision-control-panel')).not.toBeInTheDocument()
+    // Close dialog does not affect playback/loaded state
+    await user.click(within(dialog).getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByTestId('precision-jump-dialog')).not.toBeInTheDocument())
     expect(motionStore.getState().loaded.motionKey).toBe('hikari-no-saki')
+
+    // Re-open menu: seek step size & fine speed nudge
+    await user.click(screen.getByTestId('precision-control-trigger'))
+    const reopenedMenu = await screen.findByTestId('precision-control-menu')
+    const stepSubTrigger = within(reopenedMenu).getByTestId('precision-step-submenu-trigger')
+    act(() => stepSubTrigger.focus())
+    await user.keyboard('{ArrowRight}')
+    await user.click(await screen.findByRole('menuitemradio', { name: '10s' }))
+    expect(motionStore.getState().seekStepSeconds).toBe(10)
+
+    const speedSubTrigger = within(reopenedMenu).getByTestId('precision-speed-submenu-trigger')
+    act(() => speedSubTrigger.focus())
+    await user.keyboard('{ArrowRight}')
+    await user.click(await screen.findByRole('menuitem', { name: '+0.05x' }))
+    await waitFor(() => expect(motionStore.getState().player.speed).toBeCloseTo(1.05))
   })
 
   it('hot-cycles playMode and selects camera mode from badge popover', async () => {
@@ -143,15 +192,18 @@ describe('TransportBar', () => {
     await waitFor(() => expect(motionStore.getState().camera.settings.mode).toBe(2))
   })
 
-  it('keeps prev/next enabled inside precision panel with multi-actor stage formation', async () => {
+  it('keeps prev/next enabled inside precision menu with multi-actor stage formation', async () => {
     await motionStore.selectMotion('hikari-no-saki', false)
     const user = userEvent.setup()
     renderBar()
     await user.click(screen.getByTestId('precision-control-trigger'))
+    const menu = await screen.findByTestId('precision-control-menu')
 
-    expect(screen.getByRole('button', { name: '上一曲' })).toBeEnabled()
-    expect(screen.getByRole('button', { name: '下一曲' })).toBeEnabled()
-    await user.click(screen.getByRole('button', { name: '下一曲' }))
+    const prevItem = within(menu).getByRole('menuitem', { name: '上一曲' })
+    const nextItem = within(menu).getByRole('menuitem', { name: '下一曲' })
+    expect(prevItem).not.toHaveAttribute('aria-disabled', 'true')
+    expect(nextItem).not.toHaveAttribute('aria-disabled', 'true')
+    await user.click(nextItem)
     await waitFor(() => expect(motionStore.getState().loaded.motionKey).not.toBe('hikari-no-saki'))
   })
 
@@ -160,7 +212,7 @@ describe('TransportBar', () => {
     const user = userEvent.setup()
     renderBar()
     await user.click(screen.getByRole('button', { name: '音量控制' }))
-    const slider = await screen.findByRole('slider', { name: '音乐音量' })
+    const slider = await screen.findByRole('slider', { name: '音频音量' })
     expect(slider).toHaveAttribute('aria-orientation', 'vertical')
     slider.focus()
     await user.keyboard('{ArrowDown}')
@@ -181,28 +233,86 @@ describe('TransportBar', () => {
     await waitFor(() => expect(motionStore.getState().player.speed).toBeCloseTo(1.5))
   })
 
-  it('places audio-effect-badge left of camera-mode-badge and switches presets', async () => {
+  it('places audio-effect-badge left of camera-mode-badge and switches presets cleanly without descriptions', async () => {
     const user = userEvent.setup()
     renderBar()
     const audioFx = screen.getByTestId('audio-effect-badge')
     const camera = screen.getByTestId('camera-mode-badge')
     expect(audioFx.compareDocumentPosition(camera) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     await user.click(audioFx)
-    await user.click(await screen.findByRole('menuitemradio', { name: /演唱会现场/ }))
+    expect(screen.queryByRole('menuitemradio', { name: /3D环绕/ })).toBeNull()
+    expect(screen.queryByRole('menuitemradio', { name: /纯净ACG/ })).toBeNull()
+    const concertItem = await screen.findByRole('menuitemradio', { name: '演唱会现场' })
+    expect(concertItem).toHaveTextContent('演唱会现场')
+    expect(screen.queryByText('直通输出')).not.toBeInTheDocument()
+    await user.click(concertItem)
     await waitFor(() => expect(motionStore.getState().audioEffect.activeId).toBe('concert_arena'))
     expect(screen.getByTestId('audio-effect-badge')).toHaveTextContent('演唱会现场')
   })
 
-  it('toggles realtime/recording play mode and clock source in PrecisionControlPanel', async () => {
+  it('defaults to auto clock mode, hides manual clock sources, and switches effective clock on audio/lease changes', async () => {
+    const user = userEvent.setup()
+    await motionStore.selectMotion('hikari-no-saki', false)
+    renderBar()
+
+    expect(motionStore.getState().clock.autoMode).toBe(true)
+    expect(motionStore.getState().clock.effectiveSource).toBe('audio')
+
+    await user.click(screen.getByTestId('precision-control-trigger'))
+    const menu = await screen.findByTestId('precision-control-menu')
+    const clockSubTrigger = within(menu).getByTestId('clock-mode-trigger')
+    expect(clockSubTrigger).toHaveTextContent('自动')
+    act(() => clockSubTrigger.focus())
+    await user.keyboard('{ArrowRight}')
+
+    const autoItem = await screen.findByTestId('run-mode-auto')
+    expect(autoItem).toHaveAttribute('aria-checked', 'true')
+    expect(screen.queryByTestId('clock-source-audio')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('clock-source-engine_delta')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('clock-source-fixed_step')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('clock-source-external')).not.toBeInTheDocument()
+    expect(screen.getByTestId('clock-auto-effective')).toHaveTextContent('音频主时钟')
+
+    await motionStore.selectMotion('practice-room', false)
+    await waitFor(() => expect(motionStore.getState().clock.effectiveSource).toBe('engine_delta'))
+    expect(screen.getByTestId('clock-auto-effective')).toHaveTextContent('引擎帧间隔')
+
+    act(() => {
+      bridge.push('clock.changed', {
+        ...motionStore.getState().clock,
+        autoMode: true,
+        runMode: 'recording',
+        effectiveSource: 'external',
+        leaseId: 7,
+        leaseOwner: 'VideoExporter',
+      })
+    })
+    await waitFor(() => expect(screen.getByTestId('clock-auto-effective')).toHaveTextContent('外部时钟'))
+    expect(screen.getByTestId('run-mode-auto')).toHaveAttribute('aria-disabled', 'true')
+  })
+
+  it('toggles realtime/recording play mode and clock source in precision clock submenu', async () => {
     const user = userEvent.setup()
     renderBar()
     await user.click(screen.getByTestId('precision-control-trigger'))
-    const panel = await screen.findByTestId('precision-control-panel')
-    await user.click(within(panel).getByTestId('run-mode-recording'))
+    const menu = await screen.findByTestId('precision-control-menu')
+    const clockSubTrigger = within(menu).getByTestId('clock-mode-trigger')
+    act(() => clockSubTrigger.focus())
+    await user.keyboard('{ArrowRight}')
+
+    const recordingItem = await screen.findByTestId('run-mode-recording')
+    await user.click(recordingItem)
     await waitFor(() => expect(motionStore.getState().clock.runMode).toBe('recording'))
+    expect(motionStore.getState().clock.autoMode).toBe(false)
     expect(screen.getByTestId('transport-recording-badge')).toHaveTextContent('供录制')
-    await user.click(within(panel).getByTestId('clock-source-engine_delta'))
+
+    await user.click(screen.getByTestId('clock-source-engine_delta'))
     await waitFor(() => expect(motionStore.getState().clock.configuredSource).toBe('engine_delta'))
+    expect(screen.getByRole('menuitemradio', { name: '60 fps' })).toBeInTheDocument()
+
+    await user.click(screen.getByTestId('run-mode-auto'))
+    await waitFor(() => expect(motionStore.getState().clock.autoMode).toBe(true))
+    expect(screen.queryByTestId('clock-source-engine_delta')).not.toBeInTheDocument()
   })
 
   it('renders embedded track cover image in TransportBar when available and keeps cover across track switch and refresh', async () => {

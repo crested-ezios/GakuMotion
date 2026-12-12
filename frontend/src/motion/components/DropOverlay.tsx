@@ -1,8 +1,10 @@
-import { useMotionStore } from '../store'
+import { t } from '../i18n'
+import { useMotionLanguage, useMotionStore } from '../store'
 
 export function DropOverlay() {
   const drop = useMotionStore((state) => state.drop)
   const coverEditorOpen = useMotionStore((state) => state.coverEditor.open)
+  const lang = useMotionLanguage()
   if (coverEditorOpen || drop.visual === 'none') return null
   const isHover = drop.visual === 'hover'
   const isInvalid = drop.visual === 'invalid'
@@ -14,14 +16,18 @@ export function DropOverlay() {
       data-testid="drop-overlay"
     >
       <p className="text-md font-medium">
-        {isInvalid ? '没有可导入的有效文件' : isHover ? `松开导入 ${drop.accepted} 个文件` : '拖放文件到此处导入曲库'}
+        {isInvalid
+          ? t(lang, 'drop.invalid')
+          : isHover
+            ? t(lang, 'drop.accept', { count: drop.accepted })
+            : t(lang, 'drop.prompt')}
       </p>
-      {drop.fileCount > 0 && <p className="text-xs text-muted-foreground">共 {drop.fileCount} 个文件</p>}
+      {drop.fileCount > 0 && (
+        <p className="text-xs text-muted-foreground">{t(lang, 'drop.fileCount', { count: drop.fileCount })}</p>
+      )}
       {(drop.hostElevated || drop.hostBlocked) && (
         <p className="max-w-md px-6 text-center text-xs text-muted-foreground">
-          {drop.hostElevated
-            ? '游戏以管理员权限运行，Explorer 无法直接传递拖放预览；松开后仍会尝试导入。'
-            : '当前宿主不支持拖放悬停预览，松开后仍会尝试导入。'}
+          {drop.hostElevated ? t(lang, 'drop.elevated') : t(lang, 'drop.blocked')}
         </p>
       )}
     </div>

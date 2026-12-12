@@ -177,6 +177,7 @@ namespace GakuMotion
 		restoreAuxRest(b.rightArmAux.handH, b.rightArmAux.handHRestLocal, b.rightArmAux.handHRestRel);
 		if (!b.upperChestInClip)
 			restoreAuxRest(b.upperChestTransform, Quaternion::Identity(), b.upperChestRestRel);
+		b.poseApplied = false;
 	}
 
 	inline BodyFaceRestoreResult IdolController::RestoreForCapture()
@@ -204,7 +205,7 @@ namespace GakuMotion
 		};
 		auto restoreOne = [&](IdolBoneBinding& b)
 		{
-			const bool bodyOwned = b.animatorStateCaptured || b.defensivelyMuted || b.eyePoseModified;
+			const bool bodyOwned = b.animatorStateCaptured || b.defensivelyMuted || b.eyePoseModified || b.poseApplied;
 			result.bodyModified |= bodyOwned;
 			result.gazeModified |= b.eyePoseModified;
 			bool bodyOk = true;
@@ -306,7 +307,7 @@ namespace GakuMotion
 		auto restoreOne = [this](IdolBoneBinding& b)
 		{
 			if (!b.actor || !b.bindPoseCaptured) return;
-			if (b.animatorStateCaptured || b.defensivelyMuted)
+			if (b.animatorStateCaptured || b.defensivelyMuted || b.poseApplied)
 			{
 				// 停止播放瞬间，立即回写纯净静息姿态，杜绝停在动作中间帧
 				ResetToRestPose(b);

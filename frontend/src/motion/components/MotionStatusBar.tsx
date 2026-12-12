@@ -4,7 +4,8 @@ import {
   RiMapPin2Fill,
 } from '@remixicon/react'
 import { Badge } from '@/components/ui/badge'
-import { useMotionStore } from '../store'
+import { localizeStageSceneName, t } from '../i18n'
+import { useMotionLanguage, useMotionStore } from '../store'
 
 // Studio context header bar: active track, active scene, and resource warnings.
 export function MotionStatusBar() {
@@ -17,8 +18,9 @@ export function MotionStatusBar() {
     return state.library.entries.find((entry) => entry.id === state.selectedLibraryKey)?.title ?? ''
   })
   const stageSceneName = useMotionStore((state) => state.stage.sceneName)
+  const lang = useMotionLanguage()
 
-  let trackName = '未加载曲目'
+  let trackName = t(lang, 'app.noTrack')
   if (loadedMotionKey) {
     trackName = playerTitle
   } else if (selectedTitle) {
@@ -33,19 +35,19 @@ export function MotionStatusBar() {
       {(sourceMissing || sourceChanged) && (
         <Badge variant="warning" className="gap-1 rounded-[4px]">
           <RiAlertFill className="size-3.5" />
-          <span>{sourceMissing ? '源文件缺失' : '源文件已变更'}</span>
+          <span>{sourceMissing ? t(lang, 'app.sourceMissingBadge') : t(lang, 'app.sourceChangedBadge')}</span>
         </Badge>
       )}
 
       <span className="hidden items-center gap-1.5 text-muted-foreground lg:inline-flex">
         <RiDiscFill className="size-3.5 shrink-0" />
-        <span className="max-w-[200px] truncate">曲目: {trackName}</span>
+        <span className="max-w-[200px] truncate">{t(lang, 'app.trackPrefix')}: {trackName}</span>
       </span>
 
       {stageSceneName && (
         <span className="hidden items-center gap-1 text-muted-foreground sm:inline-flex">
           <RiMapPin2Fill className="size-3.5" />
-          <span className="max-w-[140px] truncate">{stageSceneName}</span>
+          <span className="max-w-[140px] truncate">{localizeStageSceneName(lang, stageSceneName)}</span>
         </span>
       )}
     </header>

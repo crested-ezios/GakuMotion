@@ -147,6 +147,11 @@ namespace StageRuntimeHarness
     inline int refreshCalls{};
     inline bool forcedRefresh{};
     namespace SceneOwnerRuntime { inline std::string cachedActiveScene; }
+    namespace StageInterop
+    {
+        inline bool externalBackgroundOwned{};
+        bool OwnsPhotographyBackground() { return externalBackgroundOwned; }
+    }
     bool ProtectionOnUnityThread() { return unityThread; }
     void RefreshProtectedContext(bool force)
     {
@@ -209,6 +214,7 @@ namespace StageRuntimeHarness
         GakuMotion::stage_load::receipt.Clear();
         GakuMotion::Core::Instance().stageManager.selected = "env_3d_live_all001-00-noon";
         g_runtimeReady = true;
+        StageInterop::externalBackgroundOwned = false;
         unityThread = observedVerified = g_activeSceneVerified = true;
         observedOwner = {true, 0x1234, 17, true, GakuMotion::injection::OwnerRole::Photography, false};
         g_sceneOwner = observedOwner;
@@ -264,8 +270,20 @@ namespace StageRuntimeHarness
             Check(GakuMotion::stage_load::receipt.target.empty(), "denied request cannot create a stage receipt");
         }
         Reset();
+        StageInterop::externalBackgroundOwned = true;
+        void* result = seam::GetEnvAssetId(background, 7, &methodToken);
+        Check(NativePreserved(background, 7, &methodToken, result) && refreshCalls == 0 &&
+            GakuMotion::stage_load::receipt.target.empty(),
+            "an external background lease defers the Motion replacement and forwards the native request");
+        StageInterop::externalBackgroundOwned = false;
+        result = seam::GetEnvAssetId(background, 7, &methodToken);
+        Check(Value(result) == "env_3d_live_all001-00-noon" && nativeCall.count == 2 &&
+            allocations == 1 && refreshCalls == 1 && GakuMotion::stage_load::receipt.owner.SameOwner(observedOwner),
+            "releasing the external lease restores the saved Motion replacement on the next native request");
+
+        Reset();
         nativeResult = reinterpret_cast<void*>(1);
-        void* result = seam::GetEnvAssetId(background, 2, &otherMethodToken);
+        result = seam::GetEnvAssetId(background, 2, &otherMethodToken);
         Check(NativePreserved(background, 2, &otherMethodToken, result) && refreshCalls == 0,
             "an unrelated folded MethodInfo never reads an arbitrary native result as a string");
         for (const char* key : {"", "unknown", "mdl_chr_ttmr-casl-0000_body", "ENV_3D_STAGE"})

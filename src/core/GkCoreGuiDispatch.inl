@@ -14,6 +14,11 @@ namespace GakuMotion
 				CompleteControlCommand(cmd);
 				continue;
 			}
+			if (cmd.action == GuiAction::ControlV1)
+			{
+				CompleteControlV1Command(cmd);
+				continue;
+			}
 			// This command stores a future Photography-load preference only.
 			// It never touches Unity, playback or the current background.
 			if (cmd.action == GuiAction::StageLoadReplacement)
@@ -27,6 +32,14 @@ namespace GakuMotion
 				else ResetStudioSettings();
 				continue;
 			}
+			// Library maintenance has no actor or scene dependency.
+			if (cmd.action == GuiAction::Import && cmd.import.rebakeLibrary)
+			{
+				StartImport(cmd.import);
+				continue;
+			}
+			if (libraryRebakeActive && (cmd.action == GuiAction::Play || cmd.action == GuiAction::Resume))
+				continue;
 			// Never replay controls queued before a scene/capture boundary.
 			if (!InjectionAllowed()) continue;
 			const bool canStartInjection = cmd.action == GuiAction::Play || cmd.action == GuiAction::Resume ||
@@ -55,43 +68,44 @@ namespace GakuMotion
 				break;
 			case GuiAction::Play:
 				player.Play();
-				for (auto& kv : formationTracks) if (kv.second) { kv.second->SyncClockState(player.currentTime); kv.second->state = player.state; }
+				SyncFormationTracksToPlayer();
 				break;
 			case GuiAction::Pause:
 				player.Pause();
-				for (auto& kv : formationTracks) if (kv.second) { kv.second->SyncClockState(player.currentTime); kv.second->state = player.state; }
+				SyncFormationTracksToPlayer();
 				break;
 			case GuiAction::Resume:
 				player.Resume();
-				for (auto& kv : formationTracks) if (kv.second) { kv.second->SyncClockState(player.currentTime); kv.second->state = player.state; }
+				SyncFormationTracksToPlayer();
 				break;
 			case GuiAction::Stop: StopPerformance();
 				break;
 			case GuiAction::Seek:
 				player.Seek(cmd.value);
-				for (auto& kv : formationTracks) if (kv.second) { kv.second->SyncClockState(player.currentTime); kv.second->state = player.state; }
+				SyncFormationTracksToPlayer();
 				break;
 			case GuiAction::SeekFrame:
 				player.SeekFrame(cmd.frame);
-				for (auto& kv : formationTracks) if (kv.second) { kv.second->SyncClockState(player.currentTime); kv.second->state = player.state; }
+				SyncFormationTracksToPlayer();
 				break;
 			case GuiAction::StepFrame:
 				player.StepFrame(static_cast<int>(cmd.value));
-				for (auto& kv : formationTracks) if (kv.second) { kv.second->SyncClockState(player.currentTime); kv.second->state = player.state; }
+				SyncFormationTracksToPlayer();
 				break;
 			case GuiAction::ReloadMotion: ReloadCurrentMotion();
 				break;
 			case GuiAction::ScrubBegin:
 				player.BeginScrub(cmd.value);
-				for (auto& kv : formationTracks) if (kv.second) { kv.second->SyncClockState(player.currentTime); kv.second->state = player.state; kv.second->scrubbing = player.scrubbing; }
+				SyncFormationTracksToPlayer(true);
 				break;
 			case GuiAction::ScrubUpdate:
 				player.UpdateScrub(cmd.value);
-				for (auto& kv : formationTracks) if (kv.second) { kv.second->SyncClockState(player.currentTime); kv.second->state = player.state; kv.second->scrubbing = player.scrubbing; }
+				SyncFormationTracksToPlayer(true);
 				break;
 			case GuiAction::ScrubEnd:
 				player.EndScrub(cmd.value);
-				for (auto& kv : formationTracks) if (kv.second) { kv.second->SyncClockState(player.currentTime); kv.second->state = player.state; kv.second->scrubbing = player.scrubbing; }
+				if (cmd.scrubCommitId != 0) lastAppliedScrubCommitId = cmd.scrubCommitId;
+				SyncFormationTracksToPlayer(true);
 				break;
 			case GuiAction::Refresh: BeginLibraryRefresh();
 				break;
@@ -121,6 +135,7 @@ namespace GakuMotion
 				break;
 			case GuiAction::Speed:
 				player.SetPlaybackSpeed(cmd.value);
+				SyncFormationTracksToPlayer();
 				break;
 			case GuiAction::MusicVolume:
 				if (!player.SetMusicVolume(cmd.value)) musicVolumeNotice = "音乐音量暂不可调，原播放音量未改变";

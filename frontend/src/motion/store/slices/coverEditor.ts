@@ -1,10 +1,13 @@
+import { t } from '../../i18n'
 import type { SliceBundle, StoreContext } from '../context'
 import { emptyCoverEditor } from '../types'
 
 export function createCoverEditorSlice(
   ctx: StoreContext,
   invalidateCoverCacheKey: (key: string) => void,
-): SliceBundle<ReturnType<typeof buildActions>> {
+): SliceBundle<ReturnType<typeof buildActions>> & { getGeneration: () => number } {
+  let generation = 0
+  const getGeneration = (): number => generation
   const actions = buildActions()
 
   function buildActions() {
@@ -14,6 +17,7 @@ export function createCoverEditorSlice(
         const entry = state.library.entries.find((item) => item.id === key)
         if (!entry) return
         const cached = state.coverCache[key] ?? ''
+        generation += 1
         ctx.set({
           coverEditor: {
             ...emptyCoverEditor(),
@@ -49,6 +53,7 @@ export function createCoverEditorSlice(
                 ? form.audioProbe.coverDataUri
                 : form.coverDataUri
               : ''
+        generation += 1
         ctx.set({
           coverEditor: {
             ...emptyCoverEditor(),
@@ -56,7 +61,7 @@ export function createCoverEditorSlice(
             owner: 'import',
             mode: 'import',
             trackKey: form.editKey,
-            trackTitle: form.title || '新导入曲目',
+            trackTitle: form.title || t(ctx.getState().language, 'err.coverDefaultTitle'),
             sourceImageUri: initial,
           },
         })
@@ -65,6 +70,7 @@ export function createCoverEditorSlice(
       },
 
       closeCoverEditor: (): void => {
+        generation += 1
         ctx.set({ coverEditor: emptyCoverEditor() })
         ctx.store.syncDropTarget()
       },
@@ -101,7 +107,7 @@ export function createCoverEditorSlice(
                 cameraAvailable: false,
                 windowWidth: 0,
                 windowHeight: 0,
-                notice: '当前桥接不支持 ScreenshotManager 拍照联动',
+                notice: t(ctx.getState().language, 'err.studioCapMissing'),
               },
             },
           })
@@ -122,7 +128,7 @@ export function createCoverEditorSlice(
                 cameraAvailable: false,
                 windowWidth: 0,
                 windowHeight: 0,
-                notice: 'ScreenshotManager 联动服务暂不可用',
+                notice: t(ctx.getState().language, 'err.studioServiceMissing'),
               },
             },
           })
@@ -164,7 +170,7 @@ export function createCoverEditorSlice(
           return
         }
         if (!ctx.supports('library.setCover')) {
-          ctx.set({ coverEditor: { ...editor, error: '当前原生桥接不支持保存封面（library.setCover）' } })
+          ctx.set({ coverEditor: { ...editor, error: t(ctx.getState().language, 'err.coverSetUnsupported') } })
           return
         }
         ctx.set({ coverEditor: { ...editor, saving: true, error: '' } })
@@ -200,7 +206,7 @@ export function createCoverEditorSlice(
           return
         }
         if (!ctx.supports('library.setCover')) {
-          ctx.set({ coverEditor: { ...editor, error: '当前原生桥接不支持清除封面（library.setCover）' } })
+          ctx.set({ coverEditor: { ...editor, error: t(ctx.getState().language, 'err.coverClearUnsupported') } })
           return
         }
         ctx.set({ coverEditor: { ...editor, saving: true, error: '' } })
@@ -224,31 +230,27 @@ export function createCoverEditorSlice(
       },
 
       loadCoverPreviewFromPath: async (path: string): Promise<void> => {
-        if (!path) return
+        if (!path || !ctx.getState().coverEditor.open) return
         if (!ctx.supports('library.readImagePreview')) {
-          actions.setCoverEditorError('当前原生桥接不支持读取本地图片预览（library.readImagePreview）')
+          actions.setCoverEditorError(t(ctx.getState().language, 'err.coverPreviewUnsupported'))
           return
         }
+        const previewGeneration = getGeneration()
         try {
           const { dataUri } = await ctx.client().request('library.readImagePreview', { path })
-          if (dataUri) actions.setCoverEditorImageUri(dataUri)
+          if (previewGeneration === getGeneration() && ctx.getState().coverEditor.open && dataUri) {
+            actions.setCoverEditorImageUri(dataUri)
+          }
         } catch (error) {
-          if (ctx.getState().coverEditor.open) {
-            ctx.set({
-              coverEditor: {
-                ...ctx.getState().coverEditor,
-                error: error instanceof Error ? error.message : String(error),
-              },
-            })
-          } else {
-            ctx.reportActionError(error)
+          if (previewGeneration === getGeneration()) {
+            actions.setCoverEditorError(error instanceof Error ? error.message : String(error))
           }
         }
       },
     }
   }
 
-  return { actions }
+  return { actions, getGeneration }
 }
 
 export type CoverEditorActions = ReturnType<typeof createCoverEditorSlice>['actions']

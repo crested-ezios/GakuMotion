@@ -1,5 +1,7 @@
 import * as React from 'react'
 import { cn } from '@/lib/utils'
+import { t } from '../i18n'
+import { useMotionLanguage } from '../store'
 import { clamp } from '../utils'
 
 const KNOB_MIN_DEG = -135
@@ -23,7 +25,6 @@ function describeArc(cx: number, cy: number, r: number, startAngle: number, endA
 
 export interface RotaryKnobCardProps {
   label: string
-  hint?: string
   value: number
   disabled?: boolean
   onChange: (next: number) => void
@@ -32,12 +33,12 @@ export interface RotaryKnobCardProps {
 
 export function RotaryKnobCard({
   label,
-  hint,
   value,
   disabled = false,
   onChange,
   onCommit,
 }: RotaryKnobCardProps) {
+  const lang = useMotionLanguage()
   const clampedWeight = clamp(Number.isFinite(value) ? value : 1, 0, 2)
   const percent = Math.round(clampedWeight * 100)
   const [editing, setEditing] = React.useState(false)
@@ -128,7 +129,7 @@ export function RotaryKnobCard({
       <div
         role="slider"
         tabIndex={disabled ? -1 : 0}
-        aria-label={`表情幅度 ${label}`}
+        aria-label={t(lang, 'motion.knobAria', { label })}
         aria-valuemin={0}
         aria-valuemax={200}
         aria-valuenow={percent}
@@ -159,7 +160,7 @@ export function RotaryKnobCard({
             emitPercent(200, true)
           }
         }}
-        title="上下拖拽调节 (0%–200%)，双击恢复 100%"
+        title={t(lang, 'motion.knobTooltip')}
         className={cn(
           'relative size-14 shrink-0 select-none rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
           disabled ? 'cursor-not-allowed' : 'cursor-ns-resize',
@@ -204,23 +205,15 @@ export function RotaryKnobCard({
         </svg>
       </div>
 
-      {/* Right column: label/hint + bottom-right editable percentage */}
+      {/* Right column: label + editable percentage */}
       <div className="flex min-w-0 flex-1 flex-col justify-between gap-2">
-        <div className="flex items-center justify-between gap-1.5 rounded bg-muted/50 px-2 py-1">
-          <div className="min-w-0">
-            <div className="truncate text-xs font-semibold text-foreground">{label}</div>
-            {hint && <div className="truncate text-micro text-muted-foreground">{hint}</div>}
-          </div>
-          <span className="shrink-0 text-micro font-medium tabular-nums text-muted-foreground">
-            {percent}%
-          </span>
-        </div>
+        <div className="truncate text-xs font-semibold text-foreground">{label}</div>
 
         <div className="flex items-center justify-end gap-1">
           <input
             type="text"
             inputMode="numeric"
-            aria-label={`${label}表情幅度(%)`}
+            aria-label={t(lang, 'motion.knobPercentAria', { label })}
             disabled={disabled}
             value={editing ? text : String(percent)}
             onFocus={(event) => {

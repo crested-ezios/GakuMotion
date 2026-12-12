@@ -9,23 +9,25 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
-import { IMPORT_SLOT, isSlotPlaceholder, vmdBadgeText, type TrackTiming } from '../../protocol'
-import { motionStore, useMotionStore, type ImportSlotKey, type ImportSlotState } from '../../store'
+import { slotPlaceholderLabel, t, vmdTendencyLabel } from '../../i18n'
+import { isSlotPlaceholder, type TrackTiming } from '../../protocol'
+import { motionStore, useMotionLanguage, useMotionStore, type ImportSlotKey, type ImportSlotState } from '../../store'
 import { DragFloat } from '../../components/DragFloat'
 
-const SLOT_META: Record<ImportSlotKey, { label: string; hint: string; icon: RemixiconComponentType }> = {
-  motion: { label: '动作', hint: '身体骨骼动作 (.vmd)', icon: RiSparkling2Fill },
-  facial: { label: '表情', hint: '口型与眼眉表情 (.vmd)', icon: RiEmotionHappyFill },
-  camera: { label: '镜头', hint: 'VMD 镜头或烘焙 .gkcamera', icon: RiCameraFill },
-  audio: { label: '音频', hint: '本地音频 (.mp3 / .flac / .wav / .ogg / .m4a / .aac / .opus)', icon: RiMusic2Fill },
+const SLOT_META: Record<ImportSlotKey, { ext: string; icon: RemixiconComponentType }> = {
+  motion: { ext: '.vmd', icon: RiSparkling2Fill },
+  facial: { ext: '.vmd', icon: RiEmotionHappyFill },
+  camera: { ext: '.vmd / .gkcamera', icon: RiCameraFill },
+  audio: { ext: '.mp3 / .flac / .wav / .ogg / .m4a / .aac / .opus', icon: RiMusic2Fill },
 }
 
 function CandidateBadge({ path }: { path: string }) {
+  const lang = useMotionLanguage()
   const probe = useMotionStore((state) => (isSlotPlaceholder(path) ? null : state.importForm.probes[path] ?? null))
   if (!probe) return null
   return (
     <Badge variant="outline" className="rounded-[4px] border-border bg-muted/60 px-1.5 py-0 text-micro font-medium text-muted-foreground">
-      {vmdBadgeText(probe)}
+      {vmdTendencyLabel(lang, probe.tendency, probe.isGkCamera)}
     </Badge>
   )
 }
@@ -55,11 +57,13 @@ export function ImportTrackRow({
   onBrowse: () => void
   onTimingChange?: (patch: Partial<TrackTiming>) => void
 }) {
+  const lang = useMotionLanguage()
   const meta = SLOT_META[slotKey]
   const SlotIcon = meta.icon
+  const slotLabel = t(lang, `import.track.${slotKey}`)
   const pick = slotState.candidates[slotState.selection] ?? ''
   const hasDiskPath = !isSlotPlaceholder(pick)
-  const timingPrefix = timingAriaPrefix ?? meta.label
+  const timingPrefix = timingAriaPrefix ?? slotLabel
   const handleTimingChange = onTimingChange ?? ((patch: Partial<TrackTiming>) => motionStore.setImportTiming(slotKey, patch))
 
   return (
@@ -70,19 +74,21 @@ export function ImportTrackRow({
       )}
     >
       <div className="min-w-0 space-y-0.5">
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5" title={meta.ext}>
           <SlotIcon className="size-3.5 shrink-0 text-primary" />
-          <span className="text-base font-medium">{meta.label}</span>
+          <span className="text-base font-medium">{slotLabel}</span>
           <CandidateBadge path={pick} />
         </div>
-        <p className="text-xs text-muted-foreground">{meta.hint}</p>
       </div>
 
       <div className="min-w-0 space-y-1">
         <div className="flex min-w-0 gap-1.5">
           <Select
             items={Object.fromEntries(
-              slotState.candidates.map((candidate, candidateIndex) => [String(candidateIndex), candidate]),
+              slotState.candidates.map((candidate, candidateIndex) => [
+                String(candidateIndex),
+                slotPlaceholderLabel(lang, candidate),
+              ]),
             )}
             value={String(slotState.selection)}
             onValueChange={(value) => onSelectChange(Number(value))}
@@ -91,12 +97,12 @@ export function ImportTrackRow({
               className="h-8 min-w-0 flex-1 overflow-hidden text-xs [&>span]:min-w-0 [&>span]:truncate"
               aria-label={slotAriaLabel}
             >
-              <SelectValue placeholder={IMPORT_SLOT.empty} />
+              <SelectValue placeholder={t(lang, 'slotPlaceholder.empty')} />
             </SelectTrigger>
             <SelectContent className="max-w-[min(36rem,calc(100vw-2rem))]">
               {slotState.candidates.map((candidate, candidateIndex) => (
                 <SelectItem key={candidate} value={String(candidateIndex)} className="break-all [overflow-wrap:anywhere]">
-                  {candidate}
+                  {slotPlaceholderLabel(lang, candidate)}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -108,7 +114,7 @@ export function ImportTrackRow({
             disabled={busy || !dialogSupported}
             onClick={onBrowse}
           >
-            浏览…
+            {t(lang, 'app.browse')}
           </Button>
         </div>
         {hasDiskPath && (
@@ -121,9 +127,9 @@ export function ImportTrackRow({
       {showTiming && timing && (
         <div className="grid grid-cols-2 gap-1.5">
           <div className="space-y-0.5 text-xs text-muted-foreground">
-            <span>速率 (倍)</span>
+            <span>{t(lang, 'import.speedLabel')}</span>
             <DragFloat
-              ariaLabel={`${timingPrefix}速率`}
+              ariaLabel={t(lang, 'import.speedAria', { prefix: timingPrefix })}
               inputClassName="h-8 w-full px-2 text-xs"
               value={timing.speed}
               min={0}
@@ -135,9 +141,9 @@ export function ImportTrackRow({
             />
           </div>
           <div className="space-y-0.5 text-xs text-muted-foreground">
-            <span>偏移 (秒)</span>
+            <span>{t(lang, 'import.offsetLabel')}</span>
             <DragFloat
-              ariaLabel={`${timingPrefix}偏移`}
+              ariaLabel={t(lang, 'import.offsetAria', { prefix: timingPrefix })}
               inputClassName="h-8 w-full px-2 text-xs"
               value={timing.offsetSeconds}
               min={-3600}

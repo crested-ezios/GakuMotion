@@ -2,6 +2,7 @@ import * as React from 'react'
 import { RiAlertFill, RiRefreshFill, RiRestartFill } from '@remixicon/react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { getUiLanguage, t } from '../i18n'
 
 export interface MotionErrorBoundaryProps {
   scope: 'app' | 'page'
@@ -71,6 +72,7 @@ export class MotionErrorBoundary extends React.Component<
     if (!error) return this.props.children
 
     const isApp = this.props.scope === 'app'
+    const lang = getUiLanguage()
     const detailsText = [error.stack || error.message, componentStack].filter(Boolean).join('\n')
 
     return (
@@ -86,17 +88,15 @@ export class MotionErrorBoundary extends React.Component<
           <CardHeader className="flex flex-row items-center gap-2 space-y-0 pb-2">
             <RiAlertFill className="size-5 shrink-0 text-destructive" />
             <CardTitle className="text-base">
-              {isApp ? 'GakuMotion 界面遇到异常' : '当前页面渲染遇到异常'}
+              {isApp ? t(lang, 'errBoundary.appTitle') : t(lang, 'errBoundary.pageTitle')}
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-3 text-sm">
             <p className="text-muted-foreground">
-              {isApp
-                ? '已阻止白屏扩散，你可以重试渲染或重新建立原生桥接。'
-                : '导航栏与底部播放控制仍然可用。你可以重试、重新同步后端状态，或返回曲库。'}
+              {isApp ? t(lang, 'errBoundary.appHint') : t(lang, 'errBoundary.pageHint')}
             </p>
             <p className="rounded border bg-muted/50 px-2.5 py-1.5 font-mono text-xs text-destructive break-all">
-              {error.message || '未知渲染错误'}
+              {error.message || t(lang, 'errBoundary.unknown')}
             </p>
             {detailsText && (
               <div>
@@ -107,7 +107,7 @@ export class MotionErrorBoundary extends React.Component<
                   className="h-7 px-2 text-xs"
                   onClick={() => this.setState((prev) => ({ ...prev, showDetails: !prev.showDetails }))}
                 >
-                  {showDetails ? '隐藏错误堆栈' : '查看错误堆栈'}
+                  {showDetails ? t(lang, 'errBoundary.hideDetails') : t(lang, 'errBoundary.showDetails')}
                 </Button>
                 {showDetails && (
                   <pre className="mt-1.5 max-h-40 overflow-auto rounded border bg-muted p-2 text-xs whitespace-pre-wrap">
@@ -119,13 +119,13 @@ export class MotionErrorBoundary extends React.Component<
             <div className="flex flex-wrap gap-2 pt-1">
               <Button type="button" size="sm" onClick={this.handleRetry}>
                 <RiRestartFill className="size-3.5" />
-                重试渲染
+                {t(lang, 'errBoundary.retry')}
               </Button>
               {isApp ? (
                 this.props.onRestart && (
                   <Button type="button" variant="outline" size="sm" onClick={this.handleRestart}>
                     <RiRefreshFill className="size-3.5" />
-                    重新连接 Bridge
+                    {t(lang, 'errBoundary.reconnectBridge')}
                   </Button>
                 )
               ) : (
@@ -133,12 +133,12 @@ export class MotionErrorBoundary extends React.Component<
                   {this.props.onResync && (
                     <Button type="button" variant="outline" size="sm" onClick={this.handleResync}>
                       <RiRefreshFill className="size-3.5" />
-                      重新同步状态
+                      {t(lang, 'errBoundary.resync')}
                     </Button>
                   )}
                   {this.props.onNavigateLibrary && (
                     <Button type="button" variant="outline" size="sm" onClick={this.handleReturnLibrary}>
-                      返回曲库
+                      {t(lang, 'errBoundary.backToLibrary')}
                     </Button>
                   )}
                 </>

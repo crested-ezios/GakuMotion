@@ -227,6 +227,8 @@ namespace GakuMotion::webpanel
 		static const char* MikuStatusText(MikuFitDecision decision);
 		std::string ExperimentsJsonLocked() const;
 		std::string TelemetryJsonLocked() const;
+		static std::string NormalizeLanguageTag(const std::string& lang);
+		std::string ResolveHostLanguage() const;
 		static std::string BuildAppearanceJsonFromInfo(const AppearanceInfo& info);
 		std::string BuildAppearanceJson() const;
 		std::string ClockJsonLocked(std::string* outMeta = nullptr) const;
@@ -321,6 +323,7 @@ namespace GakuMotion::webpanel
 		std::string lastPlayerLoadedKey_;
 		uint64_t lastPlayerLibRev_{0};
 		float lastPlayerTime_{0.0f};
+		uint64_t lastPublishedScrubCommitId_{0};
 		float lastPlayerDuration_{0.0f};
 		uint32_t lastPlayerTotalFrames_{0};
 		float lastPlayerFps_{0.0f};
@@ -328,6 +331,7 @@ namespace GakuMotion::webpanel
 		float lastPlayerVolume_{1.0f};
 		PlaylistMode lastPlayerPlaylistMode_{};
 		GakuMotionClockSnapshotV1 lastClockSnapshot_{};
+		bool lastClockAutoMode_{true};
 		bool lastClockSnapshotValid_{false};
 
 		uint64_t lastLibRev_{0};
@@ -376,9 +380,12 @@ namespace GakuMotion::webpanel
 		std::string lastImportStatusText_;
 		std::string lastImportErrorDetail_;
 		std::string lastImportKey_;
+		uint64_t lastImportRebakeRunId_{0};
 
 		int lastAppearanceTheme_{-1};
 		float lastAppearanceUiScale_{-1.0f};
+		std::string lastAppearanceLanguage_;
+		std::string lastHostLanguage_;
 
 		int lastGazeMode_{-1};
 		bool lastGazeDesktop_{true};
@@ -420,6 +427,8 @@ namespace GakuMotion::webpanel
 		bool lastExpPlaying_{false};
 		bool lastExpBeforeQuartz_{false};
 		bool lastExpMuteSe_{false};
+		foot_ik::Settings lastExpSoleIk_;
+		bool lastExpSoleIkReady_{false};
 		std::string lastExpNotice_;
 
 		AudioEffectState lastAudioEffectState_;

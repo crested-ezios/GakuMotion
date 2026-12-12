@@ -389,7 +389,7 @@ describe('Phase 2 C++ wire contract & crash resilience', () => {
     await waitFor(() => expect(screen.getByTestId('library-page')).toBeInTheDocument())
     await user.click(screen.getByRole('button', { name: '舞台' }))
     await user.click(screen.getByText('高级场景编辑'))
-    await user.click(screen.getByLabelText('自定义场景节点 [开关]'))
+    await user.click(screen.getByLabelText('自定义场景节点'))
 
     await waitFor(() => expect(screen.getByText('StageRoot')).toBeInTheDocument())
     expect(screen.getByText('Collider')).toBeInTheDocument()
@@ -397,8 +397,69 @@ describe('Phase 2 C++ wire contract & crash resilience', () => {
     // Even if a bridge returns {}, StagePage normalizes nodes to [] instead of throwing.
     bridge.scanPayload = {}
     await user.click(screen.getByRole('button', { name: '扫描场景节点' }))
-    await waitFor(() => expect(screen.getByText('尚未扫描或没有候选节点。')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('无候选节点')).toBeInTheDocument())
     expect(screen.queryByTestId('motion-error-boundary')).not.toBeInTheDocument()
+  })
+
+  it('finds known stage nodes by localized function without giving their children the same alias', async () => {
+    const user = userEvent.setup()
+    const bridge = new FakeNativePhase2Bridge()
+    const node: StageNode = {
+      index: 0,
+      name: 'Lighting&PostEffects / Bloom & ToneMapping',
+      displayName: 'Bloom & ToneMapping',
+      parentIndex: -1,
+      depth: 0,
+      hasChildren: true,
+      currentlyActive: true,
+      isColliderLocked: false,
+      isIdentifiedBackground: false,
+      isLightingRoot: false,
+      isLightingNode: false,
+    }
+    bridge.scanPayload = { nodes: [node, {
+      ...node,
+      index: 1,
+      name: node.name + ' / Helper',
+      displayName: 'Helper',
+      parentIndex: 0,
+      depth: 1,
+      hasChildren: false,
+    }] }
+    setMotionBridge(bridge)
+    render(<MotionApp />)
+
+    await waitFor(() => expect(screen.getByTestId('library-page')).toBeInTheDocument())
+    await user.click(screen.getByRole('button', { name: '舞台' }))
+    await user.click(screen.getByText('高级场景编辑'))
+    await user.click(screen.getByLabelText('自定义场景节点'))
+    await screen.findByText('Helper')
+
+    const filter = screen.getByRole('textbox', { name: '过滤场景节点' })
+    const query = async (value: string) => {
+      await user.clear(filter)
+      await user.type(filter, value)
+    }
+    const expectOnlyMatchedNode = () => {
+      expect(screen.getByText(node.displayName)).toBeInTheDocument()
+      expect(screen.queryByText('Helper')).not.toBeInTheDocument()
+    }
+
+    await query('色调映射')
+    expectOnlyMatchedNode()
+    act(() => bridge.emit('language.changed', { language: 'zh-TW' }))
+    expect(screen.queryByText(node.displayName)).not.toBeInTheDocument()
+    await query('色調映射')
+    expectOnlyMatchedNode()
+    act(() => bridge.emit('language.changed', { language: 'en' }))
+    await query('toNE mapping')
+    expectOnlyMatchedNode()
+    act(() => bridge.emit('language.changed', { language: 'ja' }))
+    await query('ブルーム')
+    expectOnlyMatchedNode()
+    await query('lighting&posteffects')
+    expect(screen.getByText(node.displayName)).toBeInTheDocument()
+    expect(screen.getByText('Helper')).toBeInTheDocument()
   })
 
   it('catches page render failures in MotionErrorBoundary while keeping navigation alive', async () => {
@@ -415,7 +476,7 @@ describe('Phase 2 C++ wire contract & crash resilience', () => {
     try {
       await user.click(screen.getByRole('button', { name: '动作' }))
       const boundary = await screen.findByTestId('motion-error-boundary')
-      expect(boundary).toHaveTextContent('当前页面渲染遇到异常')
+      expect(boundary).toHaveTextContent('当前页面渲染异常')
       expect(boundary).toHaveTextContent('synthetic render explosion')
       expect(screen.getByTestId('motion-sidebar')).toBeInTheDocument()
       expect(screen.getByTestId('transport-bar')).toBeInTheDocument()
@@ -497,9 +558,9 @@ describe('Phase 2 C++ wire contract & crash resilience', () => {
     expect(screen.getByTestId('actor-slot-strip')).toBeInTheDocument()
 
     await user.click(screen.getByText('高级动作设置'))
-    await user.click(screen.getByRole('button', { name: '头部 (Head)' }))
+    await user.click(screen.getByRole('button', { name: '头部' }))
     const editor = screen.getByTestId('bone-editor')
-    expect(editor).toHaveTextContent('头部 (Head)')
+    expect(editor).toHaveTextContent('头部')
     await user.click(within(editor).getAllByRole('button', { name: '+5°' })[0])
     const boneSetCall = bridge.calls.find((call) => call.method === 'bone.set')
     expect(boneSetCall?.params).toMatchObject({ humanoidId: 10, boneName: 'Head', pitch: 5 })
@@ -518,7 +579,7 @@ describe('Phase 2 C++ wire contract & crash resilience', () => {
 
     await user.click(screen.getByRole('button', { name: '设置' }))
     await user.click(screen.getByRole('switch', { name: '开发者模式' }))
-    await user.click(screen.getByRole('button', { name: '[开发]' }))
+    await user.click(screen.getByRole('button', { name: '开发' }))
     expect(screen.getByTestId('developer-page')).toBeInTheDocument()
 
     await user.click(screen.getByRole('tab', { name: '遥测与诊断' }))
@@ -530,7 +591,7 @@ describe('Phase 2 C++ wire contract & crash resilience', () => {
     await user.click(screen.getByRole('tab', { name: '鞋底测量 v2' }))
     expect(screen.getByTestId('sole-tab')).toBeInTheDocument()
 
-    await user.click(screen.getByRole('tab', { name: 'Pitch Demo [Experimental]' }))
+    await user.click(screen.getByRole('tab', { name: '足部俯仰实验' }))
     expect(screen.getByTestId('sole-pitch-tab')).toBeInTheDocument()
 
     await user.click(screen.getByRole('tab', { name: '摄影舞台替换' }))

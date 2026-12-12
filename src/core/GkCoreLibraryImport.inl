@@ -75,10 +75,28 @@ namespace GakuMotion
 	inline void Core::StartImport(MotionImportRequest request)
 	{
 		std::lock_guard<std::recursive_mutex> lock(stateMutex);
-		if (importBusy || cameraImportBusy)
+		const uint64_t rebakeRunId = request.rebakeLibrary ? ++libraryRebakeRunId : 0;
+		if (request.rebakeLibrary &&
+			(importBusy || cameraImportBusy || libraryScan.valid() || captureSuspended ||
+			 player.state == PlaybackState::Playing || player.state == PlaybackState::Paused))
+		{
+			libraryRebakeActive = false;
+			importProgress = {};
+			importProgress.rebakeRunId = rebakeRunId;
+			importProgress.stage = "REBAKE";
+			importProgress.finished = true;
+			importProgress.errorDetail = playlistNotice = "请停止播放并等待当前任务完成后再重烘焙。";
+			return;
+		}
+		if (importBusy || cameraImportBusy || (libraryRebakeActive && !request.rebakeLibrary))
 		{
 			playlistNotice = "正在导入，请等待完成";
 			return;
+		}
+		if (request.rebakeLibrary)
+		{
+			libraryRebakeActive = true;
+			pendingImportCover = {};
 		}
 		++libraryMutationGeneration; // Any in-flight scan predates this import.
 		lastImportedKey.clear();
@@ -87,13 +105,15 @@ namespace GakuMotion
 		for (const auto& entry : motions)
 			pendingImportExistingKeys.insert(entry.name);
 		importProgress = {};
+		importProgress.rebakeRunId = rebakeRunId;
 		importProgress.active = true;
 		importProgress.progress = 0.02f;
-		importProgress.stage = "INIT";
+		importProgress.stage = request.rebakeLibrary ? "REBAKE" : "INIT";
 		importProgress.statusText = "正在启动原生转换后端...";
 
 		if (!fnStartImport || (!fnPollImport && !fnPollImportProgress))
 		{
+			if (request.rebakeLibrary) libraryRebakeActive = false;
 			importProgress.active = false;
 			importProgress.finished = true;
 			importProgress.succeeded = false;
@@ -151,14 +171,10 @@ namespace GakuMotion
 		request.transactionRoot = transactionRoot;
 		request.log = logsRoot + "/import.log";
 		request.useCsharp = true;
-		if (request.useCsharp)
-		{
-			importProgress.statusText = "正在启动原生转换后端...";
-			importProgress.stage = "INIT";
-		}
 		importBusy = fnStartImport(request, playlistNotice);
 		if (!importBusy)
 		{
+			if (request.rebakeLibrary) libraryRebakeActive = false;
 			importProgress.active = false;
 			importProgress.finished = true;
 			importProgress.succeeded = false;
@@ -167,6 +183,10 @@ namespace GakuMotion
 			pendingImportEditKey.clear();
 			pendingImportExistingKeys.clear();
 			pendingImportCover = {};
+		}
+		else if (request.rebakeLibrary)
+		{
+			playlistNotice = "正在重烘焙动作库…";
 		}
 		else
 		{
@@ -229,6 +249,11 @@ namespace GakuMotion
 
 	inline bool Core::SelectMotionByIndex(int index, bool autoPlay, bool forcePreview)
 	{
+		if (libraryRebakeActive)
+		{
+			libraryNotice = "动作库正在重烘焙，请在完成后切换曲目。";
+			return false;
+		}
 		if (index < 0 || index >= static_cast<int>(motions.size()))
 		{
 			LogWarn(detail::FormatMsg("[GakuMotion][Config] motion index out of range: %d", index));

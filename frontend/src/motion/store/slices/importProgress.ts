@@ -1,4 +1,5 @@
 import { MotionMockBridgeClient } from '../../bridge'
+import { t } from '../../i18n'
 import type { ImportProgress, LibraryState } from '../../protocol'
 import type { SliceBundle, StoreContext } from '../context'
 import { emptyImportUi, type DropUiState, type ImportCoverMode, type MotionAppState } from '../types'
@@ -8,7 +9,7 @@ export interface PendingImportOutcome {
   existingIds: Set<string>
   coverMode: ImportCoverMode
   coverDataUri: string
-  succeededKey: string | null
+  completion?: Pick<ImportProgress, 'importedKey'>
 }
 
 export interface ImportProgressHooks {
@@ -25,6 +26,7 @@ export function createImportProgressSlice(
 ): SliceBundle<ReturnType<typeof buildActions>> & ImportProgressHooks {
   let importUiTimer: ReturnType<typeof setInterval> | null = null
   let pendingImportOutcome: PendingImportOutcome | null = null
+  let awaitingRebakeResult = false
 
   const stopImportUiTimer = (): void => {
     if (importUiTimer) {
@@ -68,7 +70,7 @@ export function createImportProgressSlice(
           ...ui,
           indeterminate: true,
           displayProgress: 0.5,
-          displayStatus: ui.displayStatus !== '' ? ui.displayStatus : '正在导入演出曲目...',
+          displayStatus: ui.displayStatus !== '' ? ui.displayStatus : t(state.language, 'err.importInProgress'),
         },
       })
     }
@@ -81,20 +83,27 @@ export function createImportProgressSlice(
 
   const maybeFinalizeImportSelection = (library: LibraryState): void => {
     const pending = pendingImportOutcome
-    if (!pending) return
-    let targetKey = ''
-    if (pending.succeededKey && library.entries.some((entry) => entry.id === pending.succeededKey)) {
-      targetKey = pending.succeededKey
-    } else if (pending.editKey !== '') {
-      if (pending.succeededKey === null) return
-      if (library.entries.some((entry) => entry.id === pending.editKey)) {
-        targetKey = pending.editKey
-      }
-    } else {
-      const added = library.entries.find((entry) => !pending.existingIds.has(entry.id))
-      if (added) targetKey = added.id
+    if (!pending?.completion) return
+    let targetKey = pending.completion.importedKey
+    if (targetKey === '') {
+      pendingImportOutcome = null
+      return
     }
-    if (!targetKey) return
+    // Older hosts omit the key. A new track can only be inferred from one addition.
+    if (targetKey === undefined) {
+      if (pending.editKey) {
+        targetKey = pending.editKey
+      } else {
+        const additions = library.entries.filter((entry) => !pending.existingIds.has(entry.id))
+        if (additions.length === 0) return
+        if (additions.length > 1) {
+          pendingImportOutcome = null
+          return
+        }
+        targetKey = additions[0].id
+      }
+    }
+    if (!library.entries.some((entry) => entry.id === targetKey)) return
     const isNew = pending.editKey === ''
     const customCover = pending.coverMode === 'custom' ? pending.coverDataUri : ''
     pendingImportOutcome = null
@@ -115,16 +124,39 @@ export function createImportProgressSlice(
   }
 
   const onImportProgress = (importProgress: ImportProgress): void => {
+    const previousProgress = ctx.getState().importProgress
     ctx.set({ importProgress })
     const state = ctx.getState()
     const ui = state.importUi
     const now = Date.now()
+    if (importProgress.stage === 'REBAKE') {
+      const runId = importProgress.rebakeRunId
+      const alreadyShown = runId !== undefined && runId === state.rebakeResult?.rebakeRunId
+      if (importProgress.active && !alreadyShown) awaitingRebakeResult = true
+      if (importProgress.finished && !importProgress.active) {
+        const oldTerminal = runId !== undefined && previousProgress?.stage === 'REBAKE' &&
+          previousProgress.finished && previousProgress.rebakeRunId === runId
+        if (alreadyShown || oldTerminal || !awaitingRebakeResult) return
+        awaitingRebakeResult = false
+        stopImportUiTimer()
+        ctx.set({
+          importUi: emptyImportUi(),
+          rebakeResult: importProgress,
+          rebakeResultOpen: !importProgress.succeeded ||
+            Boolean(importProgress.rebakeFailedTracks?.length || importProgress.rebakeFailedTracksTruncated),
+        })
+        return
+      }
+    }
     const staleSuccess =
-      ui.visible && ui.awaitingStart && importProgress.finished && importProgress.succeeded && now < ui.startTime + 250
-    if (!staleSuccess && importProgress.finished) {
+      importProgress.stage !== 'REBAKE' && ui.visible && ui.awaitingStart && importProgress.finished &&
+      importProgress.succeeded && previousProgress?.finished && previousProgress.succeeded &&
+      previousProgress.stage === importProgress.stage && previousProgress.importedKey === importProgress.importedKey &&
+      now < ui.startTime + 250
+    if (!staleSuccess && importProgress.finished && importProgress.stage !== 'REBAKE') {
       if (importProgress.succeeded) {
         if (pendingImportOutcome) {
-          pendingImportOutcome.succeededKey = importProgress.importedKey || pendingImportOutcome.editKey || ''
+          pendingImportOutcome.completion = { importedKey: importProgress.importedKey }
           maybeFinalizeImportSelection(state.library)
         }
       } else {
@@ -141,7 +173,7 @@ export function createImportProgressSlice(
           next.visible = false
         } else {
           next.displayProgress = 1
-          next.displayStatus = importProgress.statusText !== '' ? importProgress.statusText : '导入完成'
+          next.displayStatus = importProgress.statusText !== '' ? importProgress.statusText : t(state.language, 'err.importDone')
           next.indeterminate = false
         }
       } else {
@@ -152,7 +184,7 @@ export function createImportProgressSlice(
             ? importProgress.errorDetail
             : state.playlist.notice !== ''
               ? state.playlist.notice
-              : '原生导入遇到未知错误，请查看导入日志'
+              : t(state.language, 'err.importUnknownError')
       }
     } else if (!staleSuccess) {
       next.displayProgress = importProgress.progress
@@ -161,7 +193,7 @@ export function createImportProgressSlice(
           ? importProgress.statusText
           : importProgress.stage !== ''
             ? importProgress.stage
-            : '正在处理演出数据...'
+            : t(state.language, 'err.importProcessing')
       next.indeterminate = false
     }
     ctx.set({ importUi: next })
@@ -172,8 +204,52 @@ export function createImportProgressSlice(
 
   function buildActions() {
     return {
+      rebakeLibrary: async (): Promise<void> => {
+        const state = ctx.getState()
+        if (!ctx.supports('library.rebakeAll') || state.importProgress?.active ||
+            state.importUi.visible || state.library.refreshing ||
+            state.player.state === 'playing' || state.player.state === 'paused') return
+
+        awaitingRebakeResult = true
+        const now = Date.now()
+        ctx.set({
+          importUi: {
+            ...emptyImportUi(),
+            visible: true,
+            awaitingStart: true,
+            startTime: now,
+            minDisplayUntil: now + 550,
+            displayStatus: t(state.language, 'err.importStarting'),
+          },
+          actionError: null,
+        })
+        try {
+          const result = await ctx.client().request('library.rebakeAll', {})
+          if (result.started) {
+            if (ctx.getState().importUi.visible) startImportUiTimer()
+          } else {
+            awaitingRebakeResult = false
+            ctx.set({ importUi: emptyImportUi(), actionError: t(state.language, 'settings.rebakeNotStarted') })
+          }
+        } catch (error) {
+          awaitingRebakeResult = false
+          ctx.set({ importUi: emptyImportUi() })
+          ctx.reportActionError(error)
+        }
+      },
       closeImportError: (): void => {
         ctx.set({ importUi: { ...ctx.getState().importUi, errorModalOpen: false, errorDetail: '' } })
+      },
+      showRebakeResult: (): void => {
+        const state = ctx.getState()
+        const progress = state.importProgress
+        const result = progress?.stage === 'REBAKE' && progress.finished ? progress : state.rebakeResult
+        if (result && !progress?.active && !state.importUi.visible) {
+          ctx.set({ rebakeResult: result, rebakeResultOpen: true })
+        }
+      },
+      closeRebakeResult: (): void => {
+        ctx.set({ rebakeResultOpen: false })
       },
 
       // ---- Preview-only modal & state triggers ----
@@ -264,6 +340,7 @@ export function createImportProgressSlice(
     reset: () => {
       stopImportUiTimer()
       pendingImportOutcome = null
+      awaitingRebakeResult = false
     },
   }
 }

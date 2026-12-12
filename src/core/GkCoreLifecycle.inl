@@ -22,6 +22,10 @@ namespace GakuMotion
             std::filesystem::create_directories(MotionPathFromUtf8(motionsRoot), libraryError);
             if (libraryError) LogWarn("[GakuMotion][Paths] Cannot create library: " + libraryError.message());
 		configRoot = dataLayout.configs;
+		jsonlite::Value sleeveSettings;
+		std::string sleeveSettingsError;
+		if (jsonlite::ParseFile(configRoot + "/sleeve_correction.json", sleeveSettings, sleeveSettingsError))
+			sleeveCorrectionEnabled = sleeveSettings.BoolPath("enabled", true);
 		logsRoot = dataLayout.logs;
 		diagnosticsRoot = dataLayout.managed ? logsRoot + "/diagnostics" : configRoot;
 		transactionRoot = dataLayout.managed ? dataLayout.temp + "/transactions" : "";
@@ -114,12 +118,16 @@ namespace GakuMotion
 		captureResumeReason = "scene_changed";
 		++injectionSession;
 		captureSuspended = false;
+		ensembleRestoreUnconfirmed = false;
 		// The old scene may already be unloading. Drop references without
 		// calling RestoreMute/Rebind on its destroyed Unity objects.
 		camera.Release(false);
 		player.AbandonScene();
+		player.controller.restBaseline.reset();
 		StopAndReleaseFormationTracks(true);
 		actorCustomizations.clear();
+		actorRestBaselines.clear();
+		slotProbeMissStreak.clear();
 		formationAnchorActor = nullptr;
 		formationAnchorCaptured = false;
 		formationAnchorPos = {};
@@ -160,6 +168,9 @@ namespace GakuMotion
 		captureSuspended = false;
 		camera.ReleaseIfOwned();
 		player.AbandonScene();
+		player.controller.restBaseline.reset();
+		actorRestBaselines.clear();
+		slotProbeMissStreak.clear();
 		ResetSoleObservation();
 		sceneActors.clear();
 		sceneActorRegistry.Clear();

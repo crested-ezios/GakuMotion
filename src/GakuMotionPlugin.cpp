@@ -9,7 +9,11 @@
 #include "GkAudioPluginClient.hpp"
 #include "GkWicCover.hpp"
 #include "GkWebPanelBridge.hpp"
+#include "GakuMotionActorRelease.h"
 #include "GakuMotionControl.h"
+#include "GakuMotionControlV1.h"
+#include "GakuMotionDiagnostics.h"
+#include "GakuStageMotionInput.h"
 #include "GkLog.hpp"
 #include "GkCsharpImport.hpp"
 #include "GkHotkey.hpp"
@@ -24,6 +28,9 @@
 #include "GkBurstBridgeClient.hpp"
 #include "GkBurstBridgeMultiClient.hpp"
 #include "GkFallbackPhysics.hpp"
+#ifdef GKMOTION_ENABLE_SOLE_IK_DEVELOPER_EXPERIMENT
+#include "GkOzzTwoBoneIk.hpp"
+#endif
 #include "GakuPhysicsDiagnostics.h"
 #include "plugin/GkAutoToolsAdapter.hpp"
 #include <windows.h>
@@ -32,6 +39,7 @@
 #include <fstream>
 #include <algorithm>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <deque>
 #include <unordered_map>
@@ -43,11 +51,22 @@
 #include <condition_variable>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <limits>
 #include <sstream>
 #include <iomanip>
 #include <locale>
 #include "GkWindowsPaths.hpp"
+
+#ifdef GKMOTION_ENABLE_SLEEVE_VOLUME_TRIAL
+#include "sleeve/GkUpperTwistTrial.hpp"
+#include "sleeve/GkSleeveVolumeTrialMath.hpp"
+#include "sleeve/GkSleeveGeometryProfile.hpp"
+#endif
+#ifdef GKMOTION_ENABLE_SLEEVE_CORRECTION
+#include "sleeve/GkSleeveCorrection.hpp"
+#include "sleeve/GkSleeveAutoRecipe.hpp"
+#endif
 
 namespace
 {
@@ -60,8 +79,12 @@ namespace
 #include "GkGroundShadowBootstrap.hpp"
 #include "GkBodyShadowBootstrap.hpp"
 #include "GkCameraBridge.hpp"
-#ifdef GKMOTION_ENABLE_SHOE_MESH_PROBE
+#if defined(GKMOTION_ENABLE_SHOE_MESH_PROBE) && defined(GKMOTION_ENABLE_WRIST_MESH_PROBE)
+#error Do not share the experimental mesh API state between shoe and wrist diagnostics.
+#elif defined(GKMOTION_ENABLE_SHOE_MESH_PROBE)
 #include "GkShoeMeshProbe.hpp"
+#elif defined(GKMOTION_ENABLE_WRIST_MESH_PROBE)
+#include "shoe/GkShoeMeshFrames.hpp"
 #endif
 
 #include "GkStageRuntime.hpp"
@@ -79,15 +102,36 @@ namespace
 
 #include "GkSceneOwnerRuntime.hpp"
 #include "GkPhotographyEnsembleProbeRuntime.inl"
-#include "GkStageLoadOverride.hpp"
 #include "GkStudioRuntime.hpp"
+#include "plugin/GkPluginStageInterop.inl"
+#include "GkStageLoadOverride.hpp"
 #include "GkStudioLightingRuntime.hpp"
 #include "GkStudioVideoRuntime.hpp"
 #include "GkStudioDiagnostics.hpp"
 #include "GkPageObservation.hpp"
 
+#ifdef GKMOTION_ENABLE_SLEEVE_VOLUME_TRIAL
+	namespace SleeveVolumeTrial { inline bool ReleaseAll(); }
+#endif
 #include "plugin/GkPluginProtectedContext.inl"
 #include "plugin/GkPluginHostAndPortraits.inl"
+#ifdef GKMOTION_ENABLE_WRIST_MESH_PROBE
+#include "plugin/GkWristMeshIdentity.inl"
+#include "plugin/GkWristCostumeIdentity.inl"
+#include "plugin/GkWristCaptureReceipt.inl"
+#include "plugin/GkWristSurfaceCamera.inl"
+#include "plugin/GkWristSurfaceProbe.inl"
+#include "plugin/GkWristMeshProbe.inl"
+#endif
+#ifdef GKMOTION_ENABLE_SLEEVE_VOLUME_TRIAL
+#include "sleeve/GkSleeveMeshBinding.inl"
+#ifdef GKMOTION_ENABLE_SLEEVE_CORRECTION
+#include "sleeve/GkSleeveGpuReadback.inl"
+#include "sleeve/GkSleeveCorrectionRuntime.inl"
+#endif
+#include "sleeve/GkSleeveVolumeTrial.inl"
+#endif
+#include "plugin/GkPluginAuxPoseProbe.inl"
 
 	std::atomic<bool> g_autoToolsShuttingDown{false};
 	std::mutex g_autoToolsAdapterMutex;
@@ -118,84 +162,11 @@ namespace
 			{
 				if (msg) GakuMotion::host::Warn("%s", msg);
 			};
-			hooks.readSinglePhysics = []() -> GakuMotion::autotools::PhysicsSlotView
-			{
-				return {g_physicsDiagnostic, g_physicsReason};
-			};
-			hooks.readEnsemblePhysics = []() -> std::vector<GakuMotion::autotools::PhysicsSlotView>
-			{
-				std::vector<GakuMotion::autotools::PhysicsSlotView> out;
-				out.reserve(g_ensemblePhysics.size());
-				for (const auto& slot : g_ensemblePhysics)
-					out.push_back({slot.diagnostic, slot.reason});
-				return out;
-			};
-			hooks.readBurstSummary = []() -> GakuMotion::autotools::BurstSummaryView
-			{
-				auto& core = GakuMotion::Core::Instance();
-				GakuMotion::autotools::BurstSummaryView view;
-				view.multiHasCaptureInput = g_multiBurstBridge.HasCaptureInput();
-				view.multiReason = g_multiBurstBridge.reason;
-				const auto& multiRef = g_multiBurstBridge;
-				const size_t slotCount = (std::max)(core.formation.slots.size(), g_ensemblePhysics.size());
-				view.multiSlots.reserve(slotCount);
-				for (size_t i = 0; i < slotCount; ++i)
-				{
-					const auto& ms = multiRef.State(i);
-					GakuMotion::autotools::BurstSlotView sv;
-					sv.token = ms.token;
-					sv.actor = ms.actor;
-					sv.faulted = ms.faulted;
-					sv.outstanding = ms.outstanding;
-					sv.sequence = ms.sequence;
-					sv.generation = ms.generation;
-					sv.minimumFrame = ms.minimumFrame;
-					sv.status = ms.status;
-					sv.perf = ms.perf;
-					sv.reason = ms.reason;
-					view.multiSlots.push_back(std::move(sv));
-				}
-				view.singleHasCaptureInput = g_burstBridge.HasCaptureInput();
-				view.singleReason = g_burstBridge.reason;
-				view.singleStatus = g_burstBridge.status;
-				view.singlePerf = g_burstBridge.perf;
-				view.requestedBackend = core.config.secondaryPhysicsBackend;
-				view.beforeQuartz = core.config.beforeQuartzExperiment;
-				view.sleeveDiagnostics = core.config.sleeveMuscleDiagnostics;
-				if (core.formation.active)
-				{
-					int actual = 0;
-					const int sel = core.formation.selectedSlotIndex;
-					if (sel >= 0 && static_cast<size_t>(sel) < g_ensemblePhysics.size() &&
-						g_ensemblePhysics[static_cast<size_t>(sel)].actor)
-					{
-						actual = g_ensemblePhysics[static_cast<size_t>(sel)].actual;
-					}
-					else
-					{
-						for (const auto& es : g_ensemblePhysics)
-						{
-							if (es.actor) { actual = es.actual; break; }
-						}
-					}
-					view.actualBackend = actual;
-				}
-				else
-				{
-					view.actualBackend = g_physicsActual;
-				}
-				view.dumpTraces = [](const wchar_t* path) -> int
-				{
-					int res = GakuMotion::Core::Instance().formation.active
-						? g_multiBurstBridge.DumpTraces(path)
-						: GBB_E_UNAVAILABLE;
-					if (res == GBB_E_UNAVAILABLE) res = g_burstBridge.DumpTraces(path);
-					return res;
-				};
-				return view;
-			};
-			g_autoToolsAdapter = std::make_shared<GakuMotion::autotools::Adapter>(
-				GakuMotion::Core::Instance(), std::move(hooks));
+			hooks.readAuxPose = AuxPoseProbe::Handle;
+#ifdef GKMOTION_ENABLE_WRIST_MESH_PROBE
+			hooks.armWristMesh = AuxPoseProbe::ArmWithMesh;
+#endif
+			g_autoToolsAdapter = std::make_shared<GakuMotion::autotools::Adapter>(std::move(hooks));
 		}
 		return g_autoToolsAdapter;
 	}
@@ -310,6 +281,7 @@ void MotionShutdown(void*)
 		RevokeProtectedInjection();
 	GakuMotion::capture::Shutdown();
 	StageLoadOverride::Shutdown();
+	StageInterop::photographyOwner = {};
 	SceneOwnerRuntime::Shutdown();
 	ReleasePendingFileDialog();
 	core.gui.browsePendingKind = -1;
@@ -328,6 +300,9 @@ void MotionShutdown(void*)
 	// Join native jobs before plugin code disappears. NativeAOT stays loaded
 	// for the process lifetime; unloading its runtime is unsupported.
 	g_trackCoverCache.Stop();
+#ifdef GKMOTION_ENABLE_SLEEVE_CORRECTION
+	SleeveCorrectionRuntime::JoinWorkers();
+#endif
 	GakuMotion::csharp_import::Shutdown();
 	ClearSecondaryPhysics();
 	const bool multiShutdown = g_multiBurstBridge.Shutdown();
@@ -409,7 +384,6 @@ extern "C" GAKU_PLUGIN_EXPORT GakuStatus GakuPlugin_QueryMetadata(
 	if (!output) return GAKU_E_INVALID_ARGUMENT;
 	if (outputSize < sizeof(GakuPluginMetadataV1)) return GAKU_E_SIZE;
 
-	static const char* const kMaintainers[] = {"crested-ezios"};
 	static const GakuPluginLocalizedTextV1 kLocalizedSummaries[] = {
 		{"en", "Custom VMD/motion playback, facial retargeting, camera, and stage studio plugin for GakuLoader."},
 		{"zh-Hans", "适用于 GakuLoader 的自定义 VMD/动作回放、表情重定向、镜头与舞台摄影棚插件。"},
@@ -427,10 +401,10 @@ extern "C" GAKU_PLUGIN_EXPORT GakuStatus GakuPlugin_QueryMetadata(
 	const GakuPluginMetadataV1 metadata{
 		GAKU_METADATA_ABI_VERSION,
 		sizeof(GakuPluginMetadataV1),
-		"GakuMotion Contributors",
-		static_cast<uint32_t>(std::size(kMaintainers)),
+		"crested-ezios",
 		0u,
-		kMaintainers,
+		0u,
+		nullptr,
 		"",
 		"beta",
 		"Custom VMD/motion playback, facial retargeting, camera, and stage studio plugin for GakuLoader.",

@@ -42,6 +42,7 @@ import {
   type StudioSettings,
   type StudioState,
   type TelemetrySnapshot,
+  type UiLanguage,
   type Vector3,
   type VmdProbe,
 } from '../protocol'
@@ -251,6 +252,7 @@ export interface MotionAppState {
   importProgress: ImportProgress | null
   motionsRoot: string
   appearance: MotionAppearance | null
+  language: UiLanguage
   // ---- Phase 2 domain snapshots ----
   bone: BoneState
   gaze: GazeState
@@ -274,12 +276,13 @@ export interface MotionAppState {
   seekStepSeconds: number
   precisionPanelOpen: boolean
   precisionPanelPinned: boolean
+  precisionJumpOpen: boolean
   pendingDelete: PendingDelete | null
   deleteStale: boolean
   importDialogOpen: boolean
   navigationError: string | null
   actionError: string | null
-  scrub: { active: boolean; value: number }
+  scrub: { active: boolean; value: number; pending?: boolean; commitId?: number }
   cameraDraft: CameraSettings
   cameraExpected: CameraSettings | null
   cameraPending: boolean
@@ -288,6 +291,8 @@ export interface MotionAppState {
   // ---- Phase 2 UI-local state ----
   importForm: ImportFormState
   importUi: ImportUiState
+  rebakeResult: ImportProgress | null
+  rebakeResultOpen: boolean
   coverEditor: CoverEditorState
   dialogBusy: boolean
   drop: DropUiState
@@ -339,6 +344,7 @@ export function initialState(): MotionAppState {
     importProgress: null,
     motionsRoot: 'gakumas-local/motions',
     appearance: null,
+    language: 'zh-CN',
     bone: { masterEnabled: true, overrides: [], notice: '' },
     gaze: {
       settings: { ...DEFAULT_GAZE_SETTINGS },
@@ -375,6 +381,7 @@ export function initialState(): MotionAppState {
     seekStepSeconds: 5,
     precisionPanelOpen: false,
     precisionPanelPinned: false,
+    precisionJumpOpen: false,
     pendingDelete: null,
     deleteStale: false,
     importDialogOpen: false,
@@ -388,6 +395,8 @@ export function initialState(): MotionAppState {
     error: null,
     importForm: emptyImportForm(),
     importUi: emptyImportUi(),
+    rebakeResult: null,
+    rebakeResultOpen: false,
     coverEditor: emptyCoverEditor(),
     dialogBusy: false,
     drop: { visual: 'none', fileCount: 0, accepted: 0, hostElevated: false, hostBlocked: false },

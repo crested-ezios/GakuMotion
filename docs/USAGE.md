@@ -1,3 +1,5 @@
+**简体中文** | [English](USAGE.en.md) | [日本語](USAGE.ja.md)
+
 # GakuMotion 使用指南
 
 本指南介绍如何在游戏内呼出 GakuMotion、导入并管理 MMD 动作/镜头资产，以及如何调节舞台表演与物理系统。

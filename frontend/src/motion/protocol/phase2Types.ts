@@ -159,10 +159,17 @@ export interface ExperimentSettings {
   waistSupport: boolean
   beforeQuartz: boolean
   muteNativeSoundEffects: boolean
+  sleeveCorrection: boolean
+  soleIkEnabled: boolean
+  soleIkHorizontal: boolean
+  soleIkVertical: boolean
 }
 
 export interface ExperimentsState {
   settings: ExperimentSettings
+  sleeveCorrectionAvailable?: boolean
+  soleIkAvailable?: boolean
+  soleIkReady?: boolean
   mouthFitStatus: string
   eyeFitStatus: string
   fittedFaceLabel: string

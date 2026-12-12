@@ -385,7 +385,7 @@ namespace GakuMotion
 					}
 				}
 			}
-			constexpr double kMmdToUnityScale = 0.07795;
+			constexpr double kMmdToUnityScale = 0.080;
 			auto cleanCoord = [](double v) -> float {
 				const float f = static_cast<float>(v * kMmdToUnityScale);
 				return (!std::isfinite(f) || f == 0.0f) ? 0.0f : f;

@@ -100,6 +100,7 @@ namespace GakuMotion
 		float audioSourceDuration{0.0f};
 		bool audioWaitingForTiming{false};
 		std::string audioFileName{"song.wav"};
+		bool hasResolvedAudio{false};
 		performance::ClockConfiguration clockConfig{};
 		performance::Manual engineClock_{};
 		performance::FixedStep fixedClock_{};
@@ -439,6 +440,7 @@ namespace GakuMotion
 			const std::string resolvedAudio = audio::ResolveTrackAudioFileName(
 				MotionPathFromUtf8(trackDirectory), hintedAudio);
 			audioFileName = resolvedAudio.empty() ? std::string("song.wav") : resolvedAudio;
+			hasResolvedAudio = !resolvedAudio.empty();
 			audioSourceDuration = audio::AudioFileDuration(MotionPathFromUtf8(AudioPath()));
 			if (audioSourceDuration <= 0.0f && hasMetadata)
 			{
@@ -504,6 +506,11 @@ namespace GakuMotion
 
 		void Resume()
 		{
+			if (state == PlaybackState::Preview)
+			{
+				Play();
+				return;
+			}
 			if (state != PlaybackState::Paused || (fnCanPlay && !fnCanPlay())) return;
 			state = PlaybackState::Playing;
 			engineClock_.Resume();

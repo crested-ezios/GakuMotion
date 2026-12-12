@@ -6,6 +6,7 @@ namespace GakuMotion
 		const auto prevMode = camera.settings.mode;
 		const auto prevBehavior = camera.settings.followBehavior;
 		const bool prevEnabled = camera.settings.enabled;
+		if (!prevEnabled && settings.enabled) StageCameraHandoff::ClearRequest();
 		camera.settings = settings;
 		if (!camera.settings.enabled) camera.Release();
 		camera.Publish();
@@ -22,6 +23,7 @@ namespace GakuMotion
 			soleNotice = "鞋底测量设置无效，保留已应用设置";
 			return false;
 		}
+		if (experimentalSoleIk.enabled && !(soleSettings == settings)) ClearSoleIk();
 		soleSettings = settings;
 		soleSnapshot = {};
 		soleNotice = "已应用测量设置（姿态不变，尚未保存）";
@@ -206,6 +208,144 @@ namespace GakuMotion
 		}
 		std::filesystem::remove(MotionPathFromUtf8(temporary), ec);
 		cameraNotice = "镜头设置已保存，下次启动自动载入";
+		return true;
+	}
+
+	inline void Core::ApplyStageSettingsWithSideEffects(StageSettings parsed, bool queueMode)
+	{
+		bool lightingChanged = false;
+		bool restoreSkybox = false;
+		{
+			std::lock_guard<std::mutex> stageLock(stageManager.stageMutex);
+			lightingChanged = parsed.lightingEffectsEnabled != stageManager.settings.lightingEffectsEnabled;
+			restoreSkybox = stageManager.settings.hideBackground && !parsed.hideBackground;
+		}
+		// Preserve the separately saved load-time replacement key.
+		parsed.loadReplacementKey = stageManager.GetLoadReplacementKey();
+		parsed.greenScreenActive = parsed.hideBackground;
+		parsed.overrideCameraClear = parsed.hideBackground;
+		if (lightingChanged)
+		{
+			CameraSettings cameraSettings = camera.settings;
+			cameraSettings.actorShadowExperimentMode = parsed.lightingEffectsEnabled ? 1 : 2;
+			if (queueMode) QueueCameraSettings(cameraSettings);
+			else ApplyCameraSettings(cameraSettings);
+		}
+		if (queueMode) QueueStageSettings(parsed);
+		else stageManager.ApplySettings(parsed);
+		if (restoreSkybox)
+		{
+			if (queueMode) QueueRestoreCameraSkybox();
+			else stageManager.ForceRestoreCameraClear(nullptr);
+		}
+	}
+
+	inline bool Core::ApplyLiveExperiments(const LiveExperimentUpdate& update)
+	{
+		if (update.hasSecondaryPhysicsBackend &&
+			(update.secondaryPhysicsBackend < 0 || update.secondaryPhysicsBackend > 2))
+		{
+			return false;
+		}
+		if ((update.hasMikuMouthFit && (update.mikuMouthFitTri < -1 || update.mikuMouthFitTri > 1)) ||
+			(update.hasMikuEyeFit && (update.mikuEyeFitTri < -1 || update.mikuEyeFitTri > 1)) ||
+			(update.hasMikuFitAllowUnverified &&
+				(update.mikuFitAllowUnverifiedTri < -1 || update.mikuFitAllowUnverifiedTri > 1)))
+		{
+			return false;
+		}
+
+		auto syncPreserveAnimator = [&](bool enabled)
+		{
+			const int flag = enabled ? 1 : 0;
+			config.preserveAnimatorForSecondaryPhysics = flag;
+			applied.preserveAnimatorForSecondaryPhysics = flag;
+			player.controller.preserveAnimatorForSecondaryPhysics = enabled;
+			for (auto& kv : formationTracks)
+			{
+				if (kv.second) kv.second->controller.preserveAnimatorForSecondaryPhysics = enabled;
+			}
+		};
+
+		auto applyFacialTri = [&](int tri, int& configField, int& appliedField,
+			bool IdolController::* controllerMember, bool BlendshapeBinding::* faceMember)
+		{
+			configField = tri;
+			appliedField = tri;
+			if (tri < 0) return;
+			const bool enabled = (tri != 0);
+			auto applyToController = [&](IdolController& ctrl)
+			{
+				ctrl.*controllerMember = enabled;
+				for (auto& pair : ctrl.bindings) pair.second.face.*faceMember = enabled;
+				ctrl.currentBinding.face.*faceMember = enabled;
+			};
+			applyToController(player.controller);
+			for (auto& kv : formationTracks)
+			{
+				if (kv.second) applyToController(kv.second->controller);
+			}
+		};
+
+		if (update.hasSecondaryPhysicsBackend)
+		{
+			const int backend = update.secondaryPhysicsBackend;
+			config.secondaryPhysicsBackend = backend;
+			guiPhysicsBackend.store(backend, std::memory_order_release);
+			if (!update.hasBeforeQuartz)
+			{
+				const bool bq = (backend == 2);
+				config.beforeQuartzExperiment = bq;
+				guiBeforeQuartzExperiment.store(bq, std::memory_order_release);
+			}
+			if (!update.hasPreserveAnimator)
+			{
+				syncPreserveAnimator(backend == 2);
+			}
+		}
+		if (update.hasBeforeQuartz)
+		{
+			config.beforeQuartzExperiment = update.beforeQuartz;
+			guiBeforeQuartzExperiment.store(update.beforeQuartz, std::memory_order_release);
+		}
+		if (update.hasPreserveAnimator)
+		{
+			syncPreserveAnimator(update.preserveAnimator);
+		}
+		if (update.hasMikuMouthFit)
+		{
+			applyFacialTri(update.mikuMouthFitTri, config.facialMikuMouthFit, applied.facialMikuMouthFit,
+				&IdolController::facialMikuMouthFit, &BlendshapeBinding::enableMikuMouthFit);
+		}
+		if (update.hasMikuEyeFit)
+		{
+			applyFacialTri(update.mikuEyeFitTri, config.facialMikuEyeFit, applied.facialMikuEyeFit,
+				&IdolController::facialMikuEyeFit, &BlendshapeBinding::enableMikuEyeFit);
+		}
+		if (update.hasMikuFitAllowUnverified)
+		{
+			applyFacialTri(update.mikuFitAllowUnverifiedTri, config.facialMikuFitAllowUnverified,
+				applied.facialMikuFitAllowUnverified,
+				&IdolController::facialMikuFitAllowUnverified, &BlendshapeBinding::facialFitAllowUnverified);
+		}
+		if (update.hasWaistSupport)
+		{
+			const int flag = update.waistSupport ? 1 : 0;
+			config.experimentalWaistSupport = flag;
+			applied.experimentalWaistSupport = flag;
+			guiExperimentalWaistSupport.store(update.waistSupport, std::memory_order_release);
+			player.controller.SetExperimentalWaistSupportEnabled(update.waistSupport);
+			for (auto& kv : formationTracks)
+			{
+				if (kv.second) kv.second->controller.SetExperimentalWaistSupportEnabled(update.waistSupport);
+			}
+		}
+		if (update.hasMuteNativeSoundEffects)
+		{
+			config.muteNativeSoundEffects = update.muteNativeSoundEffects ? 1 : 0;
+			applied.muteNativeSoundEffects = config.muteNativeSoundEffects;
+			guiMuteNativeSoundEffects.store(update.muteNativeSoundEffects, std::memory_order_release);
+		}
 		return true;
 	}
 } // namespace GakuMotion

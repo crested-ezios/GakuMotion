@@ -4,6 +4,7 @@
 #include "../GkRuntimeConfig.hpp"
 #include "../GkStageStudioSettings.hpp"
 #include "../GkControlRequests.hpp"
+#include "../GkControlV1Requests.hpp"
 #include <cstdarg>
 #include <cstdio>
 #include <cstdint>
@@ -12,6 +13,7 @@
 namespace GakuMotion
 {
 	namespace control_v0 = control::v0;
+	namespace control_v1 = control::v1;
 	// -----------------------------------------------------------------------------
 	// 日志格式化小工具与 Core 值类型
 	// -----------------------------------------------------------------------------
@@ -74,7 +76,7 @@ namespace GakuMotion
 			StageSettings, StagePreset, ToggleStageCandidate, ScanStageCandidates,
 			MountCustomStage, UnloadCustomStage, RestoreCameraSkybox,
 			SeekFrame, StepFrame, ReloadMotion, DeleteFiles, StageLoadReplacement, SelectTarget,
-			Control, StudioSettings, StudioReset,
+			Control, ControlV1, StudioSettings, StudioReset,
 			FormationSelectSlot, FormationSwapSlots, FormationSetSlotOffset,
 			FormationResetSlotOffset, FormationSaveSlotOffset, FormationSetSlotSource
 		};
@@ -100,9 +102,12 @@ namespace GakuMotion
 			int candidateIndex{-1};
 			int64_t frame{0};
 			uint64_t loadedGeneration{0}, sceneSession{0}, libraryRevision{0};
+			uint64_t scrubCommitId{0};
 			uint64_t actorToken{0}, actorEpoch{0};
 			control_v0::Command controlCommand{};
 			uint64_t controlTicket{0};
+			control_v1::Command controlV1Command{};
+			uint64_t controlV1Ticket{0};
 		};
 	} // namespace detail
 } // namespace GakuMotion

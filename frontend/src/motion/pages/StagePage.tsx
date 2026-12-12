@@ -3,9 +3,6 @@ import {
   RiPaletteFill,
   RiRefreshFill,
   RiSearchFill,
-  RiSparkling2Fill,
-  RiStackFill,
-  RiSunFill,
 } from '@remixicon/react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -13,16 +10,27 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { cn } from '@/lib/utils'
-import { motionStore, useMotionStore } from '../store'
+import { localizeStageSceneName, localizeStageStatusNotice, t, type I18nKey } from '../i18n'
+import { motionStore, useMotionLanguage, useMotionStore } from '../store'
 import { CollapsiblePropertySection, PropertyRow, PropertySection } from '../components/PropertyGroup'
 import { PendingBadge } from '../components/Unsupported'
 
-const COLOR_PRESETS: Array<{ label: string; rgb: [number, number, number] }> = [
-  { label: '纯白', rgb: [1, 1, 1] },
-  { label: '中灰', rgb: [0.5, 0.5, 0.5] },
-  { label: '纯黑', rgb: [0, 0, 0] },
-  { label: '绿幕', rgb: [0, 1, 0] },
-  { label: '蓝幕', rgb: [0, 0.35, 0.85] },
+// Match short names. Full paths also contain ancestor names.
+const STAGE_NODE_FUNCTIONS = new Map<string, readonly I18nKey[]>([
+  ['bloom', ['stage.function.bloom']],
+  ['bloom&tonemapping', ['stage.function.bloom', 'stage.function.toneMapping']],
+  ['directionallight', ['stage.function.directionalLight']],
+  ['postprocessvolume', ['stage.function.postProcessing']],
+  ['stagebackdropled', ['stage.nodeBg']],
+  ['stagetrussframe', ['stage.function.truss']],
+])
+
+const COLOR_PRESETS: Array<{ labelKey: I18nKey; rgb: [number, number, number] }> = [
+  { labelKey: 'stage.color.white', rgb: [1, 1, 1] },
+  { labelKey: 'stage.color.gray', rgb: [0.5, 0.5, 0.5] },
+  { labelKey: 'stage.color.black', rgb: [0, 0, 0] },
+  { labelKey: 'stage.color.green', rgb: [0, 1, 0] },
+  { labelKey: 'stage.color.blue', rgb: [0, 0.35, 0.85] },
 ]
 
 function rgbToHex(rgb: [number, number, number]): string {
@@ -35,6 +43,7 @@ function hexToRgb(hex: string): [number, number, number] {
 }
 
 export function StagePage() {
+  const lang = useMotionLanguage()
   const stage = useMotionStore((state) => state.stage)
   const rawNodes = useMotionStore((state) => state.stageNodes)
   const safeNodes = Array.isArray(rawNodes) ? rawNodes : []
@@ -61,46 +70,43 @@ export function StagePage() {
   const filteredNodes = React.useMemo(() => {
     const needle = nodeFilter.trim().toLowerCase()
     if (!needle) return safeNodes
-    return safeNodes.filter(
-      (node) => node.displayName.toLowerCase().includes(needle) || node.name.toLowerCase().includes(needle),
-    )
-  }, [safeNodes, nodeFilter])
+    return safeNodes.filter((node) => {
+      const displayName = node.displayName.toLowerCase()
+      if (displayName.includes(needle) || node.name.toLowerCase().includes(needle)) return true
+      const identity = displayName.replace(/[\s_-]+/g, '')
+      return STAGE_NODE_FUNCTIONS.get(identity)?.some((key) => t(lang, key).toLowerCase().includes(needle))
+    })
+  }, [safeNodes, nodeFilter, lang])
 
   return (
     <div className="mx-auto max-w-5xl space-y-4" data-testid="stage-page">
+      <h1 className="text-title font-semibold tracking-tight text-foreground">{t(lang, 'stage.title')}</h1>
+
       {/* Stage Context Overview */}
-      <PropertySection
-        title={
-          <span className="inline-flex items-center gap-1.5">
-            <RiSparkling2Fill className="size-3.5 text-primary" />
-            <span>当前舞台环境</span>
-          </span>
-        }
-        description="实时显示摄影舞台状态、背景渲染模式与实验替换标记"
-      >
-        <PropertyRow label="当前摄影场景">
+      <PropertySection title={t(lang, 'stage.overviewTitle')}>
+        <PropertyRow label={t(lang, 'stage.currentScene')}>
           <span className="rounded-[4px] border border-border bg-muted/60 px-2 py-0.5 text-xs text-foreground">
-            {stage.sceneName || '默认摄影场景'}
+            {stage.sceneName ? localizeStageSceneName(lang, stage.sceneName) : t(lang, 'stage.defaultScene')}
           </span>
         </PropertyRow>
-        <PropertyRow label="渲染与背景模式">
+        <PropertyRow label={t(lang, 'stage.renderMode')}>
           <Badge variant={settings.lightingEffectsEnabled ? 'success' : 'muted'} className="rounded-[4px]">
-            {settings.lightingEffectsEnabled ? '光影开启' : '光影关闭'}
+            {settings.lightingEffectsEnabled ? t(lang, 'stage.lightingOn') : t(lang, 'stage.lightingOff')}
           </Badge>
           <Badge variant={sceneBgEnabled ? 'outline' : 'warning'} className="rounded-[4px]">
-            {sceneBgEnabled ? '原景模式' : '纯色幕布'}
+            {sceneBgEnabled ? t(lang, 'stage.bgNative') : t(lang, 'stage.bgSolid')}
           </Badge>
         </PropertyRow>
         {(stage.statusNotice || settings.loadReplacementKey !== '') && (
           <div className="space-y-1.5 px-3.5 py-2.5 text-xs">
             {stage.statusNotice && (
-              <p className={cn(/失败|错误/.test(stage.statusNotice) ? 'text-destructive' : 'text-muted-foreground')}>
-                舞台状态: {stage.statusNotice}
+              <p className={cn(/失败|错误|failed|error/i.test(stage.statusNotice) ? 'text-destructive' : 'text-muted-foreground')}>
+                {t(lang, 'stage.statusPrefix')}{localizeStageStatusNotice(lang, stage.statusNotice)}
               </p>
             )}
             {settings.loadReplacementKey !== '' && (
               <p className="rounded border border-warning/35 bg-warning/10 px-2.5 py-1.5 text-warning">
-                已保留实验舞台选择；请在 [开发] 页的“摄影舞台替换”中修改或恢复原生背景。
+                {t(lang, 'stage.replacementNotice')}
               </p>
             )}
           </div>
@@ -109,31 +115,22 @@ export function StagePage() {
 
       {/* Stage Visual Controls */}
       <PropertySection
-        title={
-          <span className="inline-flex items-center gap-1.5">
-            <RiSunFill className="size-3.5 text-primary" />
-            <span>舞台视觉控制</span>
-          </span>
-        }
-        description="控制光影节点、场景背景与抠像纯色幕布；背景隐藏状态会自动联动摄像机 Clear 行为"
+        title={t(lang, 'stage.visualTitle')}
         badge={!supported ? <PendingBadge /> : undefined}
       >
         {customNodeActive && (
           <div className="bg-warning/10 px-3.5 py-2 text-xs text-warning">
-            高级自定义节点已启用，以下自动管理选项暂时锁定。
+            {t(lang, 'stage.customNodeLocked')}
           </div>
         )}
 
         <div
           className="flex items-center justify-between gap-3 px-3.5 py-2.5"
-          title="控制场景光影节点与角色阴影渲染；关闭场景背景时不会关闭此项"
+          title={t(lang, 'stage.lightingTooltip')}
         >
-          <div className="space-y-0.5">
-            <Label htmlFor="stage-lighting" className="cursor-pointer text-sm font-medium">
-              光影效果
-            </Label>
-            <span className="block text-xs text-muted-foreground">控制场景灯光节点及角色锚定阴影联动</span>
-          </div>
+          <Label htmlFor="stage-lighting" className="cursor-pointer text-sm font-medium">
+            {t(lang, 'stage.lightingLabel')}
+          </Label>
           <Checkbox
             id="stage-lighting"
             checked={settings.lightingEffectsEnabled}
@@ -144,14 +141,11 @@ export function StagePage() {
 
         <div
           className="flex items-center justify-between gap-3 px-3.5 py-2.5"
-          title="关闭时自动隐藏场景网格并应用纯色背景"
+          title={t(lang, 'stage.bgTooltip')}
         >
-          <div className="space-y-0.5">
-            <Label htmlFor="stage-background" className="cursor-pointer text-sm font-medium">
-              场景背景
-            </Label>
-            <span className="block text-xs text-muted-foreground">关闭后隐藏三维背景并启用纯色抠像幕布</span>
-          </div>
+          <Label htmlFor="stage-background" className="cursor-pointer text-sm font-medium">
+            {t(lang, 'stage.bgLabel')}
+          </Label>
           <Checkbox
             id="stage-background"
             checked={sceneBgEnabled}
@@ -170,12 +164,12 @@ export function StagePage() {
         <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
           <div className="flex items-center gap-2">
             <RiPaletteFill className="size-3.5 text-primary" />
-            <span className="text-sm font-medium">背景颜色</span>
+            <span className="text-sm font-medium">{t(lang, 'stage.bgColor')}</span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <input
               type="color"
-              aria-label="背景颜色"
+              aria-label={t(lang, 'stage.bgColor')}
               className="h-7 w-10 cursor-pointer rounded border border-input bg-card disabled:cursor-not-allowed disabled:opacity-50"
               value={rgbToHex([settings.greenScreenColor[0], settings.greenScreenColor[1], settings.greenScreenColor[2]])}
               disabled={disabled || customNodeActive || sceneBgEnabled}
@@ -185,23 +179,26 @@ export function StagePage() {
               }}
             />
             <div className="flex flex-wrap items-center gap-1">
-              <span className="mr-0.5 text-xs text-muted-foreground">预置:</span>
-              {COLOR_PRESETS.map((preset) => (
-                <button
-                  key={preset.label}
-                  type="button"
-                  title={`${preset.label} (${preset.rgb.join(', ')})`}
-                  aria-label={`背景预置 ${preset.label}`}
-                  className="flex items-center gap-1.5 rounded-[4px] border border-border bg-background/70 px-2 py-1 text-xs transition-colors hover:border-primary/50 disabled:cursor-not-allowed disabled:opacity-50"
-                  disabled={disabled || customNodeActive || sceneBgEnabled}
-                  onClick={() =>
-                    motionStore.patchStage({ greenScreenColor: [preset.rgb[0], preset.rgb[1], preset.rgb[2], 1] })
-                  }
-                >
-                  <span className="size-3 rounded-[2px] border border-black/20" style={{ backgroundColor: rgbToHex(preset.rgb) }} />
-                  <span>{preset.label}</span>
-                </button>
-              ))}
+              <span className="mr-0.5 text-xs text-muted-foreground">{t(lang, 'stage.presetsPrefix')}</span>
+              {COLOR_PRESETS.map((preset) => {
+                const label = t(lang, preset.labelKey)
+                return (
+                  <button
+                    key={preset.labelKey}
+                    type="button"
+                    title={`${label} (${preset.rgb.join(', ')})`}
+                    aria-label={t(lang, 'stage.presetAria', { label })}
+                    className="flex items-center gap-1.5 rounded-[4px] border border-border bg-background/70 px-2 py-1 text-xs transition-colors hover:border-primary/50 disabled:cursor-not-allowed disabled:opacity-50"
+                    disabled={disabled || customNodeActive || sceneBgEnabled}
+                    onClick={() =>
+                      motionStore.patchStage({ greenScreenColor: [preset.rgb[0], preset.rgb[1], preset.rgb[2], 1] })
+                    }
+                  >
+                    <span className="size-3 rounded-[2px] border border-border" style={{ backgroundColor: rgbToHex(preset.rgb) }} />
+                    <span>{label}</span>
+                  </button>
+                )
+              })}
             </div>
           </div>
         </div>
@@ -209,15 +206,9 @@ export function StagePage() {
 
       {/* Advanced Scene Nodes */}
       <CollapsiblePropertySection
-        title={
-          <span className="inline-flex items-center gap-1.5">
-            <RiStackFill className="size-3.5 text-primary" />
-            <span>高级场景编辑</span>
-          </span>
-        }
-        description="手工接管场景层级，逐项控制 Mesh、灯光与背景节点可见性"
+        title={t(lang, 'stage.advancedNodesTitle')}
         badge={!supported ? <PendingBadge /> : undefined}
-        summary={safeNodes.length > 0 ? `已扫描 ${safeNodes.length} 个节点` : '未扫描'}
+        summary={safeNodes.length > 0 ? t(lang, 'stage.nodesScanned', { count: safeNodes.length }) : t(lang, 'stage.nodesUnscanned')}
       >
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -232,7 +223,7 @@ export function StagePage() {
                   if (enabled && safeNodes.length === 0 && scanSupported) void triggerScan()
                 }}
               />
-              <Label htmlFor="stage-custom-nodes">自定义场景节点 [开关]</Label>
+              <Label htmlFor="stage-custom-nodes">{t(lang, 'stage.customNodes')}</Label>
             </div>
 
             {settings.customNodeControl && (
@@ -241,8 +232,8 @@ export function StagePage() {
                   <RiSearchFill className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
                   <Input
                     className="h-7 w-44 pl-7 text-xs"
-                    placeholder="过滤场景节点..."
-                    aria-label="过滤场景节点"
+                    placeholder={t(lang, 'stage.filterNodesPlaceholder')}
+                    aria-label={t(lang, 'stage.filterNodesAria')}
                     value={nodeFilter}
                     onChange={(event) => setNodeFilter(event.target.value)}
                   />
@@ -255,21 +246,19 @@ export function StagePage() {
                   onClick={() => void triggerScan()}
                 >
                   <RiRefreshFill className={cn('size-3.5', scanning && 'animate-spin')} />
-                  {scanning ? '正在扫描…' : '扫描场景节点'}
+                  {scanning ? t(lang, 'stage.scanning') : t(lang, 'stage.scanNodes')}
                 </Button>
                 {!scanSupported && <PendingBadge />}
               </div>
             )}
           </div>
 
-          {settings.customNodeControl ? (
+          {settings.customNodeControl && (
             <>
-              <p className="text-xs text-warning">
-                启用后将停止 GakuMotion 对场景节点的自动管理。仅建议在需要手工定制场景时使用。
-              </p>
+              <p className="text-xs text-warning">{t(lang, 'stage.customNodesWarn')}</p>
               <div className="max-h-72 divide-y divide-border/40 overflow-y-auto rounded-md border bg-background/60 p-1.5" data-testid="stage-node-tree">
                 {filteredNodes.length === 0 ? (
-                  <p className="py-4 text-center text-xs text-muted-foreground">尚未扫描或没有候选节点。</p>
+                  <p className="py-4 text-center text-xs text-muted-foreground">{t(lang, 'stage.noNodes')}</p>
                 ) : (
                   filteredNodes.map((node) => {
                     const parentInactive = safeNodes.some(
@@ -287,19 +276,15 @@ export function StagePage() {
                           onCheckedChange={(checked) => void motionStore.toggleStageNode(node.index, checked === true)}
                         />
                         <span className="text-xs text-foreground">{node.displayName}</span>
-                        {node.isLightingRoot && <Badge variant="secondary" className="rounded-[4px]">光影</Badge>}
-                        {node.isIdentifiedBackground && <Badge variant="secondary" className="rounded-[4px]">背景</Badge>}
-                        {node.isColliderLocked && <Badge variant="outline" className="rounded-[4px]">碰撞锁定</Badge>}
+                        {node.isLightingRoot && <Badge variant="secondary" className="rounded-[4px]">{t(lang, 'stage.nodeLighting')}</Badge>}
+                        {node.isIdentifiedBackground && <Badge variant="secondary" className="rounded-[4px]">{t(lang, 'stage.nodeBg')}</Badge>}
+                        {node.isColliderLocked && <Badge variant="outline" className="rounded-[4px]">{t(lang, 'stage.nodeLocked')}</Badge>}
                       </div>
                     )
                   })
                 )}
               </div>
             </>
-          ) : (
-            <p className="text-xs text-muted-foreground">
-              开启自定义场景节点后，可手工逐项勾选/隐藏场景里的特定 Mesh 或物件。
-            </p>
           )}
         </div>
       </CollapsiblePropertySection>

@@ -4,15 +4,56 @@
 #include "test_actorless_library.hpp"
 #include "test_scene_nodes.hpp"
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 
 namespace AutoToolsAdapterTest
 {
+	struct PhysicsSlotView
+	{
+		GakuPhysicsDiagnosticSnapshot snapshot{};
+		std::string reason;
+	};
+
+	struct BurstSlotView
+	{
+		uint64_t token{};
+		void* actor{};
+		bool faulted{};
+		bool outstanding{};
+		uint64_t sequence{};
+		uint64_t generation{};
+		int minimumFrame{-1};
+		GbbStatus status{};
+		GbbPerf perf{};
+		std::string reason{"not_requested"};
+	};
+
+	struct BurstSummaryView
+	{
+		bool multiHasCaptureInput{false};
+		std::string multiReason{"not_requested"};
+		std::vector<BurstSlotView> multiSlots;
+		bool singleHasCaptureInput{false};
+		std::string singleReason{"not_requested"};
+		GbbStatus singleStatus{};
+		GbbPerf singlePerf{};
+		int requestedBackend{0};
+		int actualBackend{0};
+		bool beforeQuartz{false};
+		bool sleeveDiagnostics{false};
+		std::function<int(const wchar_t* path)> dumpTraces;
+	};
+
 	struct MockRegistry
 	{
 		bool available{false};
@@ -116,6 +157,536 @@ namespace AutoToolsAdapterTest
 		}
 	};
 
+	struct TestServiceHost
+	{
+		GakuMotion::Core& core;
+		MockRegistry& reg;
+		PhysicsSlotView& singlePhys;
+		std::vector<PhysicsSlotView>& ensemblePhys;
+		BurstSummaryView& burstSummary;
+
+		static inline TestServiceHost* activeHost = nullptr;
+
+		struct ScopedBind
+		{
+			TestServiceHost* prev{nullptr};
+			explicit ScopedBind(TestServiceHost* host) noexcept : prev(activeHost) { activeHost = host; }
+			~ScopedBind() { activeHost = prev; }
+		};
+
+		template<size_t N>
+		static void CopyText(char (&dst)[N], const std::string& src) noexcept
+		{
+			std::snprintf(dst, N, "%s", src.c_str());
+		}
+
+		GakuStatus QueryService(const char* name, uint32_t version, uint32_t size, void* out)
+		{
+			if (!name || !out) return GAKU_E_INVALID_ARGUMENT;
+
+			if (std::strcmp(name, GAKU_SERVICE_AUTOTOOLS_REGISTRY) == 0)
+			{
+				if (!reg.available) return GAKU_E_UNAVAILABLE;
+				if (version != GAKU_AUTOTOOLS_REGISTRY_VERSION) return GAKU_E_VERSION;
+				if (size < sizeof(GakuAutoToolsRegistryV1)) return GAKU_E_SIZE;
+				*static_cast<GakuAutoToolsRegistryV1*>(out) = reg.Table();
+				return GAKU_OK;
+			}
+
+			if (std::strcmp(name, GakuMotion::control::v1::ServiceName) == 0)
+			{
+				using namespace GakuMotion::control::v1;
+				if (version != Version) return GAKU_E_VERSION;
+				if (size < sizeof(Api)) return GAKU_E_SIZE;
+				Api api{};
+				api.apiVersion = Version;
+				api.structSize = sizeof(Api);
+				api.getState = [](uint32_t sz, State* s) -> Error {
+					return activeHost ? activeHost->core.ReadControlV1State(sz, s) : Error::Unavailable;
+				};
+				api.getTrack = [](uint64_t rev, uint32_t idx, uint32_t sz, TrackInfo* t) -> Error {
+					return activeHost ? activeHost->core.ReadControlV1Track(rev, idx, sz, t) : Error::Unavailable;
+				};
+				api.getFormation = [](uint32_t sz, FormationState* f) -> Error {
+					return activeHost ? activeHost->core.ReadControlV1Formation(sz, f) : Error::Unavailable;
+				};
+				api.getFormationSlot = [](uint64_t rev, uint32_t idx, uint32_t sz, FormationSlot* s) -> Error {
+					return activeHost ? activeHost->core.ReadControlV1FormationSlot(rev, idx, sz, s) : Error::Unavailable;
+				};
+				api.getCamera = [](uint32_t sz, CameraState* c) -> Error {
+					return activeHost ? activeHost->core.ReadControlV1Camera(sz, c) : Error::Unavailable;
+				};
+				api.getStage = [](uint32_t sz, StageState* s) -> Error {
+					return activeHost ? activeHost->core.ReadControlV1Stage(sz, s) : Error::Unavailable;
+				};
+				api.getFacial = [](int32_t slot, uint32_t sz, FacialState* f) -> Error {
+					return activeHost ? activeHost->core.ReadControlV1Facial(slot, sz, f) : Error::Unavailable;
+				};
+				api.getBoneState = [](uint32_t sz, BoneState* b) -> Error {
+					return activeHost ? activeHost->core.ReadControlV1BoneState(sz, b) : Error::Unavailable;
+				};
+				api.getBoneOverride = [](uint64_t rev, uint32_t idx, uint32_t sz, BoneOverrideItem* b) -> Error {
+					return activeHost ? activeHost->core.ReadControlV1BoneOverride(rev, idx, sz, b) : Error::Unavailable;
+				};
+				api.getBoneByHumanoidId = [](int32_t id, uint32_t sz, BoneOverrideItem* b) -> Error {
+					return activeHost ? activeHost->core.ReadControlV1BoneByHumanoidId(id, sz, b) : Error::Unavailable;
+				};
+				api.getGaze = [](uint32_t sz, GazeState* g) -> Error {
+					return activeHost ? activeHost->core.ReadControlV1Gaze(sz, g) : Error::Unavailable;
+				};
+				api.getStudio = [](uint32_t sz, StudioState* s) -> Error {
+					return activeHost ? activeHost->core.ReadControlV1Studio(sz, s) : Error::Unavailable;
+				};
+				api.getExperiments = [](uint32_t sz, ExperimentState* e) -> Error {
+					return activeHost ? activeHost->core.ReadControlV1Experiments(sz, e) : Error::Unavailable;
+				};
+				api.submit = [](const Command* cmd, uint64_t* ticket) -> Error {
+					if (!activeHost) return Error::Unavailable;
+					const Error err = activeHost->core.SubmitControlV1(cmd, ticket);
+					if (err == Error::Pending)
+					{
+						std::lock_guard<std::recursive_mutex> lock(activeHost->core.stateMutex);
+						activeHost->core.ProcessPendingActorlessControlV1Commands();
+						activeHost->core.ProcessPendingGuiCommands();
+					}
+					return err;
+				};
+				api.poll = [](uint64_t ticket, uint32_t sz, Result* r) -> Error {
+					return activeHost ? activeHost->core.PollControlV1(ticket, sz, r) : Error::Unavailable;
+				};
+				api.release = [](uint64_t ticket) -> Error {
+					return activeHost ? activeHost->core.ReleaseControlV1(ticket) : Error::Unavailable;
+				};
+				*static_cast<Api*>(out) = api;
+				return GAKU_OK;
+			}
+
+			if (std::strcmp(name, GakuMotion::scene_nodes::v1::ServiceName) == 0)
+			{
+				using namespace GakuMotion::scene_nodes::v1;
+				if (version != Version) return GAKU_E_VERSION;
+				if (size < sizeof(Api)) return GAKU_E_SIZE;
+				Api api{};
+				api.apiVersion = Version;
+				api.structSize = sizeof(Api);
+				api.getState = [](uint32_t sz, State* s) -> Status {
+					return activeHost ? activeHost->core.stageManager.ReadSceneNodesState(sz, s) : Status::Unavailable;
+				};
+				api.getNode = [](uint64_t rev, uint32_t idx, uint32_t sz, Node* n) -> Status {
+					return activeHost ? activeHost->core.stageManager.ReadSceneNode(rev, idx, sz, n) : Status::Unavailable;
+				};
+				api.acquire = [](uint64_t rev, uint64_t* lease) -> Status {
+					return activeHost ? activeHost->core.AcquireSceneNodes(rev, lease) : Status::Unavailable;
+				};
+				api.apply = [](uint64_t lease, uint64_t rev, uint32_t count, const Visibility* vals) -> Status {
+					return activeHost ? activeHost->core.ApplySceneNodes(lease, rev, count, vals) : Status::Unavailable;
+				};
+				api.release = [](uint64_t lease) -> Status {
+					return activeHost ? activeHost->core.stageManager.ReleaseSceneNodes(lease) : Status::Unavailable;
+				};
+				*static_cast<Api*>(out) = api;
+				return GAKU_OK;
+			}
+
+			if (std::strcmp(name, GAKU_MOTION_ACTOR_SERVICE) == 0)
+			{
+				if (version != GAKU_MOTION_ACTOR_VERSION) return GAKU_E_VERSION;
+				if (size < sizeof(GakuMotionActorService)) return GAKU_E_SIZE;
+				GakuMotionActorService svc{};
+				svc.abiVersion = GAKU_MOTION_ACTOR_VERSION;
+				svc.structSize = sizeof(svc);
+				svc.getSelected = [](uint32_t sz, GakuMotionActorSnapshot* snap) -> GakuStatus {
+					return activeHost ? activeHost->core.ReadSelectedActor(sz, snap) : GAKU_E_UNAVAILABLE;
+				};
+				*static_cast<GakuMotionActorService*>(out) = svc;
+				return GAKU_OK;
+			}
+
+			if (std::strcmp(name, GAKU_SERVICE_MOTION_CLOCK) == 0)
+			{
+				if (version != GAKU_MOTION_CLOCK_VERSION) return GAKU_E_VERSION;
+				if (size < sizeof(GakuMotionClockServiceV1)) return GAKU_E_SIZE;
+				GakuMotionClockServiceV1 svc{};
+				svc.abiVersion = GAKU_MOTION_CLOCK_VERSION;
+				svc.structSize = sizeof(svc);
+				svc.context = &core;
+				svc.getSnapshot = [](void* ctx, GakuMotionClockSnapshotV1* snap) -> GakuStatus {
+					return ctx ? static_cast<GakuMotion::Core*>(ctx)->ReadClockSnapshot(snap) : GAKU_E_INVALID_ARGUMENT;
+				};
+				*static_cast<GakuMotionClockServiceV1*>(out) = svc;
+				return GAKU_OK;
+			}
+
+			if (std::strcmp(name, GAKU_SERVICE_MOTION_DIAGNOSTICS) == 0)
+			{
+				if (version != GAKU_MOTION_DIAGNOSTICS_VERSION) return GAKU_E_VERSION;
+				if (size < sizeof(GakuMotionDiagnosticsServiceV1)) return GAKU_E_SIZE;
+				GakuMotionDiagnosticsServiceV1 svc{};
+				svc.abiVersion = GAKU_MOTION_DIAGNOSTICS_VERSION;
+				svc.structSize = sizeof(svc);
+				svc.context = this;
+
+				svc.readCameraSample = [](void* ctx, GakuMotionCameraSampleV1* output) -> GakuStatus
+				{
+					auto* host = static_cast<TestServiceHost*>(ctx);
+					if (!host || !output) return GAKU_E_INVALID_ARGUMENT;
+					std::lock_guard<std::recursive_mutex> lock(host->core.stateMutex);
+					GakuMotionCameraSampleV1 sample{};
+					sample.abiVersion = GAKU_MOTION_DIAGNOSTICS_VERSION;
+					sample.structSize = sizeof(sample);
+					const auto camSnap = host->core.camera.ReadSnapshot();
+					if (camSnap.available && !host->core.captureSuspended && host->core.InjectionAllowed() &&
+						host->core.camera.fnGetCamera && host->core.camera.fnAlive &&
+						host->core.camera.fnGetTransform && host->core.camera.fnRead)
+					{
+						void* current = host->core.camera.fnGetCamera();
+						if (current && host->core.camera.fnAlive(current))
+						{
+							void* transform = host->core.camera.fnGetTransform(current);
+							GakuMotion::CameraFrame frame{};
+							if (transform && host->core.camera.fnRead(current, transform, frame))
+							{
+								sample.hasOutput = 1u;
+								sample.orthographic = (frame.flags & 1u) ? 1u : 0u;
+								sample.position[0] = frame.position.x;
+								sample.position[1] = frame.position.y;
+								sample.position[2] = frame.position.z;
+								sample.fov = frame.fov;
+								sample.orthographicSize = frame.orthographicSize;
+
+								GakuMotion::CameraProjectionSample proj{};
+								if (host->core.camera.fnReadProjection && host->core.camera.fnReadProjection(current, proj))
+								{
+									sample.hasProjection = 1u;
+									sample.physical = proj.physical ? 1u : 0u;
+									sample.focalLengthMm = proj.focalLengthMm;
+									sample.sensorWidthMm = proj.sensorWidthMm;
+									sample.sensorHeightMm = proj.sensorHeightMm;
+									sample.gateFittedFov = proj.gateFittedFov;
+									sample.projectionFov = proj.projectionFov;
+								}
+								GakuMotion::CameraFocusSample focus{};
+								if (host->core.camera.fnReadFocus && host->core.camera.fnReadFocus(current, focus))
+								{
+									sample.hasFocus = 1u;
+									sample.focusLocked = focus.locked ? 1u : 0u;
+									sample.focusOverrideState = focus.overrideState ? 1u : 0u;
+									sample.targetDepth = focus.targetDepth;
+									sample.profileDepth = focus.profileDepth;
+									sample.aperture = focus.aperture;
+								}
+							}
+						}
+					}
+					*output = sample;
+					return GAKU_OK;
+				};
+
+				svc.getPhysicsSummary = [](void* ctx, GakuMotionPhysicsDiagSummaryV1* output) -> GakuStatus
+				{
+					auto* host = static_cast<TestServiceHost*>(ctx);
+					if (!host || !output) return GAKU_E_INVALID_ARGUMENT;
+					std::lock_guard<std::recursive_mutex> lock(host->core.stateMutex);
+					GakuMotionPhysicsDiagSummaryV1 summary{};
+					summary.abiVersion = GAKU_MOTION_DIAGNOSTICS_VERSION;
+					summary.structSize = sizeof(summary);
+					summary.formationActive = host->core.formation.active ? 1u : 0u;
+					summary.selectedSlotIndex = host->core.formation.selectedSlotIndex;
+					summary.primarySlotIndex = -1;
+
+					if (host->core.formation.active)
+					{
+						const size_t totalSlots = (std::max)(host->core.formation.slots.size(), host->ensemblePhys.size());
+						summary.slotCount = static_cast<uint32_t>(totalSlots);
+						int primaryIdx = -1;
+						const int sel = host->core.formation.selectedSlotIndex;
+						if (sel >= 0 && static_cast<size_t>(sel) < host->ensemblePhys.size() &&
+							host->ensemblePhys[static_cast<size_t>(sel)].snapshot.actor != 0)
+						{
+							primaryIdx = sel;
+						}
+						else
+						{
+							for (size_t i = 0; i < host->ensemblePhys.size(); ++i)
+							{
+								if (host->ensemblePhys[i].snapshot.actor != 0)
+								{
+									primaryIdx = static_cast<int>(i);
+									break;
+								}
+							}
+						}
+						summary.primarySlotIndex = primaryIdx;
+						if (primaryIdx >= 0)
+						{
+							const auto& ph = host->ensemblePhys[static_cast<size_t>(primaryIdx)];
+							summary.available = 1u;
+							summary.primary = ph.snapshot;
+							CopyText(summary.reason, ph.reason);
+						}
+						else
+						{
+							CopyText(summary.reason, "no_physics_snapshot_for_actor");
+						}
+					}
+					else
+					{
+						summary.slotCount = host->singlePhys.snapshot.actor != 0 ? 1u : 0u;
+						if (host->singlePhys.snapshot.actor != 0)
+						{
+							summary.available = 1u;
+							summary.primarySlotIndex = 0;
+							summary.primary = host->singlePhys.snapshot;
+							CopyText(summary.reason, host->singlePhys.reason);
+						}
+						else
+						{
+							CopyText(summary.reason, "no_physics_snapshot_for_actor");
+						}
+					}
+					*output = summary;
+					return GAKU_OK;
+				};
+
+				svc.getPhysicsSlot = [](void* ctx, uint32_t slotIndex, GakuMotionPhysicsDiagSlotV1* output) -> GakuStatus
+				{
+					auto* host = static_cast<TestServiceHost*>(ctx);
+					if (!host || !output) return GAKU_E_INVALID_ARGUMENT;
+					std::lock_guard<std::recursive_mutex> lock(host->core.stateMutex);
+					GakuMotionPhysicsDiagSlotV1 slot{};
+					slot.abiVersion = GAKU_MOTION_DIAGNOSTICS_VERSION;
+					slot.structSize = sizeof(slot);
+					slot.slotIndex = slotIndex;
+					const size_t totalSlots = (std::max)(host->core.formation.slots.size(), host->ensemblePhys.size());
+					if (slotIndex >= totalSlots) return GAKU_E_INVALID_ARGUMENT;
+					if (slotIndex < host->core.formation.slots.size())
+					{
+						const auto& fm = host->core.formation.slots[slotIndex];
+						slot.occupied = fm.occupied ? 1u : 0u;
+						slot.actorToken = fm.actorToken;
+						CopyText(slot.character, fm.character);
+						CopyText(slot.displayName, fm.displayName);
+						CopyText(slot.physicsBackend, fm.physicsBackend);
+					}
+					if (slotIndex < host->ensemblePhys.size())
+					{
+						const auto& ph = host->ensemblePhys[slotIndex];
+						slot.available = ph.snapshot.actor != 0 ? 1u : 0u;
+						slot.snapshot = ph.snapshot;
+						CopyText(slot.reason, ph.reason);
+					}
+					*output = slot;
+					return GAKU_OK;
+				};
+
+				svc.readFaceDiagnostics = [](void* ctx, const GakuMotionFaceDiagQueryV1* query,
+					GakuMotionFaceDiagHeaderV1* header, uint32_t channelCapacity, GakuFaceChannelDiagnostic* channels) -> GakuStatus
+				{
+					auto* host = static_cast<TestServiceHost*>(ctx);
+					if (!host || !header) return GAKU_E_INVALID_ARGUMENT;
+					std::lock_guard<std::recursive_mutex> lock(host->core.stateMutex);
+					GakuMotionFaceDiagHeaderV1 outHeader{};
+					outHeader.abiVersion = GAKU_MOTION_DIAGNOSTICS_VERSION;
+					outHeader.structSize = sizeof(outHeader);
+					outHeader.resolvedSlotIndex = -1;
+
+					if (host->core.player.state == GakuMotion::PlaybackState::Stopped)
+					{
+						CopyText(outHeader.reason, "no_face_snapshot_for_actor");
+						*header = outHeader;
+						return GAKU_OK;
+					}
+
+					const int32_t requestedSlot = query ? query->slotIndex : -1;
+					const bool onlyActive = query ? (query->onlyActive != 0) : true;
+					const bool onlyDiff = query ? (query->onlyDiff != 0) : false;
+					const float eps = (query && std::isfinite(query->eps) && query->eps >= 0.0f) ? query->eps : 0.0001f;
+					const uint32_t limit = (query && query->limit > 0)
+						? (std::min)(query->limit, static_cast<uint32_t>(GAKU_FACE_DIAGNOSTICS_CAPACITY))
+						: 64u;
+					std::string filter;
+					if (query) filter.assign(query->filter, strnlen(query->filter, sizeof(query->filter)));
+
+					void* actor = nullptr;
+					GakuMotion::MotionPlayer* track = nullptr;
+					int resolvedSlot = -1;
+					auto tryActor = [&](void* candidate, int slotIdx) -> bool
+					{
+						if (!candidate) return false;
+						auto* t = host->core.PlayerForActor(candidate);
+						if (!t) t = &host->core.player;
+						if (t->controller.bindings.find(candidate) != t->controller.bindings.end())
+						{
+							actor = candidate;
+							track = t;
+							resolvedSlot = slotIdx;
+							return true;
+						}
+						return false;
+					};
+
+					if (requestedSlot >= 0)
+					{
+						if (static_cast<size_t>(requestedSlot) < host->core.formation.slots.size())
+						{
+							const auto& s = host->core.formation.slots[static_cast<size_t>(requestedSlot)];
+							if (s.occupied && s.actorToken != 0)
+								tryActor(host->core.sceneActorRegistry.Resolve(s.actorToken, host->core.formation.actorEpoch), requestedSlot);
+						}
+					}
+					else if (host->core.formation.active)
+					{
+						if (const auto* sel = host->core.formation.SelectedSlot(); sel && sel->occupied && sel->actorToken != 0)
+							tryActor(host->core.sceneActorRegistry.Resolve(sel->actorToken, host->core.formation.actorEpoch), sel->slotIndex);
+					}
+					else
+					{
+						tryActor(host->core.player.controller.targetActor, host->core.formation.selectedSlotIndex);
+					}
+
+					if (!actor || !track)
+					{
+						CopyText(outHeader.reason, "no_face_snapshot_for_actor");
+						*header = outHeader;
+						return GAKU_OK;
+					}
+					auto& face = track->controller.bindings.find(actor)->second.face;
+					face.Observe();
+					const uint32_t total = static_cast<uint32_t>(
+						(std::min)(face.diagnosticChannels.size(), static_cast<size_t>(GAKU_FACE_DIAGNOSTICS_CAPACITY)));
+					uint32_t matched = 0;
+					uint32_t emitted = 0;
+					const uint32_t maxEmit = (std::min)(limit, channelCapacity);
+					for (uint32_t i = 0; i < total; ++i)
+					{
+						const auto& ch = face.diagnosticChannels[i];
+						if (!filter.empty() && std::string(ch.name).find(filter) == std::string::npos) continue;
+						if (onlyActive && std::fabs(ch.target) <= eps && std::fabs(ch.before) <= eps && std::fabs(ch.after) <= eps)
+							continue;
+						if (onlyDiff && (ch.index < 0 || std::fabs(ch.target - ch.after) <= eps)) continue;
+						++matched;
+						if (emitted < maxEmit && channels) channels[emitted++] = ch;
+					}
+					outHeader.available = 1u;
+					outHeader.status = face.diagnosticStatus;
+					outHeader.totalChannelCount = total;
+					outHeader.matchedCount = matched;
+					outHeader.emittedCount = emitted;
+					outHeader.truncated = (matched > emitted) ? 1u : 0u;
+					outHeader.sequence = face.diagnosticSequence;
+					outHeader.actor = reinterpret_cast<uint64_t>(actor);
+					outHeader.model = reinterpret_cast<uint64_t>(face.diagnosticModel);
+					outHeader.qpcTicks = face.diagnosticTicks;
+					outHeader.clipTime = face.diagnosticTime;
+					outHeader.playbackState = static_cast<int32_t>(host->core.player.state);
+					outHeader.unityFrame = face.diagnosticUnityFrame;
+					outHeader.resolvedSlotIndex = resolvedSlot;
+					*header = outHeader;
+					return GAKU_OK;
+				};
+
+				svc.getBurstSummary = [](void* ctx, GakuMotionBurstSummaryV1* output) -> GakuStatus
+				{
+					auto* host = static_cast<TestServiceHost*>(ctx);
+					if (!host || !output) return GAKU_E_INVALID_ARGUMENT;
+					std::lock_guard<std::recursive_mutex> lock(host->core.stateMutex);
+					GakuMotionBurstSummaryV1 summary{};
+					summary.abiVersion = GAKU_MOTION_DIAGNOSTICS_VERSION;
+					summary.structSize = sizeof(summary);
+					summary.beforeQuartz = host->burstSummary.beforeQuartz ? 1u : 0u;
+					summary.sleeveDiagnostics = host->burstSummary.sleeveDiagnostics ? 1u : 0u;
+					summary.requestedBackend = host->burstSummary.requestedBackend;
+					summary.actualBackend = host->burstSummary.actualBackend;
+					summary.multiHasCaptureInput = host->burstSummary.multiHasCaptureInput ? 1u : 0u;
+					summary.singleHasCaptureInput = host->burstSummary.singleHasCaptureInput ? 1u : 0u;
+					summary.multiSlotCount = static_cast<uint32_t>(host->burstSummary.multiSlots.size());
+					CopyText(summary.multiReason, host->burstSummary.multiReason);
+					CopyText(summary.singleReason, host->burstSummary.singleReason);
+					summary.singleStatus = host->burstSummary.singleStatus;
+					summary.singlePerf = host->burstSummary.singlePerf;
+
+					bool useMulti = host->core.formation.active && !host->burstSummary.multiSlots.empty();
+					const BurstSlotView* primaryMulti = nullptr;
+					if (useMulti)
+					{
+						const int sel = host->core.formation.selectedSlotIndex;
+						if (sel >= 0 && static_cast<size_t>(sel) < host->burstSummary.multiSlots.size())
+						{
+							const auto& cand = host->burstSummary.multiSlots[static_cast<size_t>(sel)];
+							if (cand.token != 0 || cand.actor != nullptr || cand.reason != "not_requested")
+								primaryMulti = &cand;
+						}
+						if (!primaryMulti)
+						{
+							for (const auto& cand : host->burstSummary.multiSlots)
+							{
+								if (cand.token != 0 || cand.actor != nullptr || cand.reason != "not_requested")
+								{
+									primaryMulti = &cand;
+									break;
+								}
+							}
+						}
+						if (!primaryMulti && host->burstSummary.singleReason != "not_requested")
+							useMulti = false;
+					}
+					summary.multiMode = useMulti ? 1u : 0u;
+					summary.primaryStatus = primaryMulti ? primaryMulti->status : host->burstSummary.singleStatus;
+					summary.primaryPerf = primaryMulti ? primaryMulti->perf : host->burstSummary.singlePerf;
+					const std::string topReason = primaryMulti
+						? primaryMulti->reason
+						: (useMulti ? host->burstSummary.multiReason : host->burstSummary.singleReason);
+					CopyText(summary.primaryReason, topReason);
+					const bool avail = (summary.primaryStatus.state != GBB_STATE_UNINITIALIZED &&
+					                    summary.primaryStatus.state != GBB_STATE_UNAVAILABLE) ||
+						topReason == "native" || topReason == "discovering" || topReason == "native_pending";
+					summary.available = avail ? 1u : 0u;
+					*output = summary;
+					return GAKU_OK;
+				};
+
+				svc.getBurstSlot = [](void* ctx, uint32_t slotIndex, GakuMotionBurstSlotV1* output) -> GakuStatus
+				{
+					auto* host = static_cast<TestServiceHost*>(ctx);
+					if (!host || !output) return GAKU_E_INVALID_ARGUMENT;
+					if (slotIndex >= host->burstSummary.multiSlots.size()) return GAKU_E_INVALID_ARGUMENT;
+					const auto& ms = host->burstSummary.multiSlots[slotIndex];
+					GakuMotionBurstSlotV1 slot{};
+					slot.abiVersion = GAKU_MOTION_DIAGNOSTICS_VERSION;
+					slot.structSize = sizeof(slot);
+					slot.slotIndex = slotIndex;
+					slot.faulted = ms.faulted ? 1u : 0u;
+					slot.outstanding = ms.outstanding ? 1u : 0u;
+					slot.minimumFrame = ms.minimumFrame;
+					slot.token = ms.token;
+					slot.actor = reinterpret_cast<uint64_t>(ms.actor);
+					CopyText(slot.reason, ms.reason);
+					slot.status = ms.status;
+					slot.perf = ms.perf;
+					*output = slot;
+					return GAKU_OK;
+				};
+
+				svc.dumpBurstTrace = [](void* ctx, const wchar_t* absoluteFile,
+					uint32_t outPathCapacity, char* outUtf8Path) -> GakuStatus
+				{
+					auto* host = static_cast<TestServiceHost*>(ctx);
+					if (!host || !host->burstSummary.dumpTraces) return GAKU_E_UNAVAILABLE;
+					const wchar_t* target = (absoluteFile && *absoluteFile) ? absoluteFile : L"before_quartz_trace.json";
+					if (outUtf8Path && outPathCapacity > 0)
+						std::snprintf(outUtf8Path, outPathCapacity, "%s", "before_quartz_trace.json");
+					const int res = host->burstSummary.dumpTraces(target);
+					return res == GBB_OK ? GAKU_OK : GAKU_E_INTERNAL;
+				};
+
+				*static_cast<GakuMotionDiagnosticsServiceV1*>(out) = svc;
+				return GAKU_OK;
+			}
+
+			return GAKU_E_UNAVAILABLE;
+		}
+	};
+
 	inline void WriteGroupTrack(const std::filesystem::path& dir)
 	{
 		ActorlessLibraryFixture::WriteClip(dir / "motion.gkclip");
@@ -137,37 +708,33 @@ static void TestAutoToolsAdapter()
 		core.initialized = true;
 		core.SetControlActive(true);
 		MockRegistry reg;
-		GakuMotion::autotools::PhysicsSlotView singlePhys;
-		std::vector<GakuMotion::autotools::PhysicsSlotView> ensemblePhys;
-		GakuMotion::autotools::BurstSummaryView burstSummary;
+		PhysicsSlotView singlePhys;
+		std::vector<PhysicsSlotView> ensemblePhys;
+		BurstSummaryView burstSummary;
+		TestServiceHost host{core, reg, singlePhys, ensemblePhys, burstSummary};
+		TestServiceHost::ScopedBind bind(&host);
 
 		GakuMotion::autotools::AdapterHooks hooks;
 		hooks.queryService = [&](const char* name, uint32_t version, uint32_t size, void* out) -> GakuStatus
 		{
-			if (!reg.available) return GAKU_E_UNAVAILABLE;
-			if (std::strcmp(name, GAKU_SERVICE_AUTOTOOLS_REGISTRY) != 0) return GAKU_E_UNAVAILABLE;
-			if (version != GAKU_AUTOTOOLS_REGISTRY_VERSION) return GAKU_E_VERSION;
-			if (size < sizeof(GakuAutoToolsRegistryV1)) return GAKU_E_SIZE;
-			*static_cast<GakuAutoToolsRegistryV1*>(out) = reg.Table();
-			return GAKU_OK;
+			return host.QueryService(name, version, size, out);
 		};
-		hooks.readSinglePhysics = [&]() { return singlePhys; };
-		hooks.readEnsemblePhysics = [&]() { return ensemblePhys; };
-		hooks.readBurstSummary = [&]() { return burstSummary; };
 
-		GakuMotion::autotools::Adapter adapter(core, hooks);
+		GakuMotion::autotools::Adapter adapter(hooks);
 		adapter.OnRuntimeReady();
 		Check(!adapter.IsConnected() && reg.tools.empty(),
 		      "unavailable registry during onRuntimeReady leaves adapter cleanly disconnected");
 
 		reg.available = true;
 		adapter.OnTick();
-		Check(adapter.IsConnected() && reg.tools.size() == 10,
-		      "onTick lazily connects and registers all 10 tools when GakuAutoTools loads later");
+		Check(adapter.IsConnected() && reg.tools.size() == 17,
+		      "onTick lazily connects and registers all 17 tools when GakuAutoTools loads later");
 
 		const char* expectedTools[] = {
 			"motion.status", "motion.list", "motion.load", "motion.transport", "motion.scene_nodes",
-			"motion.formation", "motion.experiment", "diag.physics", "diag.face", "diag.burst"
+			"motion.formation", "motion.experiment",
+			"motion.camera", "motion.stage", "motion.facial", "motion.bone", "motion.gaze", "motion.studio",
+			"diag.physics", "diag.aux", "diag.face", "diag.burst"
 		};
 		for (const char* name : expectedTools)
 		{
@@ -175,6 +742,10 @@ static void TestAutoToolsAdapter()
 			Check(desc != nullptr && desc->ownerPluginId && std::strcmp(desc->ownerPluginId, "gakumotion") == 0,
 			      std::string("registered under owner gakumotion: ") + name);
 		}
+
+		const auto unavailableAux = reg.Call("diag.aux");
+		Check(!unavailableAux.BoolPath("ok", true) && unavailableAux.StringPath("status", "") == "Unavailable",
+		      "diag.aux reports when the host has no auxiliary pose probe");
 
 		// Buffer retry check via motion.status & motion.list
 		const auto statusRes = reg.CallWithSizeRetry("motion.status");
@@ -306,28 +877,22 @@ static void TestAutoToolsAdapter()
 
 		MockRegistry reg;
 		reg.available = true;
-		GakuMotion::autotools::PhysicsSlotView singlePhys;
-		std::vector<GakuMotion::autotools::PhysicsSlotView> ensemblePhys(3);
-		GakuMotion::autotools::BurstSummaryView burstSummary;
+		PhysicsSlotView singlePhys;
+		std::vector<PhysicsSlotView> ensemblePhys(3);
+		BurstSummaryView burstSummary;
 		int dumpCalls = 0;
+		burstSummary.dumpTraces = [&](const wchar_t*) -> int { ++dumpCalls; return GBB_OK; };
+
+		TestServiceHost host{core, reg, singlePhys, ensemblePhys, burstSummary};
+		TestServiceHost::ScopedBind bind(&host);
 
 		GakuMotion::autotools::AdapterHooks hooks;
 		hooks.queryService = [&](const char* name, uint32_t version, uint32_t size, void* out) -> GakuStatus
 		{
-			if (std::strcmp(name, GAKU_SERVICE_AUTOTOOLS_REGISTRY) != 0) return GAKU_E_UNAVAILABLE;
-			if (version != GAKU_AUTOTOOLS_REGISTRY_VERSION || size < sizeof(GakuAutoToolsRegistryV1)) return GAKU_E_SIZE;
-			*static_cast<GakuAutoToolsRegistryV1*>(out) = reg.Table();
-			return GAKU_OK;
-		};
-		hooks.readSinglePhysics = [&]() { return singlePhys; };
-		hooks.readEnsemblePhysics = [&]() { return ensemblePhys; };
-		hooks.readBurstSummary = [&]() {
-			auto copy = burstSummary;
-			copy.dumpTraces = [&](const wchar_t*) -> int { ++dumpCalls; return GBB_OK; };
-			return copy;
+			return host.QueryService(name, version, size, out);
 		};
 
-		GakuMotion::autotools::Adapter adapter(core, hooks);
+		GakuMotion::autotools::Adapter adapter(hooks);
 		adapter.OnRuntimeReady();
 		Check(adapter.IsConnected(), "connected in functional test");
 
@@ -575,6 +1140,146 @@ static void TestAutoToolsAdapter()
 		Check(soloOffset.BoolPath("ok", false) &&
 		      std::fabs(core.player.controller.initialPositionOffset.x - 0.1f) < 1e-4f,
 		      "solo motion.transport offset applies in solo mode");
+
+		// 12. Enhanced list/load/transport/formation against Core
+		const auto filteredList = reg.Call("motion.list", R"({"filter":"beyond"})");
+		Check(filteredList.BoolPath("ok", false) && filteredList.IntPath("motionCount", 0) == 1 &&
+		      filteredList.IntPath("totalMotionCount", 0) == 2,
+		      "Core motion.list filter matches Beyond the way");
+
+		const auto loadPreviewMode = reg.Call("motion.load", R"({"motion_key":"solo_song","mode":"preview","autoplay":true})");
+		Check(loadPreviewMode.BoolPath("ok", false) && core.player.state == PlaybackState::Preview,
+		      "Core motion.load mode=preview overrides autoplay");
+		const auto loadPlayMode = reg.Call("motion.load", R"({"motion_key":"solo_song","mode":"play"})");
+		Check(loadPlayMode.BoolPath("ok", false) && core.player.state == PlaybackState::Playing,
+		      "Core motion.load mode=play starts playback");
+
+		const auto trSeekFrame = reg.Call("motion.transport", R"({"action":"seek_frame","frame":3})");
+		Check(trSeekFrame.BoolPath("ok", false) && core.player.state == PlaybackState::Paused,
+		      "Core motion.transport seek_frame pauses at frame");
+		const auto trStepFrame = reg.Call("motion.transport", R"({"action":"step_frame","delta":1})");
+		Check(trStepFrame.BoolPath("ok", false) && core.player.state == PlaybackState::Paused,
+		      "Core motion.transport step_frame steps forward");
+		const auto trPlayMode = reg.Call("motion.transport", R"({"action":"play_mode","mode":"list_loop"})");
+		Check(trPlayMode.BoolPath("ok", false) && core.playlist.mode == PlaylistMode::ListLoop,
+		      "Core motion.transport play_mode updates playlist mode");
+		const auto trReload = reg.Call("motion.transport", R"({"action":"reload"})");
+		Check(trReload.BoolPath("ok", false) && core.player.state == PlaybackState::Paused,
+		      "Core motion.transport reload reloads current motion");
+		const auto trCycle = reg.Call("motion.transport", R"({"action":"cycle","delta":1})");
+		Check(trCycle.BoolPath("ok", false) && core.loadedMotionKey == "Beyond the way",
+		      "Core motion.transport cycle switches track");
+
+		const auto fmSetOff = reg.Call("motion.formation",
+			R"({"action":"set_offset","slot_index":0,"offset":[0.25,0.5,-0.25],"yaw_degrees":30})");
+		Check(fmSetOff.BoolPath("ok", false) &&
+		      std::fabs(core.formation.slots[0].offset.x - 0.25f) < 1e-4f &&
+		      std::fabs(core.formation.slots[0].yawDegrees - 30.0f) < 1e-4f,
+		      "Core motion.formation set_offset updates slot offset and yaw");
+		const auto fmResetOff = reg.Call("motion.formation", R"({"action":"reset_offset","slot_index":0})");
+		Check(fmResetOff.BoolPath("ok", false) && std::fabs(core.formation.slots[0].offset.x) < 1e-4f,
+		      "Core motion.formation reset_offset restores default offset");
+
+		// 13. motion.camera against Core (make camera bridge available)
+		core.camera.fnGetCamera = [] { return reinterpret_cast<void*>(0x10); };
+		core.camera.fnGetTransform = [](void*) { return reinterpret_cast<void*>(0x20); };
+		core.camera.fnAlive = [](void* object) { return object != nullptr; };
+		core.camera.fnWrite = [](void*, void*, const GakuMotion::CameraFrame&) {};
+		core.camera.fnRead = [](void*, void*, GakuMotion::CameraFrame& out) { out.fov = 45; return true; };
+		core.camera.fnActorPose = [](void*, GakuMotion::Vector3&, GakuMotion::Quaternion&, GakuMotion::Vector3&) { return false; };
+		core.camera.Publish();
+
+		const auto camRead = reg.Call("motion.camera", "{}");
+		Check(camRead.BoolPath("ok", false) && !camRead.BoolPath("updated", true),
+		      "Core motion.camera {} reads current camera state");
+		const auto camSet = reg.Call("motion.camera",
+			R"({"preset":"look_at","follow_target":"head","slot_index":0,"fov":35,"studio_focus_mode":"eyes","studio_focus_distance":2.5,"offset":[0.1,0.8,2.2]})");
+		Check(camSet.BoolPath("ok", false) && camSet.StringPath("preset", "") == "look_at" &&
+		      core.camera.settings.enabled &&
+		      core.camera.settings.mode == CameraMode::Follow &&
+		      core.camera.settings.followBehavior == FollowBehavior::LookAt &&
+		      core.camera.settings.followActor &&
+		      core.camera.settings.followTarget == CameraFollowTarget::Head &&
+		      std::fabs(core.camera.settings.followFov - 35.0f) < 1e-4f &&
+		      std::fabs(core.camera.settings.transformLookAt.position.z - 2.2f) < 1e-4f,
+		      "Core motion.camera applies UI-semantic preset, target, focus, and offset");
+		const auto camVmd = reg.Call("motion.camera", R"({"preset":"vmd"})");
+		Check(camVmd.BoolPath("ok", false) &&
+		      core.camera.settings.enabled &&
+		      core.camera.settings.mode == CameraMode::Track &&
+		      !core.camera.settings.followActor,
+		      "Core motion.camera vmd preset clears single-actor follow");
+		const auto camGame = reg.Call("motion.camera", R"({"preset":"game"})");
+		Check(camGame.BoolPath("ok", false) && !core.camera.settings.enabled,
+		      "Core motion.camera game disables camera takeover");
+
+		// 14. motion.stage against Core
+		const auto stageRead = reg.Call("motion.stage", "{}");
+		Check(stageRead.BoolPath("ok", false) && stageRead.StringPath("backdrop", "") == "native",
+		      "Core motion.stage {} reads stage state");
+		const auto stageSet = reg.Call("motion.stage",
+			R"({"backdrop":"solid_color","color_preset":"blue","lighting_effects":false,"load_replacement":"env_3d_live_all001-00-noon"})");
+		Check(stageSet.BoolPath("ok", false) &&
+		      core.stageManager.settings.hideBackground &&
+		      core.stageManager.settings.greenScreenActive &&
+		      core.stageManager.settings.overrideCameraClear &&
+		      !core.stageManager.settings.lightingEffectsEnabled &&
+		      core.stageManager.settings.loadReplacementKey == "env_3d_live_all001-00-noon",
+		      "Core motion.stage updates backdrop, color preset, lighting, and load_replacement");
+		const auto stageBadRepl = reg.Call("motion.stage", R"({"load_replacement":"invalid_stage_key"})");
+		Check(!stageBadRepl.BoolPath("ok", true) && stageBadRepl.StringPath("status", "") == "InvalidArgument",
+		      "Core motion.stage rejects unknown load_replacement");
+
+		// 15. motion.facial against Core
+		const auto facialSet = reg.Call("motion.facial", R"({"overall":1.4,"brow":0.8,"eye":1.2,"mouth":0.6})");
+		Check(facialSet.BoolPath("ok", false) &&
+		      std::fabs(core.player.controller.facialWeights.overall - 1.4f) < 1e-4f &&
+		      std::fabs(core.player.controller.facialWeights.mouth - 0.6f) < 1e-4f,
+		      "Core motion.facial updates facial weights");
+		const auto facialReset = reg.Call("motion.facial", R"({"reset":true})");
+		Check(facialReset.BoolPath("ok", false) &&
+		      std::fabs(core.player.controller.facialWeights.overall - 1.0f) < 1e-4f &&
+		      std::fabs(core.player.controller.facialWeights.mouth - 1.0f) < 1e-4f,
+		      "Core motion.facial reset restores defaults");
+
+		// 16. motion.bone against Core
+		const auto boneSet = reg.Call("motion.bone",
+			R"({"action":"set","bone":"leftupperarm","pitch":-8,"yaw":4,"roll":12,"space_world":true,"symmetrical":true})");
+		Check(boneSet.BoolPath("ok", false) && boneSet.IntPath("effective_count", 0) >= 2 &&
+		      core.effectiveOverrides.Find(13, "LeftUpperArm") != nullptr &&
+		      core.effectiveOverrides.Find(14, "RightUpperArm") != nullptr,
+		      "Core motion.bone set resolves bone name and symmetrical mirror");
+		const auto boneMaster = reg.Call("motion.bone", R"({"action":"set_master","enabled":false})");
+		Check(boneMaster.BoolPath("ok", false) && !core.masterOverridesEnabled,
+		      "Core motion.bone set_master toggles masterOverridesEnabled");
+		const auto boneResetAll = reg.Call("motion.bone", R"({"action":"reset_all"})");
+		Check(boneResetAll.BoolPath("ok", false) && core.effectiveOverrides.offsets.empty(),
+		      "Core motion.bone reset_all clears live overrides");
+
+		// 17. motion.gaze against Core
+		const auto gazeSet = reg.Call("motion.gaze",
+			R"({"mode":"desktop_on","desktop_look_at":false,"eye_weight":0.85,"head_weight":0.35,"body_weight":0.15})");
+		Check(gazeSet.BoolPath("ok", false) &&
+		      core.lookAt.gazeMode.load() == GazeMode::DesktopOn &&
+		      !core.lookAt.desktopLookAtEnabled.load() &&
+		      std::fabs(core.lookAt.eyeWeight.load() - 0.85f) < 1e-4f,
+		      "Core motion.gaze updates gaze settings");
+
+		// 18. motion.studio against Core
+		const auto studioLight = reg.Call("motion.studio",
+			R"({"action":"set_lighting","lighting":{"enabled":true,"key_intensity":2.2}})");
+		Check(studioLight.BoolPath("ok", false) && core.studioSettings.lighting.enabled &&
+		      std::fabs(core.studioSettings.lighting.keyIntensity - 2.2f) < 1e-4f,
+		      "Core motion.studio set_lighting updates lighting settings");
+		const auto studioVideo = reg.Call("motion.studio",
+			R"({"action":"set_video","video":{"enabled":true,"path":"C:\\media\\stage.mp4","width":2.5}})");
+		Check(studioVideo.BoolPath("ok", false) && core.studioSettings.video.enabled &&
+		      core.studioSettings.video.path == "C:\\media\\stage.mp4",
+		      "Core motion.studio set_video updates video settings");
+		const auto studioReset = reg.Call("motion.studio", R"({"action":"reset"})");
+		Check(studioReset.BoolPath("ok", false) && !core.studioSettings.lighting.enabled &&
+		      !core.studioSettings.video.enabled,
+		      "Core motion.studio reset restores defaults");
 
 		adapter.Shutdown();
 		fs::remove_all(fixture, ec);

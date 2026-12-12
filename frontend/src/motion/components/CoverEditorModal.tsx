@@ -10,12 +10,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { motionStore, useMotionStore } from '../store'
+import { t } from '../i18n'
+import { motionStore, useMotionLanguage, useMotionStore } from '../store'
 import { isSupportedImageExtension } from '../validation'
 import { CoverCropCanvas } from './cover/CoverCropCanvas'
 import { clampPan, exportCroppedCoverDataUri, type NaturalSize } from './cover/coverCropMath'
 
 export function CoverEditorModal({ owner }: { owner: 'library' | 'transport' | 'import' }) {
+  const lang = useMotionLanguage()
   const editor = useMotionStore((state) => state.coverEditor)
   const capabilities = useMotionStore((state) => state.capabilities)
   const dialogBusy = useMotionStore((state) => state.dialogBusy)
@@ -33,16 +35,16 @@ export function CoverEditorModal({ owner }: { owner: 'library' | 'transport' | '
     (caps === null ? false : caps.available && caps.runtimeReady && caps.cameraAvailable)
 
   const screenshotTooltip = !screenshotSupported
-    ? '当前原生桥接不支持 ScreenshotManager 拍照联动'
+    ? t(lang, 'cover.unsupportedBridge')
     : caps === null
-      ? '正在检测 ScreenshotManager 服务状态...'
+      ? t(lang, 'cover.checkingService')
       : !caps.available
-        ? caps.notice || '未检测到 ScreenshotManager 服务'
+        ? caps.notice || t(lang, 'cover.serviceMissing')
         : !caps.runtimeReady
-          ? caps.notice || 'ScreenshotManager 运行时尚未就绪'
+          ? caps.notice || t(lang, 'cover.runtimeNotReady')
           : !caps.cameraAvailable
-            ? caps.notice || '当前场景暂无可用摄影机'
-            : '截取当前游戏画面并载入 1:1 裁切器'
+            ? caps.notice || t(lang, 'cover.noCamera')
+            : t(lang, 'cover.captureReadyTooltip')
 
   const fileInputRef = React.useRef<HTMLInputElement>(null)
   const imgRef = React.useRef<HTMLImageElement>(null)
@@ -71,7 +73,7 @@ export function CoverEditorModal({ owner }: { owner: 'library' | 'transport' | '
 
   const readLocalFile = (file: File) => {
     if (!file.type.startsWith('image/') && !isSupportedImageExtension(file.name)) {
-      motionStore.setCoverEditorError('仅支持拖入图片文件（.png / .jpg / .jpeg / .webp / .bmp）。')
+      motionStore.setCoverEditorError(t(lang, 'err.dropUnsupportedImage'))
       return
     }
     const reader = new FileReader()
@@ -79,11 +81,11 @@ export function CoverEditorModal({ owner }: { owner: 'library' | 'transport' | '
       if (typeof reader.result === 'string' && reader.result.startsWith('data:image/')) {
         motionStore.setCoverEditorImageUri(reader.result)
       } else {
-        motionStore.setCoverEditorError('无法解析所选图片文件。')
+        motionStore.setCoverEditorError(t(lang, 'err.coverDecode'))
       }
     }
     reader.onerror = () => {
-      motionStore.setCoverEditorError('读取所选图片文件失败。')
+      motionStore.setCoverEditorError(t(lang, 'err.coverRead'))
     }
     reader.readAsDataURL(file)
   }
@@ -146,10 +148,12 @@ export function CoverEditorModal({ owner }: { owner: 'library' | 'transport' | '
         onDrop={handleDrop}
       >
         <DialogHeader className="shrink-0 border-b border-border/60 px-5 pt-5 pb-3 pr-10">
-          <DialogTitle>编辑曲目封面（1:1 正方形）</DialogTitle>
-          <DialogDescription className="break-all [overflow-wrap:anywhere]">
-            {editor.trackTitle ? `目标曲目：${editor.trackTitle}` : '选择本地图片或从 ScreenshotManager 实时拍照，拖动并缩放裁切 1:1 封面。'}
-          </DialogDescription>
+          <DialogTitle>{t(lang, 'cover.title')}</DialogTitle>
+          {editor.trackTitle && (
+            <DialogDescription className="break-all [overflow-wrap:anywhere]">
+              {editor.trackTitle}
+            </DialogDescription>
+          )}
         </DialogHeader>
 
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
@@ -176,7 +180,7 @@ export function CoverEditorModal({ owner }: { owner: 'library' | 'transport' | '
               data-testid="cover-pick-file-btn"
             >
               <RiImageAddFill className="size-4" />
-              选择本地图片…
+              {t(lang, 'cover.pickImage')}
             </Button>
 
             <Button
@@ -193,7 +197,7 @@ export function CoverEditorModal({ owner }: { owner: 'library' | 'transport' | '
               ) : (
                 <RiCameraFill className="size-4" />
               )}
-              {editor.capturing ? '拍照中…' : '从 ScreenshotManager 拍照'}
+              {editor.capturing ? t(lang, 'cover.capturing') : t(lang, 'cover.captureBtn')}
             </Button>
 
             {editor.sourceImageUri && (
@@ -207,14 +211,14 @@ export function CoverEditorModal({ owner }: { owner: 'library' | 'transport' | '
                 data-testid="cover-clear-btn"
               >
                 <RiDeleteBinLine className="size-4" />
-                恢复默认封面
+                {t(lang, 'cover.clearBtn')}
               </Button>
             )}
           </div>
 
           {!canCaptureScreenshot && screenshotTooltip && (
             <p className="text-xs text-muted-foreground" data-testid="cover-screenshot-notice">
-              拍照联动：{screenshotTooltip}
+              {t(lang, 'cover.captureNoticePrefix')}{screenshotTooltip}
             </p>
           )}
 
@@ -252,7 +256,7 @@ export function CoverEditorModal({ owner }: { owner: 'library' | 'transport' | '
             disabled={editor.saving}
             onClick={() => motionStore.closeCoverEditor()}
           >
-            取消
+            {t(lang, 'app.cancel')}
           </Button>
           <Button
             type="button"
@@ -260,7 +264,7 @@ export function CoverEditorModal({ owner }: { owner: 'library' | 'transport' | '
             onClick={() => void handleSave()}
             data-testid="cover-save-btn"
           >
-            {editor.saving ? '正在保存…' : '保存封面'}
+            {editor.saving ? t(lang, 'cover.saving') : t(lang, 'cover.save')}
           </Button>
         </DialogFooter>
       </DialogContent>

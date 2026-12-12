@@ -18,6 +18,8 @@
 #include "GkDataLayout.hpp"
 #include "GkControlRequests.hpp"
 #include "GkStageFormation.hpp"
+#include "GkSoleContactRig.hpp"
+#include "GkSoleIk.hpp"
 #include "GakuMotionActor.h"
 #include "../include/GakuMotionClock.h"
 #include "../include/GakuMotionStageState.h"
@@ -68,6 +70,8 @@ namespace GakuMotion
 		StageFormation formation;
 		std::unordered_map<uint64_t, std::unique_ptr<MotionPlayer>> formationTracks;
 		std::unordered_map<uint64_t, ActorCustomization> actorCustomizations;
+		std::unordered_map<uint64_t, std::shared_ptr<const RestPoseBaseline>> actorRestBaselines;
+		std::unordered_map<uint64_t, int> slotProbeMissStreak;
 		FacialWeights defaultFacialWeights;
 		std::map<std::string, FacialWeights> facialWeightsByCharacter;
 		FacialWeights lastSyncedPlayerFacialWeights;
@@ -114,6 +118,7 @@ namespace GakuMotion
 		bool PrepareInjection();
 
 		bool captureSuspended{false};
+		bool ensembleRestoreUnconfirmed{false};
 		PlaybackState capturePlaybackState{PlaybackState::Stopped};
 		float capturePlaybackTime{0.0f};
 		std::string captureMotionFile;
@@ -135,6 +140,7 @@ namespace GakuMotion
 		std::string playlistNotice;
 		std::string libraryNotice;
 		uint64_t libraryRevision{0}, loadedMotionGeneration{0}, libraryMutationGeneration{0};
+		uint64_t lastQueuedScrubCommitId{0}, lastAppliedScrubCommitId{0};
 		std::string loadedMotionKey;
 		MotionEntry loadedMotionEntry;
 		MotionFileVersion loadedMotionVersion;
@@ -159,9 +165,28 @@ namespace GakuMotion
 		std::string soleNotice;
 		void* soleObservedActor{nullptr};
 		uint64_t soleCalibrationGeneration{0};
+#ifdef GKMOTION_ENABLE_SOLE_IK_DEVELOPER_EXPERIMENT
+		static constexpr bool SoleIkDeveloperExperimentAvailable = true;
+#else
+		static constexpr bool SoleIkDeveloperExperimentAvailable = false;
+#endif
+		foot_ik::SolveFn fnSolveSoleIk{nullptr};
+		foot_ik::Settings experimentalSoleIk;
+		std::array<foot_ik::Trace, 2> soleIkTraces{};
+		void* soleIkActor{nullptr};
+		std::array<void*, 2> soleIkFeet{};
+		uint64_t soleIkMotionGeneration{}, soleIkSceneSession{}, soleIkPlaybackCalibration{};
+		foot_ik::ContactRig soleIkRig;
+		foot_ik::ContactPlan soleIkPlan;
+		std::array<std::vector<float>, 2> soleIkBlockedTimes;
+		Vector3 soleIkPlacementOffset;
+		float soleIkPlacementYaw{}, soleIkReachGuardSeconds{};
+		bool soleIkPlanAttempted{}, soleIkPlanReady{};
 		using PendingImportCover = detail::CorePendingImportCover;
 
 		bool importBusy{false};
+		bool libraryRebakeActive{false}; // Includes an accepted job waiting for the game thread.
+		uint64_t libraryRebakeRunId{0};
 		ImportProgressState importProgress;
 		ImportProgressState guiImportProgressSnapshot;
 		std::string activeImportEditDir;
@@ -244,6 +269,8 @@ namespace GakuMotion
 		std::atomic<bool> guiBeforeQuartzExperiment{true};
 		std::atomic<bool> guiExperimentalWaistSupport{true};
 		std::atomic<bool> guiMuteNativeSoundEffects{true};
+		bool sleeveCorrectionEnabled{true};
+		bool sleeveCorrectionAvailable{false};
 
 		using GuiCommand = detail::CoreGuiCommand;
 
@@ -251,6 +278,7 @@ namespace GakuMotion
 		std::recursive_mutex stateMutex; // Host LateUpdate and render share this guard.
 		std::deque<GuiCommand> guiCommands;
 		control_v0::Requests controlRequests;
+		control_v1::Requests controlV1Requests;
 		bool controlActive{false};
 		uint64_t controlSession{1}, controlObservedInjectionSession{0};
 
@@ -270,8 +298,10 @@ namespace GakuMotion
 		}
 
 #include "GkControlCore.inl"
+#include "GkControlV1Core.inl"
 #include "GkEnsembleCore.inl"
 
+		bool QueueLibraryRebake();
 		void QueueSelectMotion(int index, bool autoplay);
 		void QueueCycleMotion(int delta) { QueueGui({GuiAction::Cycle, static_cast<float>(delta)}); }
 		void QueuePlay() { QueueGui({GuiAction::Play}); }
@@ -285,7 +315,12 @@ namespace GakuMotion
 		void QueueReloadMotion() { QueueGui(PositionCommand(GuiAction::ReloadMotion)); }
 		void QueueScrubBegin(float seconds);
 		void QueueScrubUpdate(float seconds);
-		void QueueScrubEnd(float seconds) { QueueGui(PositionCommand(GuiAction::ScrubEnd, seconds)); }
+		void QueueScrubEnd(float seconds, uint64_t commitId = 0)
+		{
+			auto command = PositionCommand(GuiAction::ScrubEnd, seconds);
+			command.scrubCommitId = commitId;
+			QueueGui(std::move(command));
+		}
 		void QueueInitialPosition(const Vector3& offset);
 		void QueueFormationSelectSlot(int slotIndex);
 		void QueueFormationSwapSlots(int fromSlot, int toSlot);
@@ -302,7 +337,28 @@ namespace GakuMotion
 		void QueueExperimentalWaistSupport(bool enabled);
 		void QueueBeforeQuartzExperiment(bool enabled);
 		void QueueMuteNativeSoundEffects(bool enabled);
+		struct LiveExperimentUpdate
+		{
+			bool hasSecondaryPhysicsBackend{false};
+			int secondaryPhysicsBackend{2};
+			bool hasBeforeQuartz{false};
+			bool beforeQuartz{false};
+			bool hasPreserveAnimator{false};
+			bool preserveAnimator{false};
+			bool hasMikuMouthFit{false};
+			int mikuMouthFitTri{-1};
+			bool hasMikuEyeFit{false};
+			int mikuEyeFitTri{-1};
+			bool hasMikuFitAllowUnverified{false};
+			int mikuFitAllowUnverifiedTri{-1};
+			bool hasWaistSupport{false};
+			bool waistSupport{true};
+			bool hasMuteNativeSoundEffects{false};
+			bool muteNativeSoundEffects{false};
+		};
+		bool ApplyLiveExperiments(const LiveExperimentUpdate& update);
 		void QueueStageSettings(const StageSettings& settings);
+		void ApplyStageSettingsWithSideEffects(StageSettings parsed, bool queueMode);
 		void QueueStageLoadReplacement(const std::string& key);
 		bool QueueStudioSettings(const studio::Settings& settings);
 		void QueueStudioReset() { QueueGui({GuiAction::StudioReset}); }
@@ -360,6 +416,7 @@ namespace GakuMotion
 		bool SetStudioSettings(const studio::Settings& settings);
 		void LoadClockSettings();
 		bool SaveClockSettingsLocked() const;
+		GakuStatus SetClockAutoMode(bool autoMode);
 		GakuStatus SetClockRunMode(uint32_t rawMode);
 		GakuStatus ConfigureClock(uint32_t clockSource, uint32_t fpsNumerator, uint32_t fpsDenominator);
 		GakuStatus AcquireRecordingLease(const char* ownerName, uint32_t fpsNumerator, uint32_t fpsDenominator, uint64_t* outLeaseId);
@@ -387,6 +444,11 @@ namespace GakuMotion
 		void WriteRequestedSolePitchSnapshot(void* actor);
 		void ObserveSoles(void* actor);
 		void ApplyExperimentalSolePitch(void* actor);
+		bool SoleIkReady() const;
+		void ClearSoleIk();
+		bool SetSoleIkSettings(const foot_ik::Settings& settings);
+		bool BuildSoleIkPlan(void* actor);
+		void ApplyExperimentalSoleIk(void* actor, uint64_t priorPoseSerial);
 		bool LoadSoleSettings();
 		bool SaveSoleSettings();
 		bool LoadMusicVolume();
@@ -481,6 +543,7 @@ namespace GakuMotion
 #include "core/GkCoreLibraryImport.inl"
 #include "core/GkCoreClock.inl"
 #include "core/GkCoreSoles.inl"
+#include "core/GkCoreSoleIk.inl"
 #include "core/GkCoreSettingsStageCam.inl"
 #include "core/GkCoreSettingsMedia.inl"
 #include "core/GkCoreConfigSync.inl"

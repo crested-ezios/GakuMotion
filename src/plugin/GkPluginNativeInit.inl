@@ -126,12 +126,16 @@ bool InitializeMotion()
 	GakuMotion::mouth_source::reader = GakuMotion::csharp_import::ReadMouthSource;
 	GakuMotion::mouth_source::extraReader = GakuMotion::csharp_import::ReadMouthSourceExtra;
 	GakuMotion::mouth_source::v2Reader = GakuMotion::csharp_import::ReadMouthSourceV2;
+	GakuMotion::mouth_source::customReader = GakuMotion::csharp_import::ReadMouthSourceCustom;
 	GakuMotion::mouth_source::report = [](const char* directory, const char* status)
 	{
 		GM_INFO("[GakuMotion][MouthSource] track=%s status=%s", directory, status);
 	};
 	core.SetGameRoot(ResolvePluginGameRootUtf8());
 	core.Initialize(localRoot, &selected);
+#ifdef GKMOTION_ENABLE_SOLE_IK_DEVELOPER_EXPERIMENT
+	core.fnSolveSoleIk = &GakuMotion::foot_ik::SolveOzzTwoBone;
+#endif
 	g_portraitCache.Configure(core.configRoot, core.gameRoot);
 	g_trackCoverCache.Configure(WebPanelGetTrackCoverDataUri);
 	HelperAudioSetVolume(player.musicVolume);

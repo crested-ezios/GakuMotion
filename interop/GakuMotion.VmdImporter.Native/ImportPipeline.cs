@@ -108,7 +108,7 @@ internal static partial class ImportPipeline
 
     private static readonly string[] EyeOnlyBones = { "両目", "左目", "右目" };
     private const double DefaultCameraFps = 60.0;
-    private const double DefaultCameraScale = 0.083;
+    private const double DefaultCameraScale = 0.080;
 
     private static string SlotDirectory(string trackRoot, int slot1Based) =>
         slot1Based <= 1 ? trackRoot : Path.Combine(trackRoot, "positions", $"slot_{slot1Based}");
@@ -146,6 +146,7 @@ internal static partial class ImportPipeline
 
     public static ImportOutcome Run(ImportRequest request, ImportLog log)
     {
+        if (request.RebakeLibrary) return RunRebakeLibrary(request, log);
         if (request.SourceFps != 0 && request.SourceFps is not (25.0f or 30.0f or 60.0f))
             return new ImportOutcome { Ok = false, Error = "源动作帧率只支持自动、25、30 或 60 fps", ErrorCode = "invalid_source_fps" };
         if (!string.IsNullOrEmpty(request.EditDir)) return RunEdit(request, log);

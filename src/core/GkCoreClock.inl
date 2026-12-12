@@ -19,6 +19,18 @@ namespace GakuMotion
 		else if (src == "external") next.source = performance::ClockSource::External;
 		else next.source = performance::ClockSource::Audio;
 
+		if (const auto* autoVal = root.Find("auto"); autoVal && autoVal->IsBool())
+			next.autoMode = autoVal->boolValue;
+		else
+			next.autoMode = (next.runMode == performance::PlaybackRunMode::Realtime &&
+			                 next.source == performance::ClockSource::Audio);
+
+		if (next.autoMode)
+		{
+			next.runMode = performance::PlaybackRunMode::Realtime;
+			next.source = performance::ClockSource::Audio;
+		}
+
 		const int num = root.IntPath("fpsNumerator", static_cast<int>(next.fixedFrameRate.numerator));
 		const int den = root.IntPath("fpsDenominator", static_cast<int>(next.fixedFrameRate.denominator));
 		if (num > 0 && den > 0)
@@ -37,6 +49,7 @@ namespace GakuMotion
 		std::ofstream out(path, std::ios::binary | std::ios::trunc);
 		if (!out) return false;
 		out << "{\n"
+		    << "  \"auto\": " << (player.clockConfig.autoMode ? "true" : "false") << ",\n"
 		    << "  \"runMode\": \"" << performance::RunModeName(player.clockConfig.runMode) << "\",\n"
 		    << "  \"source\": \"" << performance::ClockSourceName(player.clockConfig.source) << "\",\n"
 		    << "  \"fpsNumerator\": " << player.clockConfig.fixedFrameRate.numerator << ",\n"
@@ -45,12 +58,28 @@ namespace GakuMotion
 		return out.good();
 	}
 
+	inline GakuStatus Core::SetClockAutoMode(bool autoMode)
+	{
+		std::lock_guard<std::recursive_mutex> lock(stateMutex);
+		auto next = player.clockConfig;
+		next.autoMode = autoMode;
+		if (autoMode)
+		{
+			next.runMode = performance::PlaybackRunMode::Realtime;
+			next.source = performance::ClockSource::Audio;
+		}
+		player.SetClockConfiguration(next);
+		SaveClockSettingsLocked();
+		return GAKU_OK;
+	}
+
 	inline GakuStatus Core::SetClockRunMode(uint32_t rawMode)
 	{
 		if (rawMode != GAKUMOTION_RUN_REALTIME && rawMode != GAKUMOTION_RUN_RECORDING)
 			return GAKU_E_INVALID_ARGUMENT;
 		std::lock_guard<std::recursive_mutex> lock(stateMutex);
 		auto next = player.clockConfig;
+		next.autoMode = false;
 		next.runMode = (rawMode == GAKUMOTION_RUN_RECORDING)
 			? performance::PlaybackRunMode::ForRecording
 			: performance::PlaybackRunMode::Realtime;
@@ -65,6 +94,7 @@ namespace GakuMotion
 			return GAKU_E_INVALID_ARGUMENT;
 		std::lock_guard<std::recursive_mutex> lock(stateMutex);
 		auto next = player.clockConfig;
+		next.autoMode = false;
 		next.source = static_cast<performance::ClockSource>(clockSource);
 		if (fpsNumerator > 0 && fpsDenominator > 0)
 			next.fixedFrameRate = { fpsNumerator, fpsDenominator };
@@ -238,26 +268,6 @@ namespace GakuMotion
 		GakuMotionClockSnapshotV1 snap{};
 		snap.abiVersion = GAKU_MOTION_CLOCK_VERSION;
 		snap.structSize = sizeof(snap);
-		snap.runMode = static_cast<uint32_t>(player.clockConfig.runMode);
-		snap.configuredSource = static_cast<uint32_t>(player.clockConfig.source);
-		if (player.recordingLeaseId != 0 ||
-			(player.clockConfig.runMode == performance::PlaybackRunMode::ForRecording &&
-			 player.clockConfig.source == performance::ClockSource::External))
-		{
-			snap.effectiveSource = GAKUMOTION_CLOCK_EXTERNAL;
-		}
-		else if (player.clockConfig.runMode == performance::PlaybackRunMode::ForRecording)
-		{
-			snap.effectiveSource = GAKUMOTION_CLOCK_FIXED_STEP;
-		}
-		else
-		{
-			snap.effectiveSource = snap.configuredSource;
-		}
-		snap.playbackState = static_cast<uint32_t>(player.state);
-		snap.fpsNumerator = player.clockConfig.fixedFrameRate.numerator;
-		snap.fpsDenominator = player.clockConfig.fixedFrameRate.denominator;
-		snap.waitingForRenderComplete = player.waitingForRenderComplete ? 1u : 0u;
 		const std::string audioPath = (!player.currentMotionDir.empty()) ? player.AudioPath() : std::string();
 		bool audioExists = false;
 		if (!audioPath.empty())
@@ -280,7 +290,36 @@ namespace GakuMotion
 			{
 				audioExists = cachedClockAudioExists_;
 			}
+			else
+			{
+				audioExists = player.hasResolvedAudio || player.audioSourceDuration > 0.0f;
+			}
 		}
+
+		snap.runMode = static_cast<uint32_t>(player.clockConfig.runMode);
+		snap.configuredSource = static_cast<uint32_t>(player.clockConfig.source);
+		if (player.recordingLeaseId != 0 ||
+			(player.clockConfig.runMode == performance::PlaybackRunMode::ForRecording &&
+			 player.clockConfig.source == performance::ClockSource::External))
+		{
+			snap.effectiveSource = GAKUMOTION_CLOCK_EXTERNAL;
+		}
+		else if (player.clockConfig.runMode == performance::PlaybackRunMode::ForRecording)
+		{
+			snap.effectiveSource = GAKUMOTION_CLOCK_FIXED_STEP;
+		}
+		else if (player.clockConfig.autoMode)
+		{
+			snap.effectiveSource = audioExists ? GAKUMOTION_CLOCK_AUDIO : GAKUMOTION_CLOCK_ENGINE_DELTA;
+		}
+		else
+		{
+			snap.effectiveSource = snap.configuredSource;
+		}
+		snap.playbackState = static_cast<uint32_t>(player.state);
+		snap.fpsNumerator = player.clockConfig.fixedFrameRate.numerator;
+		snap.fpsDenominator = player.clockConfig.fixedFrameRate.denominator;
+		snap.waitingForRenderComplete = player.waitingForRenderComplete ? 1u : 0u;
 		snap.hasAudio = audioExists ? 1u : 0u;
 		snap.currentTimeSeconds = player.preciseTimeSeconds;
 		snap.timelineDurationSeconds = static_cast<double>(player.TimelineDuration());

@@ -65,6 +65,25 @@ void MotionRuntimeReady(void*)
 			HelperBeginFaceBinding, HelperGetActorName
 		};
 		ctrl.faceApi.getModelName = [](void* model) { return HelperGetFaceModelName(model, true); };
+		static GakuRinhaDentalPreviewService dentalPreview{};
+		ctrl.faceApi.identifyDental = [](const char* face, const char* clip, uint32_t frames, float fps)
+			-> const GakuRinhaDentalTrack*
+		{
+			if (std::strcmp(face, "mdl_chr_krnh-base-0000_face") != 0) return nullptr;
+			const auto& host = GakuMotion::facial_fit::host;
+			GakuRinhaDentalPreviewService service{};
+			if (!host.queryService || host.queryService(host.hostContext, GAKU_RINHA_DENTAL_PREVIEW_SERVICE,
+				GAKU_RINHA_DENTAL_PREVIEW_VERSION, sizeof(service), &service) != GAKU_OK ||
+				service.abiVersion != GAKU_RINHA_DENTAL_PREVIEW_VERSION || service.structSize < sizeof(service) ||
+				!service.identify || !service.sample) return nullptr;
+			dentalPreview = service;
+			return service.identify(face, clip, frames, fps);
+		};
+		ctrl.faceApi.sampleDental = [](const GakuRinhaDentalTrack* track, void* model, double time, float gain,
+			float* weights, uint32_t count) -> GakuStatus
+		{
+			return dentalPreview.sample ? dentalPreview.sample(track, model, time, gain, weights, count) : GAKU_E_UNAVAILABLE;
+		};
 		ctrl.faceApi.reportFacialFit = [](const char* component, const char* decision, const char* faceName)
 		{
 			GM_INFO("[GakuMotion][FacialFit] component=%s decision=%s actual_face=%s",

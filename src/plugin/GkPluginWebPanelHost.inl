@@ -236,9 +236,16 @@
 		return batch;
 	}
 
+	std::string WebPanelLanguage()
+	{
+		return GakuMotion::host::GetCurrentLanguageTag();
+	}
+
 	GakuMotion::webpanel::AppearanceInfo WebPanelAppearance()
 	{
 		GakuMotion::webpanel::AppearanceInfo info;
+		const std::string lang = WebPanelLanguage();
+		if (!lang.empty()) info.language = lang;
 		const auto& service = GakuMotion::host::appearance;
 		if (!service.getAppearance) return info;
 		GakuUiAppearanceV1 data{};

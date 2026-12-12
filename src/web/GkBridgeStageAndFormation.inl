@@ -12,6 +12,8 @@ namespace GakuMotion::webpanel
 	{
 		std::lock_guard<std::recursive_mutex> lock(core_.stateMutex);
 		if (const auto guard = MutationGuardLocked(); !guard.ok) return guard;
+		if (requiresClip && core_.libraryRebakeActive)
+			return CmdResult::Err("busy", "动作库正在重烘焙。");
 		if (requiresClip && !core_.player.clip.total_frames)
 			return CmdResult::Err("not_ready", "No motion is loaded");
 		if (action == GuiAction::Pause &&
@@ -38,7 +40,13 @@ namespace GakuMotion::webpanel
 		case GuiAction::Seek: core_.QueueSeek(static_cast<float>(seconds)); break;
 		case GuiAction::ScrubBegin: core_.QueueScrubBegin(static_cast<float>(seconds)); break;
 		case GuiAction::ScrubUpdate: core_.QueueScrubUpdate(static_cast<float>(seconds)); break;
-		case GuiAction::ScrubEnd: core_.QueueScrubEnd(static_cast<float>(seconds)); break;
+		case GuiAction::ScrubEnd:
+		{
+			const auto commitId = ++core_.lastQueuedScrubCommitId;
+			core_.QueueScrubEnd(static_cast<float>(seconds), commitId);
+			ForcePlayerEvent();
+			return CmdResult::Ok("{\"commitId\":" + std::to_string(commitId) + "}");
+		}
 		default: break;
 		}
 		ForcePlayerEvent();
@@ -60,32 +68,7 @@ namespace GakuMotion::webpanel
 		std::string error;
 		if (!ParseStageSettings(*settings, parsed, error))
 			return CmdResult::Err("invalid_params", error);
-		// Cross-domain side effects formerly owned by the ImGui stage page.
-		bool lightingChanged = false;
-		bool restoreSkybox = false;
-		{
-			std::lock_guard<std::mutex> stageLock(core_.stageManager.stageMutex);
-			lightingChanged = parsed.lightingEffectsEnabled != core_.stageManager.settings.lightingEffectsEnabled;
-			restoreSkybox = core_.stageManager.settings.hideBackground && !parsed.hideBackground;
-		}
-		if (parsed.hideBackground)
-		{
-			parsed.greenScreenActive = true;
-			parsed.overrideCameraClear = true;
-		}
-		else
-		{
-			parsed.greenScreenActive = false;
-			parsed.overrideCameraClear = false;
-		}
-		if (lightingChanged)
-		{
-			CameraSettings cameraSettings = core_.camera.settings;
-			cameraSettings.actorShadowExperimentMode = parsed.lightingEffectsEnabled ? 1 : 2;
-			core_.QueueCameraSettings(cameraSettings);
-		}
-		core_.QueueStageSettings(parsed);
-		if (restoreSkybox) core_.QueueRestoreCameraSkybox();
+		core_.ApplyStageSettingsWithSideEffects(parsed, true);
 		return CmdResult::Ok();
 	}
 

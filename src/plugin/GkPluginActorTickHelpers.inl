@@ -209,8 +209,14 @@ static void RunActorPhysicsAndProbes(
 		for (size_t i = 0; i < g_ensemblePhysics.size(); ++i) ClearEnsemblePhysicsSlot(i, true);
 	const bool filterSceneForces = g_sceneOwner.AllowedContext() == GakuMotion::injection::Context::Photography;
 	if (core.formation.active)
-		DispatchEnsemblePhysics(core, activeActor, unityFrame >= 0 ? unityFrame : fallbackFrame, realDeltaTime, bodyBegin,
-			filterSceneForces);
+	{
+		if (ClearSoloPhysicsForEnsemble(core))
+			DispatchEnsemblePhysics(core, activeActor, unityFrame >= 0 ? unityFrame : fallbackFrame, realDeltaTime, bodyBegin,
+				filterSceneForces);
+		else if (const int slotIndex = core.SlotIndexForActor(activeActor);
+			slotIndex >= 0 && static_cast<size_t>(slotIndex) < core.formation.slots.size())
+			core.formation.slots[static_cast<size_t>(slotIndex)].physicsBackend = "capture_destroy_unconfirmed";
+	}
 	else if (core.IsTargetActor(activeActor))
 	{
 		auto binding = player.controller.bindings.find(activeActor);

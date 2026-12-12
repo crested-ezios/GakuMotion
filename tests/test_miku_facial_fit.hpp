@@ -136,4 +136,19 @@ static void TestMikuMouthFit()
     binding.Restore(actor, api);
     Check(std::all_of(state.weights.begin(), state.weights.end(), [](float value) { return value == 17.f; }),
           "Stop after switching modes restores the original native face instead of fitted weights");
+
+    for (const char* code : {"amao", "hmsz"})
+    {
+        const auto* tuned = FindMikuMouthProfile(code);
+        Check(tuned != nullptr && std::string(tuned->shapes[1]) == "b_mouth.mouth_025",
+              "amao and hmsz both bind b_mouth.mouth_025 for vowel I");
+        if (!tuned) continue;
+        std::array<double, 9> iPose{};
+        Check(EvaluateMikuMouthProfile(*tuned, {0, 0.8451, 0, 0, 0}, iPose, 1e-7),
+              "I=0.8451 evaluates inside domain");
+        Check(iPose[1] > 0.30 && iPose[0] <= 0.10 && iPose[4] <= 0.10 && iPose[5] <= 0.10,
+              "tuned I=0.8451 keeps mouth_025 primary without A/O/001 bowl blowup");
+        Check(iPose[7] + iPose[8] <= 0.88 && iPose[8] <= 0.10,
+              "tuned I=0.8451 bounds upper/lower dental weights to prevent side-profile protrusion");
+    }
 }

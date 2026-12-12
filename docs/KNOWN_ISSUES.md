@@ -1,3 +1,5 @@
+**简体中文** | [English](KNOWN_ISSUES.en.md) | [日本語](KNOWN_ISSUES.ja.md)
+
 # 已知问题
 
 GakuMotion 当前处于**技术预览阶段（Developer / Technical Preview）**。  

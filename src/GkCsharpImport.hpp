@@ -14,6 +14,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -30,6 +31,7 @@ namespace GakuMotion::csharp_import
 	using RunFn = int32_t (*)(const char* requestUtf8Json, char* responseUtf8Json, int32_t responseCapacity);
 	using AbiFn = int32_t (*)();
 	using MouthSourceFn = int32_t (*)(const char*, float, float, int32_t, float*, int32_t);
+	using ArmTwistSourceFn = int32_t (*)(const char*, float, float, int32_t, const float*, float*, int32_t);
 
 	namespace detail
 	{
@@ -75,6 +77,12 @@ namespace GakuMotion::csharp_import
 			return fn;
 		}
 
+		inline ArmTwistSourceFn& ArmTwistSourceRead()
+		{
+			static ArmTwistSourceFn function{nullptr};
+			return function;
+		}
+
 		inline MouthSourceFn& MouthSourceRead()
 		{
 			static MouthSourceFn function{nullptr};
@@ -88,6 +96,12 @@ namespace GakuMotion::csharp_import
 		}
 
 		inline MouthSourceFn& MouthSourceV2Read()
+		{
+			static MouthSourceFn function{nullptr};
+			return function;
+		}
+
+		inline MouthSourceFn& MouthSourceCustomRead()
 		{
 			static MouthSourceFn function{nullptr};
 			return function;
@@ -280,6 +294,9 @@ namespace GakuMotion::csharp_import
 				auto cameraAbi = reinterpret_cast<AbiFn>(GetProcAddress(module, "GkCameraImporter_AbiVersion"));
 				CameraRun() = cameraAbi && cameraAbi() == 1
 					? reinterpret_cast<RunFn>(GetProcAddress(module, "GkCameraImport_Run")) : nullptr;
+				auto armTwistAbi = reinterpret_cast<AbiFn>(GetProcAddress(module, "GkArmTwistSource_AbiVersion"));
+				ArmTwistSourceRead() = armTwistAbi && armTwistAbi() == 1
+					? reinterpret_cast<ArmTwistSourceFn>(GetProcAddress(module, "GkArmTwistSource_Read")) : nullptr;
 				auto mouthAbi = reinterpret_cast<AbiFn>(GetProcAddress(module, "GkMouthSource_AbiVersion"));
 				MouthSourceRead() = mouthAbi && mouthAbi() == 1
 					? reinterpret_cast<MouthSourceFn>(GetProcAddress(module, "GkMouthSource_Read")) : nullptr;
@@ -289,6 +306,9 @@ namespace GakuMotion::csharp_import
 				auto mouthV2Abi = reinterpret_cast<AbiFn>(GetProcAddress(module, "GkMouthSourceV2_AbiVersion"));
 				MouthSourceV2Read() = mouthV2Abi && mouthV2Abi() == 2
 					? reinterpret_cast<MouthSourceFn>(GetProcAddress(module, "GkMouthSourceV2_Read")) : nullptr;
+				auto customAbi = reinterpret_cast<AbiFn>(GetProcAddress(module, "GkMouthSourceCustom_AbiVersion"));
+				MouthSourceCustomRead() = customAbi && customAbi() == 1
+					? reinterpret_cast<MouthSourceFn>(GetProcAddress(module, "GkMouthSourceCustom_Read")) : nullptr;
 				const size_t slash = candidate.find_last_of(L"/\\");
 				ModuleDir() = slash == std::wstring::npos ? std::wstring() : candidate.substr(0, slash);
 				ModuleDirUtf8() = Utf8(ModuleDir());
@@ -344,10 +364,41 @@ namespace GakuMotion::csharp_import
 		return detail::MouthSourceV2Read()(path, sourceFps, clipFps, frames, output, outputFloats);
 	}
 
+	inline int32_t ReadMouthSourceCustom(const char* path, float sourceFps, float clipFps,
+		int32_t frames, float* output, int32_t outputFloats)
+	{
+		std::lock_guard<std::mutex> lock(detail::Mutex());
+		if (!detail::LoadLocked(detail::PluginsRoot()) || !detail::MouthSourceCustomRead()) return 5;
+		return detail::MouthSourceCustomRead()(path, sourceFps, clipFps, frames, output, outputFloats);
+	}
+
 	inline bool Busy()
 	{
 		std::lock_guard<std::mutex> lock(detail::Mutex());
 		return detail::Current().active;
+	}
+
+	// Call on a worker. The DLL remains pinned, so parsing can run after releasing the import mutex.
+	// Axes are canonical parent-local XYZ vectors in order [left upper, left lower, right upper, right lower].
+	// On success `values` holds four signed degrees per frame, including zeros for unkeyed channels.
+	inline bool ReadArmTwistSource(const std::string& sourceVmdUtf8, float sourceFps, float clipFps,
+		int32_t clipFrames, const std::array<float, 12>& axes, std::vector<float>& values)
+	{
+		if (sourceVmdUtf8.empty() || clipFrames <= 0 || clipFrames > 4'000'000 ||
+			!std::isfinite(sourceFps) || sourceFps <= 0.0f || !std::isfinite(clipFps) || clipFps <= 0.0f)
+			return false;
+		ArmTwistSourceFn read = nullptr;
+		{
+			std::lock_guard<std::mutex> lock(detail::Mutex());
+			if (detail::LoadLocked(detail::PluginsRoot())) read = detail::ArmTwistSourceRead();
+		}
+		if (!read) return false;
+
+		std::vector<float> result(static_cast<size_t>(clipFrames) * 4);
+		if (read(sourceVmdUtf8.c_str(), sourceFps, clipFps, clipFrames, axes.data(), result.data(),
+			static_cast<int32_t>(result.size())) != 0) return false;
+		values.swap(result);
+		return true;
 	}
 
 	inline bool CameraBusy()
@@ -518,6 +569,7 @@ namespace GakuMotion::csharp_import
 			json += fpsBuffer;
 			json += ",\"rebake_output\":";
 			json += request.rebakeOutput ? "true" : "false";
+			if (request.rebakeLibrary) json += ",\"rebake_library\":true";
 			std::snprintf(fpsBuffer, sizeof(fpsBuffer), "%.6f", request.sourceFps > 0.0f ? request.sourceFps : 0.0f);
 			json += ",\"source_fps\":";
 			json += fpsBuffer;
@@ -535,7 +587,7 @@ namespace GakuMotion::csharp_import
 			json += ",\"camera_fps\":";
 			json += cameraFpsBuffer;
 			char cameraScaleBuffer[64]{};
-			std::snprintf(cameraScaleBuffer, sizeof(cameraScaleBuffer), "%.6f", request.cameraScale > 0.0f ? request.cameraScale : 0.083f);
+			std::snprintf(cameraScaleBuffer, sizeof(cameraScaleBuffer), "%.6f", request.cameraScale > 0.0f ? request.cameraScale : 0.080f);
 			json += ",\"camera_scale\":";
 			json += cameraScaleBuffer;
 			json += ",\"camera_root_registration\":";
@@ -618,7 +670,7 @@ namespace GakuMotion::csharp_import
 		{
 			return false;
 		}
-		if (detail::ResolvePrimaryVmd(request).empty() && request.editDir.empty())
+		if (!request.rebakeLibrary && detail::ResolvePrimaryVmd(request).empty() && request.editDir.empty())
 		{
 			reason = "未指定 VMD 或待编辑曲目";
 			return false;
@@ -731,16 +783,20 @@ namespace GakuMotion::csharp_import
 		if (ok)
 		{
 			const std::string dir = stringField("dir");
-			message = "导入完成，已加入播放列表";
+			const bool rebakedLibrary = progress && progress->stage == "REBAKE";
+			message = rebakedLibrary ? progress->statusText : "导入完成，已加入播放列表";
 			if (progress)
 			{
 				progress->active = false;
 				progress->finished = true;
 				progress->succeeded = true;
 				progress->progress = 1.0f;
-				progress->statusText = "导入完成";
+				if (!rebakedLibrary)
+				{
+					progress->statusText = "导入完成";
+					progress->committedDirectory = dir;
+				}
 			}
-			(void)dir;
 			return 1;
 		}
 

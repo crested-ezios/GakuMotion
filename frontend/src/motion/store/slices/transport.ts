@@ -1,13 +1,22 @@
 import { setCameraControlMode } from '../../cameraMode'
-import type { ClockRunMode, ClockSource } from '../../protocol'
+import { t } from '../../i18n'
+import type { ClockSelectionMode, ClockSource } from '../../protocol'
 import { parseTransportFrame, parseTransportTime } from '../../time'
 import type { SliceBundle, StoreContext } from '../context'
 import { normalizeAudioEffectState, normalizeClockState } from '../normalizersCore'
 import type { LibraryFilter, LibrarySort, MotionPage } from '../types'
 
+const SCRUB_CONFIRM_TIMEOUT_MS = 2000
+
 export function createTransportSlice(ctx: StoreContext): SliceBundle<ReturnType<typeof buildActions>> {
   let volumeTimer: ReturnType<typeof setTimeout> | null = null
   let pendingVolume: number | null = null
+  let scrubTimer: ReturnType<typeof setTimeout> | null = null
+
+  const clearScrubTimer = () => {
+    if (scrubTimer !== null) clearTimeout(scrubTimer)
+    scrubTimer = null
+  }
 
   const flushVolume = () => {
     if (pendingVolume === null) return
@@ -48,6 +57,8 @@ export function createTransportSlice(ctx: StoreContext): SliceBundle<ReturnType<
 
       setPrecisionPanelPinned: (precisionPanelPinned: boolean): void => ctx.set({ precisionPanelPinned }),
 
+      setPrecisionJumpOpen: (precisionJumpOpen: boolean): void => ctx.set({ precisionJumpOpen }),
+
       setImportDialogOpen: (open: boolean): void => ctx.set({ importDialogOpen: open }),
 
       clearActionError: (): void => ctx.set({ actionError: null }),
@@ -56,7 +67,7 @@ export function createTransportSlice(ctx: StoreContext): SliceBundle<ReturnType<
       play: async (): Promise<void> => {
         try {
           const state = ctx.getState().player.state
-          if (state === 'paused' || state === 'preview') {
+          if (state === 'paused') {
             await ctx.client().request('player.resume')
           } else {
             await ctx.client().request('player.play')
@@ -104,6 +115,7 @@ export function createTransportSlice(ctx: StoreContext): SliceBundle<ReturnType<
       },
 
       scrubStart: (seconds: number): void => {
+        clearScrubTimer()
         const state = ctx.getState()
         ctx.set({
           scrub: { active: true, value: seconds },
@@ -127,22 +139,49 @@ export function createTransportSlice(ctx: StoreContext): SliceBundle<ReturnType<
       scrubCommit: (seconds: number): void => {
         const state = ctx.getState()
         if (!state.scrub.active) return
+        let scrub: typeof state.scrub = { active: false, value: seconds, pending: true }
+        const release = () => {
+          if (ctx.getState().scrub !== scrub) return false
+          ctx.set({ scrub: { active: false, value: 0 } })
+          return true
+        }
         ctx.set({
-          scrub: { active: false, value: seconds },
+          scrub,
           probeScrubEnd: state.probeScrubEnd + 1,
           probeLastScrubValue: seconds,
         })
-        void ctx.client().request('player.scrubEnd', { seconds }).catch((error) => ctx.reportActionError(error))
+        // The request only queues the seek. Keep the thumb until native applies it.
+        scrubTimer = setTimeout(() => {
+          scrubTimer = null
+          release()
+        }, SCRUB_CONFIRM_TIMEOUT_MS)
+        void ctx.client().request('player.scrubEnd', { seconds }).then((result) => {
+          const commitId = result?.commitId
+          const current = ctx.getState()
+          if (commitId === undefined || current.scrub !== scrub) return
+          if (current.player.lastAppliedScrubCommitId === commitId) {
+            if (release()) clearScrubTimer()
+          } else {
+            scrub = { ...scrub, commitId }
+            ctx.set({ scrub })
+          }
+        }, (error) => {
+          if (release()) {
+            clearScrubTimer()
+            ctx.reportActionError(error)
+          }
+        })
       },
 
       seekTime: async (input: string): Promise<void> => {
+        const lang = ctx.getState().language
         const seconds = parseTransportTime(input)
         if (seconds === null) {
-          ctx.set({ navigationError: '时间格式无效：请输入非负秒数或 mm:ss.mmm。' })
+          ctx.set({ navigationError: t(lang, 'err.seekTimeFormat') })
           return
         }
         if (seconds > ctx.getState().player.duration) {
-          ctx.set({ navigationError: '时间超出演出时长；可用动作帧输入检查末采样。' })
+          ctx.set({ navigationError: t(lang, 'err.seekTimeRange') })
           return
         }
         try {
@@ -166,14 +205,15 @@ export function createTransportSlice(ctx: StoreContext): SliceBundle<ReturnType<
       },
 
       seekFrame: async (input: string): Promise<void> => {
+        const lang = ctx.getState().language
         const frame = parseTransportFrame(input)
         if (frame === null) {
-          ctx.set({ navigationError: '帧号格式无效：请输入从 0 开始的非负整数。' })
+          ctx.set({ navigationError: t(lang, 'err.seekFrameFormat') })
           return
         }
         const { totalFrames } = ctx.getState().player
         if (totalFrames <= 0 || frame >= totalFrames) {
-          ctx.set({ navigationError: '帧号超出范围；末帧为总采样帧数减 1。' })
+          ctx.set({ navigationError: t(lang, 'err.seekFrameRange') })
           return
         }
         try {
@@ -254,7 +294,7 @@ export function createTransportSlice(ctx: StoreContext): SliceBundle<ReturnType<
         }
       },
 
-      setClockRunMode: async (runMode: ClockRunMode): Promise<void> => {
+      setClockRunMode: async (runMode: ClockSelectionMode): Promise<void> => {
         try {
           const next = await ctx.client().request('clock.setRunMode', { runMode })
           ctx.set({ clock: normalizeClockState(next), actionError: null })
@@ -264,6 +304,7 @@ export function createTransportSlice(ctx: StoreContext): SliceBundle<ReturnType<
       },
 
       configureClock: async (patch: {
+        auto?: boolean
         source?: ClockSource
         fpsNumerator?: number
         fpsDenominator?: number
@@ -290,6 +331,7 @@ export function createTransportSlice(ctx: StoreContext): SliceBundle<ReturnType<
   return {
     actions,
     reset: () => {
+      clearScrubTimer()
       if (volumeTimer) clearTimeout(volumeTimer)
       volumeTimer = null
       pendingVolume = null

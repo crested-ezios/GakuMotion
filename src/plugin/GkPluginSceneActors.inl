@@ -116,45 +116,109 @@ static bool RefreshSceneActors(GakuMotion::Core& core, bool force = false, void*
 	if (!StageLoader::findAll || !StageLoader::componentGo || !StageLoader::goScene || !StageLoader::instanceId ||
 		!StageLoader::arrayLength || !StageLoader::newHandle || !StageLoader::freeHandle ||
 		(!StageLoader::actorTypes[0] && !StageLoader::actorTypes[1])) return unavailable();
-	std::vector<GakuMotion::SceneActorObservation> observations;
-	for (void* actorType : StageLoader::actorTypes)
+	auto readSceneActors = [](std::vector<GakuMotion::SceneActorObservation>& out, bool includeInactive) -> bool
 	{
-		if (!actorType) continue;
-		bool includeInactive = false;
-		void* args[]{actorType, &includeInactive};
-		void* array = StageLoader::Invoke(StageLoader::findAll, nullptr, args);
-		if (!array) return unavailable();
-		StageLoader::Handle pin = StageLoader::newHandle(array, false);
-		if (!pin) return unavailable();
-		struct Release { StageLoader::Handle value; ~Release() { StageLoader::freeHandle(value); } } release{pin};
-		const uintptr_t count = StageLoader::arrayLength(array);
-		if (count > 4096) return unavailable();
-		void** items = reinterpret_cast<void**>(static_cast<char*>(array) + 32);
-		for (uintptr_t i = 0; i < count; ++i)
+		out.clear();
+		for (void* actorType : StageLoader::actorTypes)
 		{
-			void* actor = items[i];
-			if (!actor || std::any_of(observations.begin(), observations.end(), [&](const auto& item) { return item.actor == actor; })) continue;
-			void* go = StageLoader::Invoke(StageLoader::componentGo, actor);
-			if (!go || StageLoader::SceneOfFreshGo(go) != g_sceneOwner.sceneHandle) continue;
-			const int id = StageLoader::ReadInt(StageLoader::instanceId, actor);
-			if (!id) continue;
-			// Prefer the loaded face identity, including a replacement's actual face.
-			void* face = HelperGetFaceModel(actor);
-			std::string faceName = face ? HelperGetFaceModelName(face) : "";
-			const auto identity = GakuMotion::facial_fit::ResolveIdentity(faceName);
-			std::string character = identity.character;
-			if (character.empty()) character = GakuMotion::DetectIdolCharacterCode(faceName);
-			const auto actorName = HelperGetActorName(actor);
-			const auto presetName = GakuMotion::GakuActorsPresetName(actorName);
-			if (character.empty()) character = GakuMotion::DetectIdolCharacterCode(
-				presetName.empty() ? actorName : actorName.substr(0, actorName.find(" | GakuActors[")));
-			if (!character.empty()) g_portraitCache.EnqueueIfUncached(character);
-			observations.push_back({actor, id, std::move(character), identity.displayName,
-				GakuMotion::facial_fit::StripCloneSuffix(std::move(faceName)), presetName});
+			if (!actorType) continue;
+			bool inc = includeInactive;
+			void* args[]{actorType, &inc};
+			void* array = StageLoader::Invoke(StageLoader::findAll, nullptr, args);
+			if (!array) return false;
+			StageLoader::Handle pin = StageLoader::newHandle(array, false);
+			if (!pin) return false;
+			struct Release { StageLoader::Handle value; ~Release() { StageLoader::freeHandle(value); } } release{pin};
+			const uintptr_t count = StageLoader::arrayLength(array);
+			if (count > 4096) return false;
+			void** items = reinterpret_cast<void**>(static_cast<char*>(array) + 32);
+			for (uintptr_t i = 0; i < count; ++i)
+			{
+				void* actor = items[i];
+				if (!actor || std::any_of(out.begin(), out.end(), [&](const auto& item) { return item.actor == actor; })) continue;
+				void* go = StageLoader::Invoke(StageLoader::componentGo, actor);
+				if (!go || StageLoader::SceneOfFreshGo(go) != g_sceneOwner.sceneHandle) continue;
+				const int id = StageLoader::ReadInt(StageLoader::instanceId, actor);
+				if (!id) continue;
+				// Prefer the loaded face identity, including a replacement's actual face.
+				void* face = HelperGetFaceModel(actor);
+				std::string faceName = face ? HelperGetFaceModelName(face) : "";
+				const auto identity = GakuMotion::facial_fit::ResolveIdentity(faceName);
+				std::string character = identity.character;
+				if (character.empty()) character = GakuMotion::DetectIdolCharacterCode(faceName);
+				const auto actorName = HelperGetActorName(actor);
+				const auto presetName = GakuMotion::GakuActorsPresetName(actorName);
+				if (character.empty()) character = GakuMotion::DetectIdolCharacterCode(
+					presetName.empty() ? actorName : actorName.substr(0, actorName.find(" | GakuActors[")));
+				if (!includeInactive && !character.empty()) g_portraitCache.EnqueueIfUncached(character);
+				out.push_back({actor, id, std::move(character), identity.displayName,
+					GakuMotion::facial_fit::StripCloneSuffix(std::move(faceName)), presetName});
+			}
+		}
+		return true;
+	};
+	std::vector<GakuMotion::SceneActorObservation> observations;
+	if (!readSceneActors(observations, false)) return unavailable();
+
+	auto observedActor = [](const std::vector<GakuMotion::SceneActorObservation>& list,
+	                        const GakuMotion::SceneActorObservation& target)
+	{
+		return std::any_of(list.begin(), list.end(), [&](const auto& item)
+		{
+			return item.actor == target.actor && item.instanceId == target.instanceId;
+		});
+	};
+	const auto oldEntries = core.sceneActorRegistry.Entries();
+	const bool hadActors = !oldEntries.empty();
+	const auto oldEpoch = core.sceneActorRegistry.Epoch();
+	const bool previousActorMissing = hadActors && std::any_of(oldEntries.begin(), oldEntries.end(),
+		[&](const auto& entry) { return !observedActor(observations, entry); });
+	const bool anyPreviousSurvived = hadActors && std::any_of(oldEntries.begin(), oldEntries.end(),
+		[&](const auto& entry) { return observedActor(observations, entry); });
+	const bool isPhotography = g_sceneOwner.AllowedContext() == GakuMotion::injection::Context::Photography;
+
+	if (isPhotography && previousActorMissing)
+	{
+		// Actors may be temporarily deactivated before Unity destroys them or
+		// while models rebuild. Re-check the full inactive census before retiring.
+		std::vector<GakuMotion::SceneActorObservation> loaded;
+		if (!readSceneActors(loaded, true) ||
+			!std::all_of(observations.begin(), observations.end(),
+				[&](const auto& item) { return observedActor(loaded, item); }) ||
+			std::any_of(oldEntries.begin(), oldEntries.end(),
+				[&](const auto& entry) { return !observedActor(observations, entry) && observedActor(loaded, entry); }))
+		{
+			return true;
+		}
+		// Departure is confirmed: release departed physics contexts BEFORE
+		// PublishSceneActors discards tracks/slots. Fail closed if unconfirmed.
+		bool departedRemoved = false;
+		for (const auto& entry : oldEntries)
+		{
+			if (observedActor(observations, entry)) continue;
+#ifdef GKMOTION_ENABLE_SLEEVE_VOLUME_TRIAL
+			if (!SleeveVolumeTrial::Release(entry.token)) return false;
+#endif
+			if (!ReleaseActorSecondaryPhysics(core, entry.actor, entry.token, /*departed=*/true))
+			{
+				core.ensembleRestoreUnconfirmed = true;
+				core.formation.notice = "离场角色的物理绑定未能释放；已暂停动作注入";
+				core.player.Pause();
+				NotifyHostMotionPlaying(false);
+				g_motionSceneAllowed = false;
+				return false;
+			}
+			HelperEraseActorAnimatorCache(entry.actor);
+			departedRemoved = true;
+		}
+		if (departedRemoved)
+		{
+			core.formation.notice = "已解除离场角色绑定";
+			if (g_hostContext.logInfo)
+				g_hostContext.logInfo("[GakuMotion][PhotographyRoster] released departed physics & bindings; surviving actors preserved");
 		}
 	}
-	const bool hadActors = !core.sceneActorRegistry.Entries().empty();
-	const auto oldEpoch = core.sceneActorRegistry.Epoch();
+
 	if (core.PublishSceneActors(observations))
 	{
 		ClearSecondaryPhysics(true);
@@ -166,8 +230,11 @@ static bool RefreshSceneActors(GakuMotion::Core& core, bool force = false, void*
 	{
 		void* current = observations.empty() ? nullptr : observations.front().actor;
 		if (current) StageLoader::BindContext(g_sceneOwner.sceneHandle, current);
-		if (!core.stageManager.OnActorSetChanged(current))
-			ProtectedCaptureFault("stage restoration failed during actor replacement");
+		if (!(isPhotography && anyPreviousSurvived))
+		{
+			if (!core.stageManager.OnActorSetChanged(current))
+				ProtectedCaptureFault("stage restoration failed during actor replacement");
+		}
 	}
 	return true;
 }

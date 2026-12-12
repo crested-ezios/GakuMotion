@@ -25,7 +25,7 @@ export const PLAY_MODES = ['播放一次', '单曲循环', '列表循环', '随�
 export const PLAYBACK_SPEEDS = [0.1, 0.2, 0.5, 0.8, 1.0, 1.2, 1.5, 2.0, 3.0] as const
 export const CAMERA_MODES = ['游戏', 'VMD', '跟随', '注视'] as const
 export const CAMERA_QUICK_MODES = ['镜头: 游戏', '镜头: VMD', '镜头: 跟随', '镜头: 注视'] as const
-export const PHYSICS_BACKENDS = ['关闭', '内建物理', '原生物理（默认，实验性）'] as const
+export const PHYSICS_BACKENDS = ['关闭', '内建物理', '原生物理'] as const
 export const CAMERA_FOLLOW_TARGETS = ['髋部', '胸部', '头部'] as const
 export const STUDIO_FOCUS_MODES = ['原生对焦', '跟踪双眼', '跟踪头部', '固定距离'] as const
 export const STUDIO_FOCUS_DISTANCE_MIN = 0.1
@@ -114,9 +114,10 @@ export const DEFAULT_STAGE_FORMATION: StageFormation = {
 }
 
 export const DEFAULT_CLOCK_STATE: ClockState = {
+  autoMode: true,
   runMode: 'realtime',
   configuredSource: 'audio',
-  effectiveSource: 'audio',
+  effectiveSource: 'engine_delta',
   fpsNumerator: 60,
   fpsDenominator: 1,
   waitingForRenderComplete: false,
@@ -227,15 +228,15 @@ export function vmdBadgeText(probe: VmdProbe): string {
 // Developer-only photography stage replacement (GuiStageLoadReplacement.hpp).
 export const STAGE_REPLACEMENT_OPTIONS: Array<{ key: string; label: string }> = [
   { key: '', label: '原生摄影背景' },
-  { key: 'env_3d_live_all001-00-00-noon', label: '通用 Live 舞台（灯光未完成）' },
-  { key: 'env_3d_prod_hifstage-00-00-noon', label: '初星舞台（灯光未完成）' },
-  { key: 'env_3d_live_courtyard-00-00-noon', label: '中庭舞台（日中）' },
+  { key: 'env_3d_live_all001-00-00-noon', label: '通用 Live 舞台' },
+  { key: 'env_3d_prod_hifstage-00-00-noon', label: '初星舞台' },
+  { key: 'env_3d_live_courtyard-00-00-noon', label: '中庭舞台' },
 ]
 
 export const GAZE_MODES = [
-  'Auto（VR 时自动避让 VRify）',
-  'ForceOff（保留纯 VMD 头动）',
-  'DesktopOn（强制桌面追焦）',
+  '自动避让 VR',
+  '强制关闭',
+  '桌面追焦',
 ] as const
 
 export const DEFAULT_GAZE_SETTINGS: GazeSettings = {
@@ -253,6 +254,10 @@ export const DEFAULT_EXPERIMENT_SETTINGS: ExperimentSettings = {
   waistSupport: true,
   beforeQuartz: true,
   muteNativeSoundEffects: true,
+  sleeveCorrection: true,
+  soleIkEnabled: false,
+  soleIkHorizontal: true,
+  soleIkVertical: false,
 }
 
 export function defaultSoleSettings(): SoleSettings {

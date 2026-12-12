@@ -1,3 +1,4 @@
+import { t } from '../../i18n'
 import { BridgeError, type LibraryEntry, type LibraryState } from '../../protocol'
 import type { SliceBundle, StoreContext } from '../context'
 
@@ -131,7 +132,7 @@ export function createLibrarySlice(
           ctx.set({ selectedLibraryKey: key, actionError: null })
         } catch (error) {
           if (error instanceof BridgeError && error.code === 'stale_revision') {
-            ctx.set({ actionError: '曲库已变化，请刷新后重试。' })
+            ctx.set({ actionError: t(ctx.getState().language, 'err.staleLibrary') })
           } else {
             ctx.reportActionError(error)
           }

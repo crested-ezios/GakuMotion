@@ -32,6 +32,7 @@ namespace GakuMotion
 		const int prevRest = useRestRotations;
 		const int prevOverrides = overridesEnabled;
 		const int prevAuxMode = auxMode;
+		const bool prevForearmHContinuity = forearmHContinuity;
 		const std::string prevGlobalFile = overrideGlobalFile;
 		const std::string prevMotionFile = overrideMotionFile;
 		const float prevPlaybackSpeed = playbackSpeedMultiplier;
@@ -308,9 +309,12 @@ namespace GakuMotion
 		//   1/silence  = 硬锁初始绑定局部姿态（绝对静默）
 		//   2/identity = 局部旋转强制归零
 		//   3/replay   = 直灌官方录制真值（读 <曲目>/aux_replay.json）
+		forearmHContinuity = true;
 		if (const jsonlite::Value* v = root.Find("aux"))
 		{
 			if (const jsonlite::Value* m = v->Find("mode")) auxMode = ParseAuxMode(m);
+			if (const auto* continuity = v->Find("forearm_h_continuity"); continuity && continuity->IsBool())
+				forearmHContinuity = continuity->AsBool(true);
 		}
 		if (const jsonlite::Value* v = root.Find("aux_mode")) auxMode = ParseAuxMode(v);
 
@@ -444,6 +448,7 @@ namespace GakuMotion
 		AppendChange(log, "secondary_physics.sleeve_muscle_diagnostics", prevSleeveDiagnostics, sleeveMuscleDiagnostics);
 		AppendChange(log, "use_rest_rotations", prevRest, useRestRotations);
 		AppendChange(log, "aux.mode", prevAuxMode, auxMode);
+		AppendChange(log, "aux.forearm_h_continuity", prevForearmHContinuity, forearmHContinuity);
 		AppendChange(log, "overrides.enabled", prevOverrides, overridesEnabled);
 		AppendChange(log, "overrides.global_file", prevGlobalFile, overrideGlobalFile);
 		AppendChange(log, "overrides.motion_file", prevMotionFile, overrideMotionFile);

@@ -6,7 +6,7 @@ import type {
   AudioProbeInfo,
   CameraSettings,
   CameraState,
-  ClockRunMode,
+  ClockSelectionMode,
   ClockSource,
   ClockState,
   FacialState,
@@ -24,6 +24,7 @@ import type {
   StageFormation,
   StageSettings,
   StageState,
+  UiLanguage,
   Vector3,
 } from './coreTypes'
 import type {
@@ -62,7 +63,7 @@ export interface MotionMethods {
   'player.stepFrame': { params: { delta: number }; result: Record<string, never> }
   'player.scrubBegin': { params: { seconds: number }; result: Record<string, never> }
   'player.scrubUpdate': { params: { seconds: number }; result: Record<string, never> }
-  'player.scrubEnd': { params: { seconds: number }; result: Record<string, never> }
+  'player.scrubEnd': { params: { seconds: number }; result: { commitId?: number } }
   'player.setSpeed': { params: { speed: number }; result: Record<string, never> }
   'player.setVolume': { params: { volume: number }; result: Record<string, never> }
   'player.saveVolume': { params: void; result: Record<string, never> }
@@ -100,6 +101,7 @@ export interface MotionMethods {
     result: { state: 'pending' | 'accepted' | 'cancelled' | 'failed'; paths: string[]; notice: string }
   }
   'library.import': { params: { request: ImportRequest }; result: { started: boolean } }
+  'library.rebakeAll': { params: Record<string, never>; result: { started: boolean } }
   'library.probeFiles': {
     params: { paths: string[] }
     result: { classification: ImportClassification; probes: VmdProbe[] }
@@ -117,8 +119,8 @@ export interface MotionMethods {
   'library.readImagePreview': { params: { path: string }; result: { dataUri: string } }
   'screenshot.capabilities': { params: void; result: ScreenshotCapabilities }
   'screenshot.capture': { params: void; result: { dataUri: string; width: number; height: number } }
-  'clock.setRunMode': { params: { runMode: ClockRunMode }; result: ClockState }
-  'clock.configure': { params: { source?: ClockSource; fpsNumerator?: number; fpsDenominator?: number }; result: ClockState }
+  'clock.setRunMode': { params: { runMode: ClockSelectionMode }; result: ClockState }
+  'clock.configure': { params: { auto?: boolean; source?: ClockSource; fpsNumerator?: number; fpsDenominator?: number }; result: ClockState }
   'audioEffect.set': { params: { presetId: string }; result: AudioEffectState }
   'drop.setTarget': { params: { enabled: boolean }; result: Record<string, never> }
   'drop.poll': { params: void; result: { files: string[] } }
@@ -178,6 +180,7 @@ export interface MotionEvents {
   'settings.changed': { physicsBackend: number }
   'import.progress': ImportProgress
   'appearance.changed': MotionAppearance
+  'language.changed': { language: UiLanguage }
   'bridge.closed': { reason: string }
   'bone.changed': BoneState
   'gaze.changed': GazeState

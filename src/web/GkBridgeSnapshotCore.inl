@@ -71,7 +71,8 @@ namespace GakuMotion::webpanel
 			",\"fps\":" + JNum(player.clip.fps) +
 			",\"speed\":" + JNum(player.playbackSpeedMultiplier) +
 			",\"volume\":" + JNum(player.musicVolume) +
-			",\"playMode\":" + JNum(playMode) + "}";
+			",\"playMode\":" + JNum(playMode) +
+			",\"lastAppliedScrubCommitId\":" + std::to_string(core_.lastAppliedScrubCommitId) + "}";
 	}
 
 	inline std::string Bridge::PermissionJsonLocked() const

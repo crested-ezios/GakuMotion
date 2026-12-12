@@ -3,11 +3,13 @@
 // GuiLibraryPage.hpp, GuiOverlayCommon.hpp). Shared by the store, the dev mock
 // and the tests; the native service re-validates independently.
 
+import { getUiLanguage, t } from './i18n'
 import {
   isSlotPlaceholder,
   type ImportClassification,
   type SoleSettings,
   type StudioSettings,
+  type UiLanguage,
   type VmdProbe,
 } from './protocol'
 
@@ -15,11 +17,11 @@ function finiteInRange(value: number, low: number, high: number): boolean {
   return Number.isFinite(value) && value >= low && value <= high
 }
 
-export function validateStudio(settings: StudioSettings): string | null {
+export function validateStudio(settings: StudioSettings, lang: UiLanguage = getUiLanguage()): string | null {
   const lighting = settings.lighting
   for (const color of [lighting.keyColor, lighting.fillColor, lighting.rimColor, lighting.decalTint]) {
     for (const value of color) {
-      if (!finiteInRange(value, 0, 1)) return 'Invalid studio setting: RGB must be finite and in [0,1]'
+      if (!finiteInRange(value, 0, 1)) return t(lang, 'val.studio.rgb')
     }
   }
   if (
@@ -30,13 +32,13 @@ export function validateStudio(settings: StudioSettings): string | null {
     !finiteInRange(lighting.rimPower, 0, 8) ||
     !finiteInRange(lighting.decalIntensityScale, 0, 10)
   ) {
-    return 'Invalid studio setting: intensity out of range'
+    return t(lang, 'val.studio.intensity')
   }
   for (const yaw of [lighting.keyYaw, lighting.fillYaw, lighting.rimYaw]) {
-    if (!finiteInRange(yaw, -180, 180)) return 'Invalid studio setting: light yaw'
+    if (!finiteInRange(yaw, -180, 180)) return t(lang, 'val.studio.yaw')
   }
   for (const pitch of [lighting.keyPitch, lighting.fillPitch, lighting.rimPitch]) {
-    if (!finiteInRange(pitch, -90, 90)) return 'Invalid studio setting: light pitch'
+    if (!finiteInRange(pitch, -90, 90)) return t(lang, 'val.studio.pitch')
   }
   const video = settings.video
   if (
@@ -45,7 +47,7 @@ export function validateStudio(settings: StudioSettings): string | null {
     !finiteInRange(video.offsetX, -50, 50) ||
     !finiteInRange(video.offsetY, -50, 50)
   ) {
-    return 'Invalid studio setting: video placement out of range'
+    return t(lang, 'val.studio.videoRange')
   }
   if (
     video.path.length > 32767 ||
@@ -54,11 +56,11 @@ export function validateStudio(settings: StudioSettings): string | null {
     video.path.startsWith('\\\\') ||
     video.path.startsWith('//')
   ) {
-    return 'Video input must be a local file path'
+    return t(lang, 'val.studio.videoLocal')
   }
-  if (video.enabled && video.path === '') return 'Choose a local video file before enabling video'
+  if (video.enabled && video.path === '') return t(lang, 'val.studio.videoRequired')
   if (video.path !== '' && !isAbsoluteLocalPath(video.path)) {
-    return 'Video input must use an absolute local file path'
+    return t(lang, 'val.studio.videoAbsolute')
   }
   return null
 }
@@ -73,7 +75,7 @@ function dot(a: { x: number; y: number; z: number }, b: { x: number; y: number; 
 
 // Frontend-checkable part of SoleMeasurementSettings::IsValid. The boot-proxy
 // profile geometry lives in native code; native re-validates the full contract.
-export function validateSole(settings: SoleSettings): string | null {
+export function validateSole(settings: SoleSettings, lang: UiLanguage = getUiLanguage()): string | null {
   const normal = settings.planeNormal
   const norm = dot(normal, normal)
   if (
@@ -83,25 +85,25 @@ export function validateSole(settings: SoleSettings): string | null {
     Math.abs(norm - 1) > 0.001 ||
     normal.y < 0.1
   ) {
-    return '平面法线必须是单位向量且 Y 分量不小于 0.1'
+    return t(lang, 'val.sole.normal')
   }
   if (!Number.isFinite(settings.planeOffsetM) || Math.abs(settings.planeOffsetM) > 10000) {
-    return '平面距离超出范围（±10000 m）'
+    return t(lang, 'val.sole.offset')
   }
   if (!Number.isFinite(settings.displayBandM) || settings.displayBandM < 0 || settings.displayBandM > 0.05) {
-    return '显示容差必须在 0–0.05 m 之间'
+    return t(lang, 'val.sole.band')
   }
   for (const foot of settings.points) {
     for (const point of foot) {
       if (!Number.isFinite(point.x) || !Number.isFinite(point.y) || !Number.isFinite(point.z) || dot(point, point) > 0.25) {
-        return '手工代理点必须是有限值且距 ankle 不超过 0.5 m'
+        return t(lang, 'val.sole.point')
       }
     }
     if (settings.shoeCalibrated && !settings.useBootProxy) {
       const heelFore = Math.hypot(foot[0].x - foot[1].x, foot[0].y - foot[1].y, foot[0].z - foot[1].z)
       const foreToe = Math.hypot(foot[1].x - foot[2].x, foot[1].y - foot[2].y, foot[1].z - foot[2].z)
       if (heelFore * heelFore < 1e-6 || foreToe * foreToe < 1e-6) {
-        return '已核对的六个鞋底点不能重合'
+        return t(lang, 'val.sole.coincident')
       }
     }
   }
@@ -142,9 +144,10 @@ export function validateImportForm(
   probeOf: (path: string) => VmdProbe | null,
   importBusy: boolean,
   editTargetMissing: boolean,
+  lang: UiLanguage = getUiLanguage(),
 ): string | null {
-  if (importBusy) return '正在导入，请等待完成后保存'
-  if (picks.isEditMode && editTargetMissing) return '原曲目已不在曲库中；表单已保留，请刷新后重试'
+  if (importBusy) return t(lang, 'val.import.busy')
+  if (picks.isEditMode && editTargetMissing) return t(lang, 'val.import.missingTarget')
 
   const positions = picks.positions && picks.positions.length > 0
     ? picks.positions
@@ -153,34 +156,34 @@ export function validateImportForm(
   for (const pos of positions) {
     const requireMotion = !picks.isEditMode || !pos.preserveExisting
     if (requireMotion) {
-      if (isSlotPlaceholder(pos.motion)) return '请选择有效的身体动作 (.vmd) 文件'
+      if (isSlotPlaceholder(pos.motion)) return t(lang, 'val.import.needMotion')
       const probe = probeOf(pos.motion)
       if (!probe || !canUseAsMotion(probe)) {
-        return '所选动作文件不包含身体骨骼动作关键帧（不能用纯镜头或纯表情文件作为动作）'
+        return t(lang, 'val.import.invalidMotion')
       }
     } else if (!isSlotPlaceholder(pos.motion)) {
       const probe = probeOf(pos.motion)
-      if (!probe || !canUseAsMotion(probe)) return '所选动作文件不包含身体骨骼动作关键帧'
+      if (!probe || !canUseAsMotion(probe)) return t(lang, 'val.import.invalidMotion')
     }
 
     if (!isSlotPlaceholder(pos.facial)) {
       const probe = probeOf(pos.facial)
-      if (!probe || !canUseAsFacial(probe)) return '所选表情文件不包含表情或眼神关键帧'
+      if (!probe || !canUseAsFacial(probe)) return t(lang, 'val.import.invalidFacial')
     }
   }
   if (!isSlotPlaceholder(picks.camera)) {
     const probe = probeOf(picks.camera)
-    if (!probe || !canUseAsCamera(probe)) return '所选镜头文件不包含镜头关键帧'
+    if (!probe || !canUseAsCamera(probe)) return t(lang, 'val.import.invalidCamera')
   }
   if (!isSlotPlaceholder(picks.audio)) {
     if (/^[a-zA-Z]+:\/\//.test(picks.audio) || picks.audio.startsWith('\\\\') || picks.audio.startsWith('//')) {
-      return '不支持网络或流媒体路径，请选择本地音频文件'
+      return t(lang, 'val.import.networkAudio')
     }
     if (!isSupportedAudioExtension(picks.audio)) {
-      return '音频轨道仅支持 .wav/.mp3/.flac/.ogg/.m4a/.aac/.opus 本地文件'
+      return t(lang, 'val.import.audioExt')
     }
   }
-  if (picks.title.trim() === '') return '请输入有效的演出曲目名称'
+  if (picks.title.trim() === '') return t(lang, 'val.import.needTitle')
   return null
 }
 
@@ -263,7 +266,11 @@ export function isSupportedImageExtension(path: string): boolean {
 
 // ClassifyImportFiles port: probes are supplied by the caller (native probe or
 // the dev mock). Accepts all supported local audio formats.
-export function classifyImportFiles(paths: string[], probes: VmdProbe[]): ImportClassification {
+export function classifyImportFiles(
+  paths: string[],
+  probes: VmdProbe[],
+  lang: UiLanguage = getUiLanguage(),
+): ImportClassification {
   const result: ImportClassification = {
     suggestedTitle: '',
     motionCandidate: '',
@@ -335,7 +342,7 @@ export function classifyImportFiles(paths: string[], probes: VmdProbe[]): Import
 
   const titleSource =
     result.motionCandidate !== '' ? result.motionCandidate : result.audioCandidate !== '' ? result.audioCandidate : paths[0] ?? ''
-  result.suggestedTitle = titleSource !== '' ? cleanTitleSuffix(fileStem(titleSource)) : '新演出条目'
+  result.suggestedTitle = titleSource !== '' ? cleanTitleSuffix(fileStem(titleSource)) : t(lang, 'val.import.suggestedTitle')
   return result
 }
 

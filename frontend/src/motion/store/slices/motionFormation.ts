@@ -1,4 +1,5 @@
 import { cameraControlModeIndex } from '../../cameraMode'
+import { t } from '../../i18n'
 import {
   BridgeError,
   DEFAULT_FACIAL_WEIGHTS,
@@ -57,7 +58,7 @@ export function createMotionFormationSlice(ctx: StoreContext): SliceBundle<Retur
           ctx.set({ actionError: null })
         } catch (error) {
           if (error instanceof BridgeError && error.code === 'stale_token') {
-            ctx.set({ actionError: '角色名单已变化，请重新选择。' })
+            ctx.set({ actionError: t(ctx.getState().language, 'err.staleActor') })
           } else {
             ctx.reportActionError(error)
           }

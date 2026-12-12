@@ -288,6 +288,8 @@ static void TestCameraCoreWorkflow(const std::string& repoRoot)
 		static float mockFarClip = 50.0f;
 		static bool mockOcclusion = true;
 		static bool mockFailRestore = false;
+		static unsigned farClipWrites = 0;
+		static unsigned occlusionWrites = 0;
 		mockFarClip = 50.0f;
 		mockOcclusion = true;
 		mockFailRestore = false;
@@ -296,6 +298,7 @@ static void TestCameraCoreWorkflow(const std::string& repoRoot)
 		sm.api.fnCameraGetMain = []() -> void* { return reinterpret_cast<void*>(0xCAFE); };
 		sm.api.fnCameraGetFarClip = [](void*) -> float { return mockFarClip; };
 		sm.api.fnCameraSetFarClip = [](void*, float v) -> bool {
+			++farClipWrites;
 			if (mockFailRestore) return false;
 			mockFarClip = v;
 			return true;
@@ -305,6 +308,7 @@ static void TestCameraCoreWorkflow(const std::string& repoRoot)
 			return true;
 		};
 		sm.api.fnCameraSetOcclusion = [](void*, bool v) -> bool {
+			++occlusionWrites;
 			if (mockFailRestore) return false;
 			mockOcclusion = v;
 			return true;
@@ -332,5 +336,194 @@ static void TestCameraCoreWorkflow(const std::string& repoRoot)
 		Check(sm.SetInjectionEnabled(false, fakeCamera) && !sm.HasCustomizations() &&
 		      std::fabs(mockFarClip - 50.0f) < 1e-4f && mockOcclusion,
 		      "subsequent restore succeeds and clears stage camera range lease");
+
+		// Close-range (<25m) camera ownership, hidden background, or mounted stage all disable occlusion culling.
+		const auto idleReq = StageManager::EvaluateCameraRangeRequest(false, false, false, 12.5f);
+		Check(!idleReq.active && idleReq.targetDistance == 0.0f && !idleReq.disableOcclusion,
+		      "idle native stage leaves camera range and occlusion untouched");
+		const auto hiddenBgReq = StageManager::EvaluateCameraRangeRequest(false, true, false, 12.5f);
+		Check(hiddenBgReq.active && hiddenBgReq.targetDistance == 0.0f && hiddenBgReq.disableOcclusion,
+		      "hidden background disables baked occlusion culling even without camera ownership");
+		const auto closeCameraReq = StageManager::EvaluateCameraRangeRequest(false, false, true, 12.5f);
+		Check(closeCameraReq.active && std::fabs(closeCameraReq.targetDistance - 22.5f) < 1e-4f &&
+		      closeCameraReq.disableOcclusion,
+		      "owned VMD/follow camera disables occlusion culling at <25m range");
+		const auto mountedReq = StageManager::EvaluateCameraRangeRequest(true, false, false, 12.5f);
+		Check(mountedReq.active && std::fabs(mountedReq.targetDistance - 142.5f) < 1e-4f &&
+		      mountedReq.disableOcclusion,
+		      "mounted custom stage keeps 120m range offset and disables occlusion culling");
+
+		// Toggling disableOcclusion off while active restores occlusion cleanly.
+		sm.SyncCameraRange(fakeCamera, true, 125.0f, true);
+		Check(!mockOcclusion && sm.HasCustomizations(), "active disableOcclusion turns off mockOcclusion");
+		sm.SyncCameraRange(fakeCamera, true, 30.0f, false);
+		Check(mockOcclusion && sm.HasCustomizations(), "toggling disableOcclusion false restores occlusion while farClip lease remains");
+		Check(sm.SetInjectionEnabled(false, fakeCamera) && !sm.HasCustomizations(), "final restore clears farClip lease");
+
+		BeginTest("external stage background ownership handoff");
+		auto desired = sm.settings;
+		desired.hideBackground = true;
+		desired.greenScreenActive = true;
+		desired.overrideCameraClear = true;
+		sm.ApplySettings(desired);
+		Check(sm.SetInjectionEnabled(true, fakeCamera), "Motion can apply its own stage before handoff");
+		sm.SyncCameraRange(fakeCamera, true, 125.0f, true);
+		const unsigned farClipBeforeHandoff = farClipWrites;
+		const unsigned occlusionBeforeHandoff = occlusionWrites;
+		Check(sm.SyncExternalBackgroundOwnership(true) && sm.ExternalBackgroundOwned() &&
+		      mockFarClip == 50.0f && mockOcclusion &&
+		      farClipWrites == farClipBeforeHandoff + 1 && occlusionWrites == occlusionBeforeHandoff + 1,
+		      "taking external ownership restores original far clip and occlusion exactly once");
+		Check(sm.settings == desired, "yielding preserves the user's stage settings");
+
+		// Simulate the stage owning the camera while Motion still has active input.
+		mockFarClip = 85.0f;
+		mockOcclusion = false;
+		Check(sm.SyncExternalBackgroundOwnership(true) && !sm.SetInjectionEnabled(true, fakeCamera) &&
+		      sm.SetInjectionEnabled(false, fakeCamera), "repeated ownership checks keep Motion suspended");
+		sm.OnLateUpdate(nullptr, 0.016f, "Photography", fakeCamera);
+		sm.SyncCameraRange(fakeCamera, true, 225.0f, false);
+		Check(mockFarClip == 85.0f && !mockOcclusion &&
+		      farClipWrites == farClipBeforeHandoff + 1 && occlusionWrites == occlusionBeforeHandoff + 1,
+		      "Motion leaves the externally owned camera untouched during playback and repeated ticks");
+		static unsigned nodeWrites = 0;
+		sm.api.fnSetActive = [](void*, bool) { ++nodeWrites; return true; };
+		StageCandidate node{};
+		node.gameObject = reinterpret_cast<void*>(0xD00D);
+		node.name = "Backdrop";
+		node.originalActive = node.currentlyActive = true;
+		sm.candidates = {node};
+		sm.candidatesDiscovered = true;
+		auto manual = desired;
+		manual.customNodeControl = true;
+		sm.ApplySettings(manual);
+		const auto writesBeforeToggle = nodeWrites;
+		sm.ToggleCandidate(0, false);
+		sm.RescanCandidates(nullptr);
+		Check(nodeWrites == writesBeforeToggle && sm.candidatesDiscovered,
+		      "manual toggle and rescan leave the externally owned background untouched");
+		sm.ApplySettings(desired);
+
+		// The external provider restores the native baseline before releasing ownership.
+		mockFarClip = 50.0f;
+		mockOcclusion = true;
+		Check(sm.SyncExternalBackgroundOwnership(false) && !sm.ExternalBackgroundOwned() &&
+		      sm.settings == desired && sm.SetInjectionEnabled(true, fakeCamera),
+		      "handback restores Motion eligibility and retains the original stage configuration");
+		sm.SyncCameraRange(fakeCamera, true, 125.0f, true);
+		Check(mockFarClip == 140.0f && !mockOcclusion,
+		      "Motion starts a new camera range lease after handback");
+
+		mockFailRestore = true;
+		Check(!sm.SyncExternalBackgroundOwnership(true) && !sm.SetInjectionEnabled(true, fakeCamera),
+		      "camera restoration failure declines the handoff and keeps Motion suspended");
+		mockFailRestore = false;
+		Check(sm.SyncExternalBackgroundOwnership(true) && sm.ExternalBackgroundOwned() &&
+		      mockFarClip == 50.0f && mockOcclusion,
+		      "the next handoff acknowledgement retries an incomplete restoration");
+		Check(sm.SyncExternalBackgroundOwnership(false) && sm.SetInjectionEnabled(true, fakeCamera),
+		      "Motion can resume after releasing a retried handoff");
+		sm.SyncCameraRange(fakeCamera, true, 125.0f, true);
+		mockFailRestore = true;
+		Check(!sm.SyncExternalBackgroundOwnership(true), "the new handoff has its own restoration result");
+		mockFailRestore = false;
+		Check(sm.SyncExternalBackgroundOwnership(false) && sm.SetInjectionEnabled(true, fakeCamera) &&
+		      mockFarClip == 50.0f && mockOcclusion,
+		      "handback allows pending camera restoration to finish before Motion applies again");
+
+		StageManager pending;
+		pending.RequestMountStage("env_3d_live_all004-00-noon");
+		Check(pending.BackgroundBusyForHandoff() &&
+		      !pending.SyncExternalBackgroundOwnership(true) && !pending.ExternalBackgroundOwned(),
+		      "a pending Motion stage prevents external ownership from replacing its request");
+	}
+
+	BeginTest("formation VMD camera stays anchored to slot 0 across SwapSlots");
+	{
+		Core formationCore;
+		formationCore.configRoot = repoRoot + "/build/tests/camera-formation-swap";
+		static CameraFrame mockCamFrame{};
+		mockCamFrame = {};
+		mockCamFrame.position = {0.f, 1.5f, -3.5f};
+		mockCamFrame.rotation = Quaternion::Identity();
+		mockCamFrame.fov = 40.f;
+		formationCore.camera.fnGetCamera = [] { return reinterpret_cast<void*>(0x110); };
+		formationCore.camera.fnGetTransform = [](void*) { return reinterpret_cast<void*>(0x120); };
+		formationCore.camera.fnAlive = [](void* object) { return object != nullptr; };
+		formationCore.camera.fnRead = [](void*, void*, CameraFrame& out) { out = mockCamFrame; return true; };
+		formationCore.camera.fnWrite = [](void*, void*, const CameraFrame& frame) { mockCamFrame = frame; };
+
+		struct FakeFormActor {
+			Vector3 worldRootPos{};
+			Vector3 worldHipPos{0.f, 1.f, 0.f};
+		};
+		static std::array<FakeFormActor, 3> formActors;
+		formActors[0].worldRootPos = {10.0f, 0.0f, -10.0f};
+		formActors[1].worldRootPos = {12.0f, 0.0f, -8.0f};
+		formActors[2].worldRootPos = {7.0f, 0.0f, -14.0f};
+		static Core* s_camCore = nullptr;
+		s_camCore = &formationCore;
+		formationCore.player.controller.fnGetComponentTransform = [](void* a) { return a; };
+		formationCore.player.controller.fnGetWorldPosition = [](void* tr, float* out) {
+			const auto* a = static_cast<const FakeFormActor*>(tr);
+			out[0] = a->worldRootPos.x; out[1] = a->worldRootPos.y; out[2] = a->worldRootPos.z;
+		};
+		formationCore.player.controller.fnGetWorldRotation = [](void*, float* out) {
+			out[0] = 0.f; out[1] = 0.f; out[2] = 0.f; out[3] = 1.f;
+		};
+		formationCore.player.controller.fnCanDriveActor = [](void*) { return true; };
+		formationCore.camera.fnActorPose = [](void* a, Vector3& origin, Quaternion& rotation, Vector3& hips) {
+			const auto* fa = static_cast<const FakeFormActor*>(a);
+			auto* trk = s_camCore->PlayerForActor(a);
+			const auto offset = trk ? trk->controller.initialPositionOffset : Vector3{};
+			origin = fa->worldRootPos + offset;
+			rotation = Quaternion::Identity();
+			hips = fa->worldHipPos;
+			return true;
+		};
+
+		CameraTrack vmdCam;
+		CameraFrame key{};
+		key.position = {0.5f, 1.2f, -4.0f};
+		key.rotation = Quaternion::Identity();
+		key.fov = 35.0f;
+		vmdCam.fps = 30.0f;
+		vmdCam.frames = {key, key};
+		formationCore.player.currentMotionDir = "test_swap_anchor";
+		formationCore.camera.InstallTrack("test_swap_anchor", vmdCam);
+		formationCore.camera.settings.enabled = true;
+		formationCore.camera.settings.mode = CameraMode::Track;
+		formationCore.camera.settings.followActor = false;
+
+		formationCore.PublishSceneActors({{&formActors[0], 1}, {&formActors[1], 2}, {&formActors[2], 3}});
+		Check(formationCore.formation.active && formationCore.formationAnchorCaptured,
+		      "formation active and stage anchor captured");
+		Check(formationCore.SetSlotOffset(0, {0.0f, 0.0f, 0.0f}, 0.0f) &&
+		      formationCore.SetSlotOffset(2, {-1.5f, 0.0f, 0.5f}, 0.0f),
+		      "slot offsets configured");
+		formationCore.player.state = PlaybackState::Paused;
+		for (int i = 0; i < 3; ++i)
+			formationCore.OnLateUpdate(&formActors[i], nullptr, nullptr, 0.016f, i == 0, 0.016f, 100);
+		const Vector3 beforeSwapPos = mockCamFrame.position;
+		Check(std::fabs(beforeSwapPos.x - 10.5f) < 1e-4f && std::fabs(beforeSwapPos.z - (-14.0f)) < 1e-4f,
+		      "VMD camera anchors at slot 0 stage position before swap");
+
+		Check(formationCore.SwapSlots(0, 2), "swap slot 0 and slot 2 while paused");
+		for (int i = 0; i < 3; ++i)
+			formationCore.OnLateUpdate(&formActors[i], nullptr, nullptr, 0.016f, i == 0, 0.016f, 101);
+		Check(std::fabs(mockCamFrame.position.x - beforeSwapPos.x) < 1e-4f &&
+		      std::fabs(mockCamFrame.position.y - beforeSwapPos.y) < 1e-4f &&
+		      std::fabs(mockCamFrame.position.z - beforeSwapPos.z) < 1e-4f,
+		      "VMD camera does not shift when slot 0 swaps with slot 2");
+
+		Check(formationCore.SetSlotOffset(0, {1.25f, 0.35f, -0.75f}, 45.0f),
+		      "slot 0 offset and yaw updated independently");
+		formationCore.camera.settings.followPlacementYaw = true;
+		for (int i = 0; i < 3; ++i)
+			formationCore.OnLateUpdate(&formActors[i], nullptr, nullptr, 0.016f, i == 0, 0.016f, 102);
+		Check(std::fabs(mockCamFrame.position.x - beforeSwapPos.x) < 1e-4f &&
+		      std::fabs(mockCamFrame.position.y - beforeSwapPos.y) < 1e-4f &&
+		      std::fabs(mockCamFrame.position.z - beforeSwapPos.z) < 1e-4f,
+		      "formation VMD camera stays anchored to formation origin when slot 0 moves or turns");
 	}
 }

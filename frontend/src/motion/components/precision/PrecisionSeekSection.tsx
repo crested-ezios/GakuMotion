@@ -8,8 +8,9 @@ import {
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
+import { t } from '../../i18n'
 import type { LoadedState, PlayerState } from '../../protocol'
-import { motionStore } from '../../store'
+import { motionStore, useMotionLanguage } from '../../store'
 import { formatTransportTime, framePosition } from '../../time'
 import { PendingBadge } from '../Unsupported'
 
@@ -30,6 +31,7 @@ export function PrecisionSeekSection({
   navigationError: string | null
   supports: (method: string) => boolean
 }) {
+  const lang = useMotionLanguage()
   const framePos = hasClip ? framePosition(player.time, player.fps, player.totalFrames) : 0
   const maxFrame = hasClip ? player.totalFrames - 1 : 0
 
@@ -69,20 +71,29 @@ export function PrecisionSeekSection({
         {hasClip ? (
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs tabular-nums text-foreground" data-testid="transport-frame-info">
+              {t(lang, 'precision.currentPosPrefix')}
               {framePos === Math.floor(framePos)
-                ? `当前位置：动作帧 ${Math.floor(framePos)} / ${maxFrame} · ${Number(player.fps.toPrecision(6))} fps`
-                : `当前位置：帧间 ${framePos.toFixed(3)} / ${maxFrame} · ${Number(player.fps.toPrecision(6))} fps`}
+                ? t(lang, 'precision.framePos', {
+                    frame: Math.floor(framePos),
+                    max: maxFrame,
+                    fps: Number(player.fps.toPrecision(6)),
+                  })
+                : t(lang, 'precision.subFramePos', {
+                    frame: framePos.toFixed(3),
+                    max: maxFrame,
+                    fps: Number(player.fps.toPrecision(6)),
+                  })}
             </span>
           </div>
         ) : (
-          <span className="text-muted-foreground">尚未加载演出曲目</span>
+          <span className="text-muted-foreground">{t(lang, 'precision.notLoaded')}</span>
         )}
       </div>
 
       {/* Frame stepping & seek step */}
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-2">
-          <span className="font-medium text-foreground">逐帧微调</span>
+          <span className="font-medium text-foreground">{t(lang, 'precision.seekSectionTitle')}</span>
           {!supports('player.stepFrame') && <PendingBadge />}
         </div>
         <div className="grid grid-cols-4 gap-1.5">
@@ -95,7 +106,7 @@ export function PrecisionSeekSection({
             onClick={() => void motionStore.seekFrame('0')}
           >
             <RiRewindStartFill className="size-3.5" />
-            首帧
+            {t(lang, 'precision.firstFrame')}
           </Button>
           <Button
             type="button"
@@ -106,7 +117,7 @@ export function PrecisionSeekSection({
             onClick={() => void motionStore.stepFrame(-1)}
           >
             <RiSkipBackMiniFill className="size-4" />
-            上一帧
+            {t(lang, 'precision.prevFrame')}
           </Button>
           <Button
             type="button"
@@ -116,7 +127,7 @@ export function PrecisionSeekSection({
             disabled={!hasClip || !supports('player.stepFrame')}
             onClick={() => void motionStore.stepFrame(1)}
           >
-            下一帧
+            {t(lang, 'precision.nextFrame')}
             <RiSkipForwardMiniFill className="size-4" />
           </Button>
           <Button
@@ -127,14 +138,14 @@ export function PrecisionSeekSection({
             disabled={!hasClip || !supports('player.seekFrame')}
             onClick={() => void motionStore.seekFrame(String(maxFrame))}
           >
-            末帧
+            {t(lang, 'precision.lastFrame')}
             <RiSkipForwardFill className="size-3.5" />
           </Button>
         </div>
 
         <div className="flex items-center justify-between gap-2 pt-1">
-          <span className="text-muted-foreground">主控快进/快退步长</span>
-          <div className="flex items-center gap-1" role="group" aria-label="快进快退步长">
+          <span className="text-muted-foreground">{t(lang, 'precision.seekSectionStep')}</span>
+          <div className="flex items-center gap-1" role="group" aria-label={t(lang, 'precision.seekStepAria')}>
             {SEEK_STEP_OPTIONS.map((step) => (
               <button
                 key={step}
@@ -157,26 +168,29 @@ export function PrecisionSeekSection({
 
       {/* Exact time & frame seek */}
       <div className="space-y-2 border-t border-border/60 pt-3">
-        <span className="block font-medium text-foreground">精确时间与动作帧定位</span>
+        <span className="block font-medium text-foreground">{t(lang, 'precision.seekExactTitle')}</span>
         <div className="grid grid-cols-2 gap-2">
           <div className="space-y-1">
             <label className="text-xs text-muted-foreground" htmlFor="precision-time-input">
-              时间 (秒或 mm:ss.mmm)
+              {t(lang, 'precision.timeInputLabel')}
             </label>
             <div className="flex gap-1">
               <Input
                 id="precision-time-input"
                 className="h-8 px-2 text-xs tabular-nums"
-                aria-label="时间定位"
+                aria-label={t(lang, 'precision.timeInputAria')}
                 value={timeText}
                 disabled={!hasClip || !supports('player.seek')}
                 onFocus={() => setEditingTime(true)}
                 onChange={(event) => setTimeText(event.target.value)}
                 onKeyDown={(event) => {
-                  if (event.key === 'Enter') commitTime()
-                  else if (event.key === 'Escape') {
+                  if (event.key === 'Enter') {
+                    commitTime()
+                    event.currentTarget.blur()
+                  } else if (event.key === 'Escape') {
                     setEditingTime(false)
                     setTimeText(formatTransportTime(player.time))
+                    event.currentTarget.blur()
                   }
                 }}
               />
@@ -188,29 +202,32 @@ export function PrecisionSeekSection({
                 disabled={!hasClip || !supports('player.seek')}
                 onClick={commitTime}
               >
-                定位
+                {t(lang, 'precision.jumpBtn')}
               </Button>
             </div>
           </div>
 
           <div className="space-y-1">
             <label className="text-xs text-muted-foreground" htmlFor="precision-frame-input">
-              动作帧 (0 – {maxFrame})
+              {t(lang, 'precision.frameInputLabel', { max: maxFrame })}
             </label>
             <div className="flex gap-1">
               <Input
                 id="precision-frame-input"
                 className="h-8 px-2 text-xs tabular-nums"
-                aria-label="动作帧定位"
+                aria-label={t(lang, 'precision.frameInputAria')}
                 value={frameText}
                 disabled={!hasClip || !supports('player.seekFrame')}
                 onFocus={() => setEditingFrame(true)}
                 onChange={(event) => setFrameText(event.target.value)}
                 onKeyDown={(event) => {
-                  if (event.key === 'Enter') commitFrame()
-                  else if (event.key === 'Escape') {
+                  if (event.key === 'Enter') {
+                    commitFrame()
+                    event.currentTarget.blur()
+                  } else if (event.key === 'Escape') {
                     setEditingFrame(false)
                     setFrameText(String(Math.floor(framePos)))
+                    event.currentTarget.blur()
                   }
                 }}
               />
@@ -222,7 +239,7 @@ export function PrecisionSeekSection({
                 disabled={!hasClip || !supports('player.seekFrame')}
                 onClick={commitFrame}
               >
-                定位
+                {t(lang, 'precision.jumpBtn')}
               </Button>
             </div>
           </div>

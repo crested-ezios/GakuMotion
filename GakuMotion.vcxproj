@@ -171,6 +171,16 @@
       <GenerateDebugInformation>true</GenerateDebugInformation>
     </Link>
   </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(GkWristMeshDiagnostic)'=='true'">
+    <ClCompile>
+      <PreprocessorDefinitions>GKMOTION_ENABLE_WRIST_MESH_PROBE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(GkSoleIkDeveloperExperiment)'=='true'">
+    <ClCompile>
+      <PreprocessorDefinitions>GKMOTION_ENABLE_SOLE_IK_DEVELOPER_EXPERIMENT;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(GkCaptureDiagnostics)'=='true'">
     <ClCompile>
       <PreprocessorDefinitions>GKMOTION_CAPTURE_DIAGNOSTICS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
@@ -182,6 +192,13 @@
   <ItemGroup>
     <!-- Primary translation unit (single .cpp, all headers included from it) -->
     <ClCompile Include="src\GakuMotionPlugin.cpp" />
+    <ClCompile Include="src\GkOzzTwoBoneIk.cpp" Condition="'$(GkSoleIkDeveloperExperiment)'=='true'">
+      <AdditionalIncludeDirectories>$(ProjectDir)deps\ozz-animation\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <ClCompile Include="deps\ozz-animation\src\animation\runtime\ik_two_bone_job.cc" Condition="'$(GkSoleIkDeveloperExperiment)'=='true'">
+      <CompileAs>CompileAsCpp</CompileAs>
+      <AdditionalIncludeDirectories>$(ProjectDir)deps\ozz-animation\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
     <!-- ImGui translation units: compiled only for the ImGui configurations -->
     <ClCompile Include="$(ImGuiIncludeDir)\imgui.cpp">
       <ExcludedFromBuild Condition="'$(Configuration)'=='Release' Or '$(Configuration)'=='Debug'">true</ExcludedFromBuild>
@@ -297,5 +314,10 @@
     <None Include="build.ps1" />
     <None Include="tests\run_tests.ps1" />
   </ItemGroup>
+  <ItemDefinitionGroup Condition="'$(GkSleeveVolumeTrial)'!='false'">
+    <ClCompile>
+      <PreprocessorDefinitions>GKMOTION_ENABLE_SLEEVE_CORRECTION;GKMOTION_ENABLE_SLEEVE_VOLUME_TRIAL;GKMOTION_ENABLE_WRIST_MESH_PROBE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

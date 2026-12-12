@@ -10,6 +10,7 @@ namespace GakuMotion
 	// a versioned C ABI and copies the body's actual application-level outputs.
 	class BurstBridgeClient
 	{
+		friend struct BurstBridgeClientTestAccess;
 		HMODULE module_{};
 		bool supportsSceneForceFilter_{};
 		GbbApi api_{};
