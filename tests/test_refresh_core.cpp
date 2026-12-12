@@ -2866,6 +2866,7 @@ static void TestOrderedPlaybackCommands()
 #include "test_scene_actor_selection.hpp"
 #include "test_sole_contact.hpp"
 #include "test_sole_ik.hpp"
+#include "test_actor_roster.hpp"
 #include "test_waist_support.hpp"
 #include "test_waist_support_core.hpp"
 #include "test_waist_support_integration.hpp"
@@ -3459,6 +3460,7 @@ int main(int argc, char** argv)
  TestRuntimeMouthSource();
  TestRinhaFacialFit();
  TestSceneActorSelection();
+ TestActorRoster();
  TestFaceAnimatorCaptureLifecycle();
  TestFaceRuntimeMetadata();
  TestNativeTalkOwnership();

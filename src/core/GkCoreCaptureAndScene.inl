@@ -26,6 +26,28 @@ namespace GakuMotion
 		return GAKU_OK;
 	}
 
+	inline GakuStatus Core::ReadActorRosterState(uint32_t size, GakuMotionActorRosterState* output)
+	{
+		if (!output) return GAKU_E_INVALID_ARGUMENT;
+		if (size != sizeof(*output)) return GAKU_E_SIZE;
+		std::lock_guard lock(stateMutex);
+		if (!controlActive) return GAKU_E_UNAVAILABLE;
+		uint64_t selectedToken = 0;
+		if (const auto* selected = sceneActorRegistry.Find(player.controller.targetActor))
+			selectedToken = selected->token;
+		return BuildActorRosterState(size, sceneActorRegistry, selectedToken, output);
+	}
+
+	inline GakuStatus Core::ReadActorRosterEntry(uint64_t rosterEpoch, uint32_t index, uint32_t size,
+		GakuMotionActorRosterEntry* output)
+	{
+		if (!output) return GAKU_E_INVALID_ARGUMENT;
+		if (size != sizeof(*output)) return GAKU_E_SIZE;
+		std::lock_guard lock(stateMutex);
+		if (!controlActive) return GAKU_E_UNAVAILABLE;
+		return BuildActorRosterEntry(size, sceneActorRegistry, rosterEpoch, index, output);
+	}
+
 	inline bool Core::SceneNodesAllowed() const
 	{
 		return controlActive && initialized && currentActor && !captureSuspended &&

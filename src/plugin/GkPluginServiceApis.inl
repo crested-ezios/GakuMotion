@@ -684,6 +684,12 @@ GakuStatus PublishActorReleaseApi()
 		}};
 	return GakuMotion::host::api.registerService(GakuMotion::host::api.hostContext,
 		GAKU_MOTION_ACTOR_RELEASE_SERVICE, sizeof(service), &service);
+
+GakuStatus PublishActorRosterApi()
+{
+	const auto service = GakuMotion::MakeActorRosterService();
+	return GakuMotion::host::api.registerService(GakuMotion::host::api.hostContext,
+		GAKU_MOTION_ACTOR_ROSTER_SERVICE, sizeof(service), &service);
 }
 
 template<class Function>
@@ -804,6 +810,9 @@ GakuStatus MotionActivate(const GakuHostApi* host, void** pluginState)
 	const auto actorReleasePublished = PublishActorReleaseApi();
 	if (actorReleasePublished != GAKU_OK)
 		MotionLogWarn("[GakuMotion] Actor release service unavailable (%d).", actorReleasePublished);
+	const auto rosterPublished = PublishActorRosterApi();
+	if (rosterPublished != GAKU_OK)
+		MotionLogWarn("[GakuMotion] Actor roster service unavailable (%d).", rosterPublished);
 	const auto clockPublished = PublishClockApi();
 	if (clockPublished != GAKU_OK)
 		MotionLogWarn("[GakuMotion] Clock service unavailable (%d).", clockPublished);
