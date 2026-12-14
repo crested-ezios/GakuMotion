@@ -4,11 +4,14 @@
 		auto& core = GakuMotion::Core::Instance();
 		const bool lights = StudioLighting::Revoke(core.studioLightingNotice);
 		const bool video = StudioVideo::Revoke(core.studioVideoNotice);
-		return lights && video;
+		core.fixedActorLighting=false;
+		return FixedActorLighting::Release() && lights && video;
 	}
 
 	void TickStudio(GakuMotion::Core& core)
 	{
+		FixedActorLighting::Tick(core);
+		if (FixedActorLighting::volumeObject.handle) core.customWasActivated = true;
 		const bool hadObjects = StudioLighting::HasObjects() || StudioVideo::HasObjects();
 		const auto context = StudioRuntime::Current();
 		StudioLighting::Tick(core.studioSettings.lighting, context, core.studioLightingNotice);
@@ -102,7 +105,7 @@
 		std::lock_guard<std::recursive_mutex> lock(core.stateMutex);
 		return core.player.state != GakuMotion::PlaybackState::Stopped ||
 			core.camera.owned || core.stageManager.injectionEnabled ||
-			StudioLighting::HasObjects() || StudioVideo::HasObjects() || StageInterop::OwnsPhotographyBackground();
+			StudioLighting::HasObjects() || FixedActorLighting::volumeObject.handle || StudioVideo::HasObjects() || StageInterop::OwnsPhotographyBackground();
 	}
 
 	void ManualCaptureFault(const char* reason)
@@ -374,6 +377,8 @@
 			// The old Scene may already have destroyed its actors. Never Rebind or
 			// restore cached Unity instances here; orphan stages have a fresh scan.
 			ClearSecondaryPhysics(true);
+			core.fixedActorLighting=false;
+			FixedActorLighting::Release();
 			core.AbandonScene();
 			HelperClearActorAnimatorCache();
 			NativeAudio::Release(GakuMotion::bgm::ReleaseReason::SceneLost);

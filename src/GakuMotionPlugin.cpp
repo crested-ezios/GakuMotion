@@ -103,6 +103,7 @@ namespace
 #include "GkSceneOwnerRuntime.hpp"
 #include "GkPhotographyEnsembleProbeRuntime.inl"
 #include "GkStudioRuntime.hpp"
+#include "GkFixedActorLighting.hpp"
 #include "plugin/GkPluginStageInterop.inl"
 #include "GkStageLoadOverride.hpp"
 #include "GkStudioLightingRuntime.hpp"
