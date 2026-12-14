@@ -44,6 +44,8 @@ namespace CameraBridge
 	inline bool sharedWritesSubscribed = false;
 	inline void* sharedWriteTargets[GAKULOCALIFY_CAMERA_WRITE_COUNT]{};
 	inline std::atomic<bool> sharedWritesEnabled{false};
+	inline bool shadowPassRegistered = false;
+	inline std::atomic<bool> shadowPassEnabled{false};
 
 	// Cinemachine virtual camera & brain reflection
 	inline void* brainKlass = nullptr;

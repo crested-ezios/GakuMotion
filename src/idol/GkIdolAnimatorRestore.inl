@@ -115,10 +115,28 @@ namespace GakuMotion
 			b.placementYawApplied = false;
 		}
 
+		Vector3 curActorPos = b.restActorPos;
+		Quaternion curActorRot = b.restActorRot;
+		if (b.actorTransform && fnGetWorldPosition && fnGetWorldRotation)
+		{
+			float aPos[3]{0.0f, 0.0f, 0.0f};
+			float aRot[4]{0.0f, 0.0f, 0.0f, 1.0f};
+			fnGetWorldPosition(b.actorTransform, aPos);
+			fnGetWorldRotation(b.actorTransform, aRot);
+			const Quaternion q(aRot[0], aRot[1], aRot[2], aRot[3]);
+			const float n2 = Quaternion::Dot(q, q);
+			if (std::isfinite(aPos[0]) && std::isfinite(aPos[1]) && std::isfinite(aPos[2]) &&
+				std::isfinite(n2) && n2 > 1e-8f)
+			{
+				curActorPos = Vector3(aPos[0], aPos[1], aPos[2]);
+				curActorRot = q.Normalized();
+			}
+		}
+
 		// 1. 物理回写根骨骼站姿标高，防止停顿残留导致下蹲过深
 		if (b.rootTransform)
 		{
-			Vector3 worldHips = b.restActorPos + b.restActorRot.Rotate(b.restRootPos);
+			Vector3 worldHips = curActorPos + curActorRot.Rotate(b.restRootPos);
 			if (fnSetWorldPosition)
 			{
 				fnSetWorldPosition(b.rootTransform, worldHips.x, worldHips.y, worldHips.z);
@@ -134,7 +152,7 @@ namespace GakuMotion
 		{
 			void* trans = b.boneTransforms[i];
 			if (!trans) continue;
-			Quaternion qWorld = b.restActorRot * b.restRotations[i];
+			Quaternion qWorld = curActorRot * b.restRotations[i];
 			if (fnSetWorldRotation)
 			{
 				fnSetWorldRotation(trans, qWorld.x, qWorld.y, qWorld.z, qWorld.w);
@@ -147,12 +165,12 @@ namespace GakuMotion
 		}
 
 		// 3. 物理回写全部手臂辅助骨（_Roll_H 扭转骨 与 _H 关节半角骨）的初始静息局部/世界姿态
-		auto restoreAuxRest = [this, &b](void* trans, const Quaternion& qRestLocal, const Quaternion& qRestRel)
+		auto restoreAuxRest = [this, &curActorRot](void* trans, const Quaternion& qRestLocal, const Quaternion& qRestRel)
 		{
 			if (!trans) return;
 			if (fnSetWorldRotation)
 			{
-				Quaternion qWorld = b.restActorRot * qRestRel;
+				Quaternion qWorld = curActorRot * qRestRel;
 				fnSetWorldRotation(trans, qWorld.x, qWorld.y, qWorld.z, qWorld.w);
 			}
 			else if (fnSetLocalRotation)
@@ -217,15 +235,32 @@ namespace GakuMotion
 				else
 				{
 					ResetToRestPose(b);
+					Vector3 curActorPos = b.restActorPos;
+					Quaternion curActorRot = b.restActorRot;
+					if (b.actorTransform && fnGetWorldPosition && fnGetWorldRotation)
+					{
+						float aPos[3]{0.0f, 0.0f, 0.0f};
+						float aRot[4]{0.0f, 0.0f, 0.0f, 1.0f};
+						fnGetWorldPosition(b.actorTransform, aPos);
+						fnGetWorldRotation(b.actorTransform, aRot);
+						const Quaternion q(aRot[0], aRot[1], aRot[2], aRot[3]);
+						const float n2 = Quaternion::Dot(q, q);
+						if (std::isfinite(aPos[0]) && std::isfinite(aPos[1]) && std::isfinite(aPos[2]) &&
+							std::isfinite(n2) && n2 > 1e-8f)
+						{
+							curActorPos = Vector3(aPos[0], aPos[1], aPos[2]);
+							curActorRot = q.Normalized();
+						}
+					}
 					if (b.rootTransform)
 					{
 						float p[3]{NAN,NAN,NAN}; fnGetWorldPosition(b.rootTransform, p);
-						if (!closePosition(p, b.restActorPos + b.restActorRot.Rotate(b.restRootPos))) bodyOk = false;
+						if (!closePosition(p, curActorPos + curActorRot.Rotate(b.restRootPos))) bodyOk = false;
 					}
 					if (b.boneTransforms.size() != b.restRotations.size()) bodyOk = false;
 					for (size_t i = 0; i < b.boneTransforms.size() && i < b.restRotations.size(); ++i)
-						if (b.boneTransforms[i] && !checkRotation(b.boneTransforms[i], b.restActorRot * b.restRotations[i])) bodyOk = false;
-					auto aux = [&](void* t, const Quaternion& q) { if (t && !checkRotation(t, b.restActorRot * q)) bodyOk = false; };
+						if (b.boneTransforms[i] && !checkRotation(b.boneTransforms[i], curActorRot * b.restRotations[i])) bodyOk = false;
+					auto aux = [&](void* t, const Quaternion& q) { if (t && !checkRotation(t, curActorRot * q)) bodyOk = false; };
 					for (const auto* chain : {&b.leftArmAux, &b.rightArmAux})
 					{
 						aux(chain->upperArmRollH, chain->upperArmRollHRestRel); aux(chain->upperArmH, chain->upperArmHRestRel);

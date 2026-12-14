@@ -450,6 +450,9 @@ namespace GakuMotion
 			followLocal_ = {};
 			lastFollowFrame_ = 0;
 			followTargetError_.clear();
+			hasLastStageAnchor_ = false;
+			lastStageAnchorOrigin_ = {};
+			lastStageAnchorRot_ = Quaternion::Identity();
 			Publish();
 		}
 
@@ -587,6 +590,9 @@ namespace GakuMotion
 			followLocal_ = {};
 			lastFollowFrame_ = 0;
 			followTargetError_.clear();
+			hasLastStageAnchor_ = false;
+			lastStageAnchorOrigin_ = {};
+			lastStageAnchorRot_ = Quaternion::Identity();
 			Publish();
 			return result;
 		}
@@ -648,7 +654,7 @@ namespace GakuMotion
 		}
 
 		void Tick(bool active, float time, float dt, void* targetActor, uint64_t physicalFrame = 0,
-		          float placementYawDegrees = 0.0f)
+		          float placementYawDegrees = 0.0f, const CameraStageAnchor* stageAnchor = nullptr)
 		{
 			if (!targetActor)
 			{
@@ -656,7 +662,7 @@ namespace GakuMotion
 				return;
 			}
 			std::vector<void*> single{targetActor};
-			TickMulti(active, time, dt, single, targetActor, physicalFrame, placementYawDegrees);
+			TickMulti(active, time, dt, single, targetActor, physicalFrame, placementYawDegrees, stageAnchor);
 		}
 
 		void TickMulti(bool active, float time, float dt, const std::vector<void*>& targetActors,
@@ -814,7 +820,29 @@ namespace GakuMotion
 				originRotation = actorRotation;
 				followOrigin = hips;
 				followCaptured = true;
+				hasLastStageAnchor_ = (stageAnchor && stageAnchor->valid && CameraFinite(stageAnchor->origin));
+				lastStageAnchorOrigin_ = hasLastStageAnchor_ ? actorOrigin : Vector3{};
+				lastStageAnchorRot_ = hasLastStageAnchor_ ? actorRotation : Quaternion::Identity();
 				owned = true;
+			}
+			else
+			{
+				const bool stageAnchorPresent = stageAnchor && stageAnchor->valid && CameraFinite(stageAnchor->origin);
+				const Vector3 dPos = actorOrigin - lastStageAnchorOrigin_;
+				const float dPosSq = dPos.x * dPos.x + dPos.y * dPos.y + dPos.z * dPos.z;
+				const bool anchorChanged = (stageAnchorPresent != hasLastStageAnchor_) ||
+					(stageAnchorPresent &&
+						(dPosSq > 1e-6f || std::fabs(Quaternion::Dot(actorRotation, lastStageAnchorRot_)) < 0.9999f));
+				if (anchorChanged)
+				{
+					origin = actorOrigin;
+					originRotation = actorRotation;
+					followOrigin = hips;
+					followLocal_ = {};
+					hasLastStageAnchor_ = stageAnchorPresent;
+					lastStageAnchorOrigin_ = stageAnchorPresent ? actorOrigin : Vector3{};
+					lastStageAnchorRot_ = stageAnchorPresent ? actorRotation : Quaternion::Identity();
+				}
 			}
 			// Placement yaw turns the pose without changing the actor transform.
 			// Apply the same world-up rotation to the camera basis, around its actor anchor.
@@ -990,6 +1018,9 @@ namespace GakuMotion
 		Vector3 followLocal_{}; // filtered displacement in the captured camera basis
 		uint64_t lastFollowFrame_{0};
 		std::string followTargetError_;
+		bool hasLastStageAnchor_{false};
+		Vector3 lastStageAnchorOrigin_{};
+		Quaternion lastStageAnchorRot_{Quaternion::Identity()};
 		bool trackDirty_{false};
 		bool ownedGroupMode_{false};
 		bool outputRestorePending_{false};

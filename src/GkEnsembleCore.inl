@@ -300,9 +300,12 @@
 			}
 			track->controller.SetTargetActor(actor);
 			ApplyActorRestBaseline(slot.actorToken, slot.actorInstanceId, track->controller, actor);
-			if (formationAnchorCaptured)
+			RefreshStagePlacementAnchor();
+			Vector3 effAnchorPos{};
+			Quaternion effAnchorRot = Quaternion::Identity();
+			if (ResolveEffectiveStageAnchor(effAnchorPos, effAnchorRot))
 			{
-				track->controller.SetReferenceAnchor(formationAnchorPos, formationAnchorRot);
+				track->controller.SetReferenceAnchor(effAnchorPos, effAnchorRot);
 			}
 			else
 			{
@@ -643,6 +646,7 @@
 			}
 
 			CaptureFormationAnchorFromScene(eligible);
+			RefreshStagePlacementAnchor();
 
 			for (auto& kv : actorCustomizations)
 			{
@@ -671,7 +675,14 @@
 			// Sync solo controller & selected-slot facade.
 			if (!formation.active)
 			{
-				player.controller.ClearReferenceAnchor();
+				if (stagePlacementAnchorActive)
+				{
+					player.controller.SetReferenceAnchor(stagePlacementAnchorPos, stagePlacementAnchorRot);
+				}
+				else
+				{
+					player.controller.ClearReferenceAnchor();
+				}
 				if (eligible.empty())
 				{
 					player.controller.SetInitialPositionOffset(savedSlot0InitialOffset);
@@ -960,6 +971,7 @@
 			{
 				RefreshFormationAnchorPose();
 			}
+			RefreshStagePlacementAnchor();
 
 			if (formation.active && !wasActive)
 			{
@@ -1006,7 +1018,14 @@
 			}
 			else
 			{
-				player.controller.ClearReferenceAnchor();
+				if (stagePlacementAnchorActive)
+				{
+					player.controller.SetReferenceAnchor(stagePlacementAnchorPos, stagePlacementAnchorRot);
+				}
+				else
+				{
+					player.controller.ClearReferenceAnchor();
+				}
 				if (!eligible.empty())
 				{
 					const int idx = formation.FindSlotIndexByToken(eligible.front().token);

@@ -303,34 +303,35 @@ namespace CameraBridge
 		}
 	}
 
-	inline void Detour_AddRenderPasses(void* self, void* renderer, void* renderingData, void* methodInfo)
+	struct ShadowPassAnchor
 	{
-		ObserveShadow(self, renderingData, "entry");
-		const int expMode = Controller().settings.actorShadowExperimentMode;
+		void* passSelf{nullptr};
+		void* renderingData{nullptr};
+		float* position{nullptr};
+		float* view{nullptr};
+		float savedPosition[3]{};
+		float savedTranslation[3]{};
+		bool anchored{false};
 
-		// Mode 0: Native game default
-		if (expMode == 0 || !renderingData || !OnUnityThread())
+		void Restore() noexcept
 		{
-			InvokeShadowOriginal(self, renderer, renderingData, methodInfo);
-			ObserveShadow(self, renderingData, "exit");
-			return;
+			if (!anchored || !position || !view) return;
+			std::memcpy(position, savedPosition, sizeof(savedPosition));
+			std::memcpy(view + 12, savedTranslation, sizeof(savedTranslation));
+			anchored = false;
 		}
+	};
 
-		// Mode 2: Bypass actor shadow pass completely
-		if (expMode == 2)
-		{
-			ObserveShadow(self, renderingData, "bypass");
-			return;
-		}
+	inline thread_local std::vector<ShadowPassAnchor> activeShadowAnchors;
 
-		// Mode 1: Anchor shadow camera near actor if distance is large
+	inline void TryAnchorShadowCamera(void* passSelf, void* renderingData, ShadowPassAnchor& out) noexcept
+	{
+		out = {};
+		out.passSelf = passSelf;
+		out.renderingData = renderingData;
 		ResolveShadowFieldOffsets();
 		if (renderingDataCameraDataOffset < 0 || cameraDataViewMatrixOffset < 0 || cameraDataWorldPosOffset < 0)
-		{
-			InvokeShadowOriginal(self, renderer, renderingData, methodInfo);
-			ObserveShadow(self, renderingData, "exit");
 			return;
-		}
 
 		uint8_t* pCamData = reinterpret_cast<uint8_t*>(renderingData) + renderingDataCameraDataOffset;
 		float* pWorldPos = reinterpret_cast<float*>(pCamData + cameraDataWorldPosOffset);
@@ -339,23 +340,6 @@ namespace CameraBridge
 		float origPos[3] = { pWorldPos[0], pWorldPos[1], pWorldPos[2] };
 		float origViewTrans[3] = { pView[12], pView[13], pView[14] };
 
-		bool anchored = false;
-		struct RestoreShadowCamera
-		{
-			float* position;
-			float* view;
-			const float* savedPosition;
-			const float* savedTranslation;
-			bool& active;
-			void Restore() noexcept
-			{
-				if (!active) return;
-				std::memcpy(position, savedPosition, 3 * sizeof(float));
-				std::memcpy(view + 12, savedTranslation, 3 * sizeof(float));
-				active = false;
-			}
-			~RestoreShadowCamera() { Restore(); }
-		} restore{pWorldPos, pView, origPos, origViewTrans, anchored};
 		auto& ctrl = Controller();
 		if (ctrl.actor && ctrl.fnActorPose)
 		{
@@ -381,6 +365,12 @@ namespace CameraBridge
 					float newTy = -(pView[1] * anchorPos[0] + pView[5] * anchorPos[1] + pView[9] * anchorPos[2]);
 					float newTz = -(pView[2] * anchorPos[0] + pView[6] * anchorPos[1] + pView[10] * anchorPos[2]);
 
+					std::memcpy(out.savedPosition, origPos, sizeof(origPos));
+					std::memcpy(out.savedTranslation, origViewTrans, sizeof(origViewTrans));
+					out.position = pWorldPos;
+					out.view = pView;
+					out.anchored = true;
+
 					pWorldPos[0] = anchorPos[0];
 					pWorldPos[1] = anchorPos[1];
 					pWorldPos[2] = anchorPos[2];
@@ -388,14 +378,88 @@ namespace CameraBridge
 					pView[12] = newTx;
 					pView[13] = newTy;
 					pView[14] = newTz;
-
-					anchored = true;
 				}
 			}
 		}
+	}
+
+	inline void GAKU_CALL OnBeforeAddRenderPasses(
+		void*, void* passSelf, void*, void* renderingData, uint8_t* outBypass)
+	{
+		if (!shadowPassEnabled.load(std::memory_order_acquire)) return;
+		ObserveShadow(passSelf, renderingData, "entry");
+		if (outBypass && *outBypass != 0)
+		{
+			ObserveShadow(passSelf, renderingData, "bypass");
+			return;
+		}
+		const int expMode = Controller().settings.actorShadowExperimentMode;
+		if (expMode == 2)
+		{
+			ObserveShadow(passSelf, renderingData, "bypass");
+			if (outBypass) *outBypass = 1;
+			return;
+		}
+		ShadowPassAnchor anchor{};
+		if (expMode == 1 && renderingData && OnUnityThread())
+		{
+			TryAnchorShadowCamera(passSelf, renderingData, anchor);
+		}
+		if (activeShadowAnchors.size() >= 16) activeShadowAnchors.clear();
+		activeShadowAnchors.push_back(anchor);
+		ObserveShadow(passSelf, renderingData, "native");
+	}
+
+	inline void GAKU_CALL OnAfterAddRenderPasses(
+		void*, void* passSelf, void*, void* renderingData, uint8_t bypassed)
+	{
+		for (size_t i = activeShadowAnchors.size(); i > 0; --i)
+		{
+			auto& anchor = activeShadowAnchors[i - 1];
+			if (anchor.passSelf == passSelf && anchor.renderingData == renderingData)
+			{
+				anchor.Restore();
+				activeShadowAnchors.erase(activeShadowAnchors.begin() + static_cast<ptrdiff_t>(i - 1));
+				break;
+			}
+		}
+		if (shadowPassEnabled.load(std::memory_order_acquire))
+		{
+			ObserveShadow(passSelf, renderingData, bypassed ? "bypass_after" : "exit");
+		}
+	}
+
+	inline void Detour_AddRenderPasses(void* self, void* renderer, void* renderingData, void* methodInfo)
+	{
+		ObserveShadow(self, renderingData, "entry");
+		const int expMode = Controller().settings.actorShadowExperimentMode;
+
+		// Mode 0: Native game default
+		if (expMode == 0 || !renderingData || !OnUnityThread())
+		{
+			InvokeShadowOriginal(self, renderer, renderingData, methodInfo);
+			ObserveShadow(self, renderingData, "exit");
+			return;
+		}
+
+		// Mode 2: Bypass actor shadow pass completely
+		if (expMode == 2)
+		{
+			ObserveShadow(self, renderingData, "bypass");
+			return;
+		}
+
+		// Mode 1: Anchor shadow camera near actor if distance is large
+		ShadowPassAnchor anchor{};
+		TryAnchorShadowCamera(self, renderingData, anchor);
+		struct RestoreShadowCamera
+		{
+			ShadowPassAnchor& anchor;
+			~RestoreShadowCamera() { anchor.Restore(); }
+		} restore{anchor};
 
 		InvokeShadowOriginal(self, renderer, renderingData, methodInfo);
-		restore.Restore();
+		anchor.Restore();
 		ObserveShadow(self, renderingData, "exit");
 	}
 } // namespace CameraBridge

@@ -107,10 +107,10 @@ namespace GakuMotion
 					(b.compensatedRootY[frame1] - b.compensatedRootY[frame0]) * alpha;
 			}
 			Vector3 localTarget(
-				b.restRootPos.x + vmdRootPos.x,
+				(b.clipGroundAnchored ? 0.0f : b.restRootPos.x) + vmdRootPos.x,
 				(b.clipGroundAnchored ? 0.0f : b.restRootPos.y) + rootY + b.groundLift +
 				(rootHeightCalibrationEnabled ? b.calibratedRootHeight : 0.0f),
-				b.restRootPos.z + vmdRootPos.z
+				(b.clipGroundAnchored ? 0.0f : b.restRootPos.z) + vmdRootPos.z
 			);
 			Vector3 worldTarget = curActorPos + curActorRot.Rotate(localTarget) + worldOffset;
 			if (fnSetWorldPosition)
@@ -137,6 +137,7 @@ namespace GakuMotion
 		const bool overridesActive =
 			(boneOverrides != nullptr) && boneOverrides->enabled && !boneOverrides->Empty();
 		int appliedOverrides = 0;
+		std::array<float, 2> wristPitch{};
 
 		// 缓存本帧已写入骨骼的世界旋转，供下游子关节与半角支撑骨实时引用
 		std::array<Quaternion, 64> writtenWorldRots;
@@ -163,6 +164,15 @@ namespace GakuMotion
 			                           rTarget, gkLocalOut, isGkClip, appliedOverrides))
 			{
 				continue;
+			}
+
+			// A local X edit can itself cross the seam on a paused frame.
+			// Keep its authored sign even when the engine returns -q.
+			if (overridesActive && (hid == 17 || hid == 18))
+			{
+				const auto* edit = boneOverrides->Find(hid, clip.bones[i].name);
+				if (edit && !edit->spaceWorld && !edit->useQuaternion)
+					wristPitch[hid - 17] = edit->eulerDeg.x;
 			}
 
 			// 写入主骨骼旋转
@@ -266,7 +276,29 @@ namespace GakuMotion
 
 		if (auxDriveMode == kAuxNormal)
 		{
-			ApplyAuxModelToBinding(b);
+			const bool wristRest = clip.version < 2 && useRestRotations && !clip.IsLocalDeltaStream();
+			if (forearmHContinuity && (!b.wristTracks || b.wristUsesRest != wristRest ||
+			    (*b.wristTracks)[0].pitch != wristPitch[0] || (*b.wristTracks)[1].pitch != wristPitch[1]))
+			{
+				auto tracks = std::make_shared<IdolBoneBinding::WristTracks>();
+				for (int side = 0; side < 2; ++side)
+				{
+					Quaternion rest = Quaternion::Identity();
+					if (wristRest)
+					{
+						for (size_t i = 0; i < clip.bones.size() && i < b.restRotations.size(); ++i)
+							if (clip.bones[i].humanoid_id == 17 + side) rest = b.restRotations[i];
+					}
+					(*tracks)[side].Build(clip, 17 + side, rest, wristPitch[side]);
+				}
+				b.wristTracks = std::move(tracks);
+				b.wristUsesRest = wristRest;
+			}
+			aux_model::WristReferences wrists{};
+			if (b.wristTracks)
+				for (size_t side = 0; side < wrists.size(); ++side)
+					wrists[side] = (*b.wristTracks)[side].Reference(currentTimeSeconds * clip.fps);
+			ApplyAuxModelToBinding(b, b.wristTracks ? &wrists : nullptr);
 		}
 		// This opt-in geometric support sees the completed main pose and arm
 		// auxiliary postpass. It writes only exact Waist_H local transforms.

@@ -132,6 +132,10 @@ namespace GakuMotion
 		formationAnchorCaptured = false;
 		formationAnchorPos = {};
 		formationAnchorRot = Quaternion::Identity();
+		stagePlacementAnchorActive = false;
+		stagePlacementAnchorPos = {};
+		stagePlacementAnchorRot = Quaternion::Identity();
+		stagePlacementAnchorRevision = 0;
 		formationLastFrame = 0;
 		formationCameraFrame = 0;
 		formationFrameWrittenActors.clear();

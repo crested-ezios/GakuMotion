@@ -282,6 +282,11 @@ void MotionShutdown(void*)
 	GakuMotion::capture::Shutdown();
 	StageLoadOverride::Shutdown();
 	StageInterop::photographyOwner = {};
+	core.fnQueryStagePlacementAnchor = nullptr;
+	core.stagePlacementAnchorActive = false;
+	core.stagePlacementAnchorPos = {};
+	core.stagePlacementAnchorRot = GakuMotion::Quaternion::Identity();
+	core.stagePlacementAnchorRevision = 0;
 	SceneOwnerRuntime::Shutdown();
 	ReleasePendingFileDialog();
 	core.gui.browsePendingKind = -1;
@@ -382,7 +387,7 @@ extern "C" GAKU_PLUGIN_EXPORT GakuStatus GakuPlugin_QueryMetadata(
 {
 	if (requestedAbi != GAKU_METADATA_ABI_VERSION) return GAKU_E_VERSION;
 	if (!output) return GAKU_E_INVALID_ARGUMENT;
-	if (outputSize < sizeof(GakuPluginMetadataV1)) return GAKU_E_SIZE;
+	if (outputSize < GAKU_METADATA_V1_BASE_SIZE) return GAKU_E_SIZE;
 
 	static const GakuPluginLocalizedTextV1 kLocalizedSummaries[] = {
 		{"en", "Custom VMD/motion playback, facial retargeting, camera, and stage studio plugin for GakuLoader."},
@@ -398,9 +403,13 @@ extern "C" GAKU_PLUGIN_EXPORT GakuStatus GakuPlugin_QueryMetadata(
 		"GakuMotion.VmdImporter.Native.dll",
 	};
 
+	const uint32_t copySize = (outputSize >= sizeof(GakuPluginMetadataV1))
+		? static_cast<uint32_t>(sizeof(GakuPluginMetadataV1))
+		: GAKU_METADATA_V1_BASE_SIZE;
+
 	const GakuPluginMetadataV1 metadata{
 		GAKU_METADATA_ABI_VERSION,
-		sizeof(GakuPluginMetadataV1),
+		copySize,
 		"crested-ezios",
 		0u,
 		0u,
@@ -422,7 +431,9 @@ extern "C" GAKU_PLUGIN_EXPORT GakuStatus GakuPlugin_QueryMetadata(
 		static_cast<uint32_t>(std::size(kAuxiliaryDlls)),
 		0u,
 		kAuxiliaryDlls,
+		0u,
+		0u,
 	};
-	*output = metadata;
+	std::memcpy(output, &metadata, copySize);
 	return GAKU_OK;
 }

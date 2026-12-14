@@ -227,7 +227,8 @@ namespace GakuMotion
 
 		static void* ResolveModelSourceTransform(const IdolBoneBinding& b, int hid) noexcept;
 		static void* ResolveModelAuxTransform(const IdolBoneBinding& b, const char* auxBone) noexcept;
-		void ApplyAuxModelToBinding(const IdolBoneBinding& b) const;
+		void ApplyAuxModelToBinding(const IdolBoneBinding& b,
+		                            const aux_model::WristReferences* wrists = nullptr) const;
 		void SetAuxDriveMode(int mode);
 		void CycleAuxDriveMode() { SetAuxDriveMode((auxDriveMode + 1) % kAuxModeCount); }
 		bool IsAuxInjectionEnabled() const noexcept { return auxDriveMode == kAuxNormal; }

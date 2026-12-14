@@ -813,6 +813,7 @@ GakuStatus MotionActivate(const GakuHostApi* host, void** pluginState)
 	const auto stageInputPublished = StageInterop::PublishMotionInput();
 	if (stageInputPublished != GAKU_OK)
 		MotionLogWarn("[GakuMotion] GakuStage motion input unavailable (%d).", stageInputPublished);
+	GakuMotion::Core::Instance().fnQueryStagePlacementAnchor = &StageInterop::ReadStagePlacementAnchor;
 	const auto diagPublished = PublishDiagnosticsApi();
 	if (diagPublished != GAKU_OK)
 		MotionLogWarn("[GakuMotion] Diagnostics service unavailable (%d).", diagPublished);
@@ -904,6 +905,7 @@ void MotionTick(void*, float)
 			const bool ownershipChanged = requested != core.stageManager.ExternalBackgroundOwned();
 			RefreshProtectedContext(ownershipChanged && requested);
 			if (ownershipChanged) StageInterop::SyncBackgroundOwnership(core, requested);
+			core.RefreshStagePlacementAnchor();
 			phase = "photography-probe";
 			TickPhotographyEnsemble(core, g_faceUnityFrame ? g_faceUnityFrame() : -1);
 			phase = "refresh-actors";

@@ -327,12 +327,13 @@
 		return requested == 2 && (reason == "native_pending" || reason == "native_pending_stale" ||
 			reason == "body_binding_pending" || reason == "discovering");
 	}
-	int SelectSecondaryPhysicsBackend(int requested, bool native, bool pending, bool photography, bool nativeOnly)
+	int SelectSecondaryPhysicsBackend(int requested, bool native, bool photography)
 	{
-		if (requested == 0) return 0;
+		if (requested != 2) return requested == 1 ? 1 : 0;
 		if (native) return 2;
-		if (photography && requested == 2 && (pending || nativeOnly)) return 0;
-		return 1;
+		// RC4 wrote photography_native_only=false even for untouched installs.
+		// A missing, pending or rejected bridge is never consent to use springs here.
+		return photography ? 0 : 1;
 	}
 	void SyncFallbackAnimatorMute(GakuMotion::IdolController& ctrl, void* actor,
 		const GakuMotion::IdolBoneBinding& binding, bool shouldMute)
@@ -396,7 +397,7 @@
 					if (g_hostContext.logWarn)
 					{
 						g_hostContext.logWarn(
-							"[GakuMotion][Physics] multi-actor native physics unavailable (%s); slots > 0 using fallback",
+							"[GakuMotion][Physics] multi-actor native physics unavailable (%s); slots > 0 have no native bridge",
 							g_multiBurstBridge.reason.c_str());
 					}
 				}
@@ -452,8 +453,7 @@
 			useV3 ? g_multiBurstBridge.State(index).reason : legacyOwner ? g_burstBridge.reason : multiUnavailableReason;
 		const bool pending = IsNativePhysicsPending(requested, reason);
 		// Photography keeps its game graph running while we await native consumption.
-		const int actual = SelectSecondaryPhysicsBackend(requested, native, pending, filterSceneForces,
-			core.config.photographyNativeOnly);
+		const int actual = SelectSecondaryPhysicsBackend(requested, native, filterSceneForces);
 		if (slot.actual == 1 && actual != 1) slot.fallback.Restore(ctrl);
 		slot.actual = actual;
 		SyncFallbackAnimatorMute(ctrl, actor, binding->second, actual == 1 && !pending);

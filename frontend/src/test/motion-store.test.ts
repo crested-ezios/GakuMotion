@@ -188,6 +188,52 @@ describe('MotionStore transport', () => {
     bridge.close()
   })
 
+  it('ignores a scrub receipt from before permission loss after a new commit', async () => {
+    const { bridge, store } = await startedStore()
+    try {
+      await store.selectMotion('hikari-no-saki', false)
+      const request = vi.spyOn(bridge, 'request')
+      let resolveOld!: (receipt: { commitId: number }) => void
+      let resolveCurrent!: (receipt: { commitId: number }) => void
+      const oldReceipt = new Promise<{ commitId: number }>((resolve) => { resolveOld = resolve })
+      const currentReceipt = new Promise<{ commitId: number }>((resolve) => { resolveCurrent = resolve })
+      const player = store.getState().player
+
+      store.scrubStart(0)
+      request.mockReturnValueOnce(oldReceipt)
+      store.scrubCommit(14)
+      bridge.push('player.stateChanged', { ...player, time: 14, lastAppliedScrubCommitId: 11 })
+      expect(store.getState().scrub).toMatchObject({ pending: true, value: 14 })
+
+      bridge.setPermission(false, 'Photography ended')
+      bridge.push('player.stateChanged', { ...player, state: 'stopped', time: 0, lastAppliedScrubCommitId: 11 })
+      expect(store.getState().scrub).toEqual({ active: false, value: 0 })
+      expect(store.getState().permission.injectionAllowed).toBe(false)
+
+      bridge.setPermission(true)
+      store.scrubStart(0)
+      request.mockReturnValueOnce(currentReceipt)
+      store.scrubCommit(6)
+      bridge.push('player.stateChanged', { ...player, time: 6, lastAppliedScrubCommitId: 12 })
+      resolveOld({ commitId: 11 })
+      await Promise.resolve()
+      expect(store.getState().scrub).toEqual({ active: false, value: 6, pending: true })
+      expect(store.getState().actionError).toBeNull()
+
+      resolveCurrent({ commitId: 12 })
+      await Promise.resolve()
+      expect(store.getState().scrub).toEqual({ active: false, value: 0 })
+      expect(store.getState().player.time).toBe(6)
+      expect(request.mock.calls.filter(([method]) => method === 'player.scrubEnd')).toEqual([
+        ['player.scrubEnd', { seconds: 14 }],
+        ['player.scrubEnd', { seconds: 6 }],
+      ])
+    } finally {
+      store.reset()
+      bridge.close()
+    }
+  })
+
   it('drops scrub when the loaded motion identity changes', async () => {
     const { bridge, store } = await startedStore()
     await store.selectMotion('hikari-no-saki', true)

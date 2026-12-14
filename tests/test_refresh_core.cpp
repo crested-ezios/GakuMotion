@@ -2514,6 +2514,8 @@ static void TestSecondaryPhysicsConfig()
 	core.ApplyDeclarativeConfig();
 	Check(!core.config.beforeQuartzExperiment && !core.guiBeforeQuartzExperiment.load(),
 	      "declarative physics off cannot retain BeforeQuartz");
+	Check(RuntimeConfig::DefaultTemplate().find("photography_native_only") == std::string::npos,
+	      "new configs omit the obsolete RC4 fallback switch");
 	fs::remove(file);
 }
 
@@ -3472,6 +3474,7 @@ int main(int argc, char** argv)
  TestGkClipWristOverrideSpaces();
  TestAuxQuaternionSignInvariance();
  TestForearmGetchaAuxRegression();
+ TestWristTwistContinuityRegression();
  TestForearmAuxContinuityConfig();
  TestPlayerSeekSync();
  TestPlaybackSpeedAndClock();

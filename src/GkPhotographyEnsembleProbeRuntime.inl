@@ -17,6 +17,7 @@ namespace PhotographyEnsembleProbe
     inline policy::Frame frame;
     inline policy::ReadinessLatch readiness;
     inline policy::Frame previousFrame;
+    inline policy::LogGate logGate;
     inline policy::ExtraActorEvidence extraActors;
     inline uint64_t extraRosterEpoch{};
     inline void *presenterClass{}, *modelClass{}, *threeDClass{}, *settingClass{}, *photoActorClass{}, *actorInterface{}, *actorClass{};
@@ -178,23 +179,27 @@ namespace PhotographyEnsembleProbe
         if (!Call(StageLoader::componentGo, presenter, nullptr, go) || !go ||
             StageLoader::SceneOfFreshGo(go) != g_sceneOwner.sceneHandle) return Fail("ensemble owner scene changed");
         void *model{}, *threeD{}, *settings{}, *layout{};
+        int capacity{};
         if (!FieldValue(presenter, modelField, model) || !(model = roots.Keep(model)) ||
             !FieldValue(presenter, threeDField, threeD) || !(threeD = roots.Keep(threeD)) ||
             g_faceRuntime.objectClass(model) != modelClass || g_faceRuntime.objectClass(threeD) != threeDClass ||
             !Call(getSettings, model, nullptr, settings) || !(settings = roots.Keep(settings)) ||
-            g_faceRuntime.objectClass(settings) != settingClass || !Int(getCapacity, settings, frame.capacity) ||
-            frame.capacity < 1 || frame.capacity > int(policy::SlotLimit) ||
+            g_faceRuntime.objectClass(settings) != settingClass || !Int(getCapacity, settings, capacity) ||
+            capacity < 1 || capacity > int(policy::SlotLimit) ||
             !Call(getLayout, threeD, nullptr, layout) || !(layout = roots.Keep(layout)))
             return Fail("ensemble layout/capacity unavailable or exceeds supported three-slot bound");
-        frame.owner = g_sceneOwner.presenterIdentity; frame.scene = g_sceneOwner.sceneHandle;
-        frame.layout = reinterpret_cast<uintptr_t>(layout);
-        for (int index = 0; index < frame.capacity; ++index)
+        policy::Frame next{};
+        next.number = number;
+        next.owner = g_sceneOwner.presenterIdentity; next.scene = g_sceneOwner.sceneHandle;
+        next.layout = reinterpret_cast<uintptr_t>(layout);
+        next.capacity = capacity;
+        for (int index = 0; index < next.capacity; ++index)
         {
             void* wrapper{}; void* args[]{&index};
             if (!Call(getPhotoActor, threeD, args, wrapper)) return Fail("ensemble slot getter failed");
             if (!wrapper) continue;
             wrapper = roots.Keep(wrapper);
-            auto& slot = frame.slots[size_t(index)];
+            auto& slot = next.slots[size_t(index)];
             if (!wrapper || g_faceRuntime.objectClass(wrapper) != photoActorClass || !Built(wrapper, slot.built))
                 return Fail("ensemble slot wrapper unavailable");
             if (!slot.built) continue;
@@ -203,9 +208,9 @@ namespace PhotographyEnsembleProbe
                 !StageLoader::assignable || !StageLoader::assignable(actorClass, g_faceRuntime.objectClass(actor)) ||
                 !Int(StageLoader::instanceId, actor, slot.instanceId) || !slot.instanceId ||
                 !Call(StageLoader::componentGo, actor, nullptr, go) || !go ||
-                StageLoader::SceneOfFreshGo(go) != frame.scene) return Fail("ensemble actor identity/owner unavailable");
+                StageLoader::SceneOfFreshGo(go) != next.scene) return Fail("ensemble actor identity/owner unavailable");
             for (int earlier = 0; earlier < index; ++earlier)
-                if (frame.slots[size_t(earlier)].actor == reinterpret_cast<uintptr_t>(actor))
+                if (next.slots[size_t(earlier)].actor == reinterpret_cast<uintptr_t>(actor))
                     return Fail("ensemble slots alias the same actor");
             void* root = HelperGetComponentTransform(actor); void* hips = HelperGetBoneTransform(actor, 0);
             slot.actor = reinterpret_cast<uintptr_t>(actor); slot.actorRoot = reinterpret_cast<uintptr_t>(root);
@@ -217,7 +222,8 @@ namespace PhotographyEnsembleProbe
                 slot.rosterMatched = entry->instanceId == slot.instanceId;
             if (getIndex) Int(getIndex, actor, slot.controllerIndex);
         }
-        frame.available = true;
+        next.available = true;
+        frame = next;
         readyForInjection.store(readiness.Validate(frame));
         available.store(true, std::memory_order_release);
         detail.store("bounded native slot observation; visual verification pending", std::memory_order_release); return true;
@@ -229,7 +235,7 @@ namespace PhotographyEnsembleProbe
         auto evidence = withinLogBudget ? session.Observe(frame) : policy::Session::Compare(previousFrame, frame);
         if (!withinLogBudget)
         {
-            evidence.frames = policy::FrameBudget;
+            evidence.frames = session.Frames();
             // Once the diagnostic budget is over, identity changes fail closed
             // until the user explicitly restarts the observation session.
             evidence.readyForInjection = false;
@@ -240,21 +246,24 @@ namespace PhotographyEnsembleProbe
         observedFrames.store(evidence.frames); populatedSlots.store(evidence.populatedSlots);
         crossFrameAvailable.store(evidence.crossFrameAvailable); stableActorRoots.store(evidence.stableActorRoots);
         appliedComparisonAvailable.store(evidence.appliedComparisonAvailable);
-        if (withinLogBudget && g_hostContext.logInfo && (evidence.frames <= 2 || evidence.frames % 30 == 0 ||
-            evidence.changedHipsAfterApply || !evidence.snapshotAvailable))
+        const auto logDecision = logGate.Evaluate(frame, evidence, ready, withinLogBudget);
+        if (logDecision.logProbe && g_hostContext.logInfo)
         {
             g_hostContext.logInfo("[GakuMotion][PhotoEnsembleProbe] frame=%llu owner=%p scene=%d capacity=%d snapshot_available=%d populated=%u cross_frame_available=%d matching=%u actor_roots_stable=%u applied_comparison_available=%d hips_changed_after_prior_apply=%u injection_ready=%d visual_verified=0",
                 static_cast<unsigned long long>(frame.number), reinterpret_cast<void*>(frame.owner), frame.scene, frame.capacity,
                 evidence.snapshotAvailable, evidence.populatedSlots, evidence.crossFrameAvailable, evidence.matchingSlots,
                 evidence.stableActorRoots, evidence.appliedComparisonAvailable, evidence.changedHipsAfterApply, ready);
-            for (int i = 0; i < frame.capacity && i < int(policy::SlotLimit); ++i)
+            if (logDecision.logSlots)
             {
-                const auto& slot = frame.slots[size_t(i)]; const auto& p = slot.actorPose.position;
-                g_hostContext.logInfo("[GakuMotion][PhotoEnsembleSlot] frame=%llu slot=%d built=%d identity_available=%d actor=%p instance=%d controller_index=%d actor_root=%p hips=%p root_pose_available=%d root_xyz=(%.6f,%.6f,%.6f) callbacks=%u",
-                    static_cast<unsigned long long>(frame.number), i, slot.built, slot.identityAvailable,
-                    reinterpret_cast<void*>(slot.actor), slot.instanceId, slot.controllerIndex,
-                    reinterpret_cast<void*>(slot.actorRoot), reinterpret_cast<void*>(slot.hips), slot.actorPose.available,
-                    p.x, p.y, p.z, slot.callbacks);
+                for (int i = 0; i < frame.capacity && i < int(policy::SlotLimit); ++i)
+                {
+                    const auto& slot = frame.slots[size_t(i)]; const auto& p = slot.actorPose.position;
+                    g_hostContext.logInfo("[GakuMotion][PhotoEnsembleSlot] frame=%llu slot=%d built=%d identity_available=%d actor=%p instance=%d controller_index=%d actor_root=%p hips=%p root_pose_available=%d root_xyz=(%.6f,%.6f,%.6f) callbacks=%u",
+                        static_cast<unsigned long long>(frame.number), i, slot.built, slot.identityAvailable,
+                        reinterpret_cast<void*>(slot.actor), slot.instanceId, slot.controllerIndex,
+                        reinterpret_cast<void*>(slot.actorRoot), reinterpret_cast<void*>(slot.hips), slot.actorPose.available,
+                        p.x, p.y, p.z, slot.callbacks);
+                }
             }
         }
     }
@@ -262,7 +271,7 @@ namespace PhotographyEnsembleProbe
     {
         if (!Eligible())
         {
-            if (active) { session.Reset(); readiness.Reset(); extraActors.Reset(); extraRosterEpoch = 0; frame = {}; previousFrame = {}; active = false; }
+            if (active) { session.Reset(); readiness.Reset(); logGate.Reset(); extraActors.Reset(); extraRosterEpoch = 0; frame = {}; previousFrame = {}; active = false; }
             available.store(false); crossFrameAvailable.store(false); appliedComparisonAvailable.store(false);
             readyForInjection.store(false);
             return;
@@ -270,7 +279,7 @@ namespace PhotographyEnsembleProbe
         const auto generation = requestGeneration.load(std::memory_order_acquire);
         if (!active || activeGeneration != generation)
         {
-            session.Reset(); readiness.Reset(); extraActors.Reset(); extraRosterEpoch = 0; frame = {}; previousFrame = {};
+            session.Reset(); readiness.Reset(); logGate.Reset(); extraActors.Reset(); extraRosterEpoch = 0; frame = {}; previousFrame = {};
             readyForInjection.store(false); active = true; activeGeneration = generation;
         }
         if (!number) return;

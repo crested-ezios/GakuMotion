@@ -127,10 +127,24 @@ Write-Host "=== [1/4] Build and run offline unit tests (MSVC) ===" -ForegroundCo
 if ($LASTEXITCODE -ne 0) { throw "Unit test build failed (exit=$LASTEXITCODE)" }
 Write-Host "  built: $testExe" -ForegroundColor Green
 
-& $testExe $RepoRoot
-$testExit = $LASTEXITCODE
+# Core fixtures use fixed names inside the process temp directory.
+# Keep concurrent release runs in separate fixture directories.
+$coreFixtureDir = Join-Path ([IO.Path]::GetFullPath($buildDir)) ("core-fixtures-" + [Guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Path $coreFixtureDir | Out-Null
+$previousCoreTemp = $env:TEMP
+$previousCoreTmp = $env:TMP
+try {
+    $env:TEMP = $coreFixtureDir
+    $env:TMP = $coreFixtureDir
+    & $testExe $RepoRoot
+    $testExit = $LASTEXITCODE
+} finally {
+    [Environment]::SetEnvironmentVariable('TEMP', $previousCoreTemp)
+    [Environment]::SetEnvironmentVariable('TMP', $previousCoreTmp)
+}
 if ($testExit -ne 0) {
     Write-Host "Unit tests FAILED (exit=$testExit)" -ForegroundColor Red
+    Write-Host "  Core fixtures: $coreFixtureDir" -ForegroundColor DarkGray
     exit $testExit
 }
 Write-Host "  all unit tests passed" -ForegroundColor Green

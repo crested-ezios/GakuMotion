@@ -4,6 +4,8 @@
 #include "../GkBlendshapePlayer.hpp"
 #include "../GkEyePose.hpp"
 #include "../GkWaistSupport.hpp"
+#include "GkForearmAuxContinuity.hpp"
+#include <memory>
 #include <array>
 #include <string>
 #include <unordered_map>
@@ -105,6 +107,10 @@ namespace GakuMotion
 		float bindGroundLift{0.0f};
 		float calibratedRootHeight{0.0f};
 		std::vector<float> compensatedRootY;
+		// Bindings are copied for currentBinding every tick. Share immutable keys.
+		using WristTracks = std::array<aux_model::WristTwistTrack, 2>;
+		std::shared_ptr<const WristTracks> wristTracks;
+		bool wristUsesRest{false};
 		bool clipGroundAnchored{false};
 		bool clipBindingDirty{false};
 		float lastGeometryProbeTime{-99.0f};
@@ -164,6 +170,7 @@ namespace GakuMotion
 			bindGroundLift = 0.0f;
 			calibratedRootHeight = 0.0f;
 			compensatedRootY.clear();
+			wristTracks.reset();
 			clipGroundAnchored = false;
 			clipBindingDirty = false;
 			lastGeometryProbeTime = -99.0f;

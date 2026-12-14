@@ -21,6 +21,7 @@
 #include "GakuMotionDiagnostics.h"
 #include "GakuMotionSceneNodes.h"
 #include "GakuPhysicsDiagnostics.h"
+#include "GakuStageMotionInput.h"
 #include "../GkJsonLite.hpp"
 
 #include <algorithm>
@@ -2350,6 +2351,39 @@ namespace GakuMotion::autotools
 			}
 			slotsJson += "]";
 
+			std::string stageAnchorJson = "{\"active\":false,\"mode\":\"none\",\"position\":[0,0,0],\"rotation\":[0,0,0,1]}";
+			if (hooks_.queryService)
+			{
+				GakuStagePlacementAnchorV1 anchorSvc{};
+				if (hooks_.queryService(kGakuStagePlacementAnchorService,
+					kGakuStagePlacementAnchorVersion, sizeof(anchorSvc), &anchorSvc) == GAKU_OK &&
+					anchorSvc.abiVersion == kGakuStagePlacementAnchorVersion &&
+					anchorSvc.structSize == sizeof(anchorSvc) &&
+					anchorSvc.read)
+				{
+					GakuStagePlacementAnchor anchor{};
+					if (anchorSvc.read(&anchor) &&
+						anchor.abiVersion == kGakuStagePlacementAnchorVersion &&
+						anchor.structSize == sizeof(anchor))
+					{
+						const bool active = anchor.valid != 0u && anchor.followStage != 0u &&
+							anchor.mode == GAKU_STAGE_ANCHOR_STAGE_MARK && anchor.ownerScene != 0 &&
+							std::isfinite(anchor.position[0]) && std::isfinite(anchor.position[1]) &&
+							std::isfinite(anchor.position[2]);
+						const char* modeName = anchor.mode == GAKU_STAGE_ANCHOR_STAGE_MARK
+							? "stage_mark" : (!anchor.followStage ? "photography" : "none");
+						stageAnchorJson = std::string("{\"active\":") + JBool(active) +
+							",\"mode\":" + JStr(modeName) +
+							",\"revision\":" + JUInt(anchor.stageRevision) +
+							",\"position\":[" + JNum(anchor.position[0]) + "," +
+							JNum(anchor.position[1]) + "," + JNum(anchor.position[2]) + "]" +
+							",\"rotation\":[" + JNum(anchor.rotation[0]) + "," +
+							JNum(anchor.rotation[1]) + "," + JNum(anchor.rotation[2]) + "," +
+							JNum(anchor.rotation[3]) + "]}";
+					}
+				}
+			}
+
 			return "{\"ok\":true,\"action\":" + JStr(action) +
 				",\"active\":" + JBool(fm.active != 0) +
 				",\"available\":" + JBool(fm.available != 0) +
@@ -2360,6 +2394,7 @@ namespace GakuMotion::autotools
 				",\"selectedSlotIndex\":" + JNum(fm.selectedSlotIndex) +
 				",\"revision\":" + JUInt(fm.revision) +
 				",\"actorEpoch\":" + JUInt(fm.actorEpoch) +
+				",\"stageAnchor\":" + stageAnchorJson +
 				",\"slots\":" + slotsJson + "}";
 		}
 

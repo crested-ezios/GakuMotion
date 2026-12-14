@@ -7,7 +7,7 @@
 
 namespace GakuMotion::photography_ensemble_probe
 {
-    inline constexpr unsigned SlotLimit = 3, FrameBudget = 120;
+    inline constexpr unsigned SlotLimit = 3, FrameBudget = 120, MissingSnapshotBudget = FrameBudget * 4;
     struct Pose
     {
         Vector3 position;
@@ -130,13 +130,87 @@ namespace GakuMotion::photography_ensemble_probe
             return ready_;
         }
     };
+    struct LogDecision
+    {
+        bool logProbe{};
+        bool logSlots{};
+    };
+    class LogGate
+    {
+        struct SlotKey
+        {
+            uintptr_t actor{}, actorRoot{}, hips{};
+            int instanceId{}, controllerIndex{-1};
+            bool built{}, identityAvailable{}, rosterMatched{}, rootPoseAvailable{}, hasCallbacks{};
+            bool operator==(const SlotKey&) const noexcept = default;
+        };
+        struct StateKey
+        {
+            uintptr_t owner{}, layout{};
+            int scene{}, capacity{};
+            unsigned populatedSlots{}, matchingSlots{}, stableActorRoots{};
+            bool snapshotAvailable{}, crossFrameAvailable{}, appliedComparisonAvailable{}, ready{};
+            std::array<SlotKey, SlotLimit> slots{};
+            bool operator==(const StateKey&) const noexcept = default;
+        };
+        bool hasLogged_{};
+        StateKey last_{};
+        static StateKey BuildKey(const Frame& frame, const Evidence& evidence, bool ready) noexcept
+        {
+            StateKey key;
+            key.owner = frame.owner;
+            key.layout = frame.layout;
+            key.scene = frame.scene;
+            key.capacity = frame.capacity;
+            key.populatedSlots = evidence.populatedSlots;
+            key.matchingSlots = evidence.matchingSlots;
+            key.stableActorRoots = evidence.stableActorRoots;
+            key.snapshotAvailable = evidence.snapshotAvailable;
+            key.crossFrameAvailable = evidence.crossFrameAvailable;
+            key.appliedComparisonAvailable = evidence.appliedComparisonAvailable;
+            key.ready = ready;
+            if (evidence.snapshotAvailable)
+            {
+                const int limit = frame.capacity > 0
+                    ? (frame.capacity < int(SlotLimit) ? frame.capacity : int(SlotLimit))
+                    : 0;
+                for (int i = 0; i < limit; ++i)
+                {
+                    const auto& s = frame.slots[size_t(i)];
+                    key.slots[size_t(i)] = {
+                        s.actor, s.actorRoot, s.hips, s.instanceId, s.controllerIndex,
+                        s.built, s.identityAvailable, s.rosterMatched, s.actorPose.available,
+                        s.identityAvailable && s.callbacks > 0
+                    };
+                }
+            }
+            return key;
+        }
+    public:
+        void Reset() noexcept { hasLogged_ = false; last_ = {}; }
+        LogDecision Evaluate(const Frame& frame, const Evidence& evidence, bool ready, bool withinLogBudget) noexcept
+        {
+            if (!withinLogBudget) return {};
+            const StateKey current = BuildKey(frame, evidence, ready);
+            if (!hasLogged_ || !(current == last_))
+            {
+                hasLogged_ = true;
+                last_ = current;
+                return {true, evidence.snapshotAvailable};
+            }
+            return {};
+        }
+    };
     class Session
     {
         Frame previous_{};
         unsigned frames_{};
+        unsigned missingFrames_{};
     public:
-        void Reset() { previous_ = {}; frames_ = 0; }
-        bool Exhausted() const noexcept { return frames_ >= FrameBudget; }
+        void Reset() { previous_ = {}; frames_ = 0; missingFrames_ = 0; }
+        unsigned Frames() const noexcept { return frames_; }
+        unsigned MissingFrames() const noexcept { return missingFrames_; }
+        bool Exhausted() const noexcept { return frames_ >= FrameBudget || missingFrames_ >= MissingSnapshotBudget; }
         static Evidence Compare(const Frame& previous_, const Frame& next)
         {
             Evidence e;
@@ -182,6 +256,7 @@ namespace GakuMotion::photography_ensemble_probe
             auto e = Compare(previous_, next);
             if (!next.available)
             {
+                ++missingFrames_;
                 e.frames = frames_;
                 return e;
             }

@@ -216,13 +216,39 @@ namespace EnsemblePhysicsRuntimeFixture {
         Check(g_ensemblePhysics[0].actual == 1 && g_ensemblePhysics[0].fallback.GetStats().frames == 1 &&
             !core.TrackForSlot(0)->controller.fallbackMuteAnimator,
             "pending native jobs outside Photography retain their existing fallback behavior");
+        Check(SelectSecondaryPhysicsBackend(0, true, true) == 0 &&
+            SelectSecondaryPhysicsBackend(1, false, true) == 1 &&
+            SelectSecondaryPhysicsBackend(2, true, true) == 2 &&
+            SelectSecondaryPhysicsBackend(2, false, true) == 0 &&
+            SelectSecondaryPhysicsBackend(2, false, false) == 1,
+            "Photography only runs built-in springs on explicit selection");
         stale = -1;
         publish(0, 78);
         fail = 0;
         publish(0, 79, true);
-        Check(g_ensemblePhysics[0].actual == 1 && g_ensemblePhysics[0].fallback.GetStats().frames == 2 &&
-            core.TrackForSlot(0)->controller.fallbackMuteAnimator,
-            "a rejected native job in Photography activates the existing muted fallback");
+        Check(g_ensemblePhysics[0].actual == 0 && g_ensemblePhysics[0].fallback.GetStats().frames == 1 &&
+            !core.TrackForSlot(0)->controller.fallbackMuteAnimator &&
+            core.formation.slots[0].physicsBackend.rfind("native unavailable:", 0) == 0,
+            "rejected native job in Photography stays off");
+        const auto control = std::filesystem::temp_directory_path() / "gkmotion_rc4_physics_upgrade.json";
+        core.config.path = control.string();
+        WriteTextFile(control, R"({"secondary_physics":{"backend":"native","photography_native_only":false,"preserve_animator":false,"sleeve_muscle_diagnostics":false}})");
+        Check(!core.config.EnsureFileExists() && core.config.Reload(), "read the unchanged RC4 physics defaults");
+        publish(0, 80, true);
+        Check(g_ensemblePhysics[0].actual == 0 && g_ensemblePhysics[0].fallback.GetStats().frames == 1 &&
+            !core.TrackForSlot(0)->controller.fallbackMuteAnimator, "RC4 false cannot opt users into fallback");
+        WriteTextFile(control, R"({"secondary_physics":{"backend":"fallback"}})");
+        Check(core.config.Reload(), "read explicit fallback");
+        publish(0, 81, true);
+        Check(g_ensemblePhysics[0].actual == 1 && core.TrackForSlot(0)->controller.fallbackMuteAnimator,
+            "explicit fallback remains available in Photography");
+        WriteTextFile(control, R"({"secondary_physics":{"backend":"native"}})");
+        Check(core.config.Reload(), "return to native");
+        fail = -1;
+        publish(0, 82, true);
+        Check(g_ensemblePhysics[0].actual == 2 && !core.TrackForSlot(0)->controller.fallbackMuteAnimator,
+            "native recovery releases fallback mute");
+        std::filesystem::remove(control);
         ClearSecondaryPhysics(true);
     }
 

@@ -229,7 +229,8 @@ namespace GakuMotion
 		return nullptr;
 	}
 
-	inline void IdolController::ApplyAuxModelToBinding(const IdolBoneBinding& b) const
+	inline void IdolController::ApplyAuxModelToBinding(const IdolBoneBinding& b,
+	                                               const aux_model::WristReferences* wrists) const
 	{
 		if (!fnSetLocalRotation || !fnGetLocalRotation) return;
 
@@ -267,8 +268,10 @@ namespace GakuMotion
 				srcValid[hid] = true;
 			}
 
-			float angleDeg = forearmHContinuity && aux_model::IsForearmBendSupport(m)
-				? aux_model::EvaluateForearmBendSupport(m, srcLocal[hid])
+			const float reference = wrists && aux_model::IsWristTwistSupport(m)
+				? (*wrists)[hid - 17] : aux_model::WristTwistTrack::missing;
+			float angleDeg = forearmHContinuity && aux_model::IsAuxTwistContinuityChannel(m)
+				? aux_model::EvaluateAuxTwistContinuity(m, srcLocal[hid], reference)
 				: aux_model::EvaluateAuxAngleDeg(m, srcLocal[hid]);
 			// 模型是在一支完整舞曲的旋转流形上标定的，超出范围时钳到训练域附近，
 			// 避免多项式在未见姿态上的自由外插。

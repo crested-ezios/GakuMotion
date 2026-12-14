@@ -41,6 +41,7 @@ namespace GakuMotion
 
 		// 2. 骨骼覆盖集合始终指向最新合成结果，并刷新主锚点世界姿态
 		RefreshFormationAnchorPose();
+		RefreshStagePlacementAnchor();
 		if (!formation.active || formationTracks.empty()) player.controller.SetBoneOverrides(&effectiveOverrides);
 
 		// 3. 姿态灌入（仅新物理帧首个 Actor 推进全局时钟，同帧其余 Actor 仅应用姿态）
@@ -80,9 +81,11 @@ namespace GakuMotion
 			{
 				const auto& slot = formation.slots[static_cast<size_t>(slotIdx)];
 				actorController.CopyRuntimeConfigurationFrom(player.controller);
-				if (formationAnchorCaptured)
+				Vector3 effAnchorPos{};
+				Quaternion effAnchorRot = Quaternion::Identity();
+				if (ResolveEffectiveStageAnchor(effAnchorPos, effAnchorRot))
 				{
-					actorController.SetReferenceAnchor(formationAnchorPos, formationAnchorRot);
+					actorController.SetReferenceAnchor(effAnchorPos, effAnchorRot);
 				}
 				else
 				{
@@ -192,13 +195,15 @@ namespace GakuMotion
 						                        : (!allActiveActors.empty() ? allActiveActors.front() : actor));
 					CameraStageAnchor stageAnchor{};
 					float placementYawDegrees = player.controller.placementYawDegrees;
-					if (formationAnchorCaptured)
+					Vector3 effCamAnchorPos{};
+					Quaternion effCamAnchorRot = Quaternion::Identity();
+					if (ResolveEffectiveStageAnchor(effCamAnchorPos, effCamAnchorRot))
 					{
 						// Keep VMD camera rigidly bound to the formation stage origin,
 						// independent of individual slot offsets or placement yaw.
 						stageAnchor.valid = true;
-						stageAnchor.origin = formationAnchorPos;
-						stageAnchor.rotation = formationAnchorRot;
+						stageAnchor.origin = effCamAnchorPos;
+						stageAnchor.rotation = effCamAnchorRot;
 						placementYawDegrees = 0.0f;
 					}
 					else if (const auto* anchorPlayer = PlayerForActor(anchorPtr))
@@ -217,7 +222,14 @@ namespace GakuMotion
 			return;
 		}
 
-		player.controller.ClearReferenceAnchor();
+		if (stagePlacementAnchorActive)
+		{
+			player.controller.SetReferenceAnchor(stagePlacementAnchorPos, stagePlacementAnchorRot);
+		}
+		else
+		{
+			player.controller.ClearReferenceAnchor();
+		}
 		if (const auto* entry = sceneActorRegistry.Find(actor))
 		{
 			ApplyActorRestBaseline(entry->token, entry->instanceId, player.controller, actor);
@@ -266,9 +278,18 @@ namespace GakuMotion
 			camera.LoadTrack(player.currentMotionDir, player.clip);
 			player.cameraSourceDuration = camera.track.frames.empty() ? 0.0f :
 				static_cast<float>(camera.track.frames.size()) / camera.track.fps;
+			CameraStageAnchor soloStageAnchor{};
+			if (stagePlacementAnchorActive)
+			{
+				soloStageAnchor.valid = true;
+				soloStageAnchor.origin = stagePlacementAnchorPos +
+					stagePlacementAnchorRot.Rotate(player.controller.initialPositionOffset);
+				soloStageAnchor.rotation = stagePlacementAnchorRot;
+			}
 			camera.Tick(player.state == PlaybackState::Playing || player.state == PlaybackState::Paused || player.state == PlaybackState::Preview,
 			            player.CameraSourceTime(), cameraDeltaTime >= 0.0f ? cameraDeltaTime : deltaTime,
-			            actor, physicalFrame, player.controller.placementYawDegrees);
+			            actor, physicalFrame, player.controller.placementYawDegrees,
+			            soloStageAnchor.valid ? &soloStageAnchor : nullptr);
 		}
 
 		// 4. 角色状态快照（供面板/日志）

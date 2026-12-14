@@ -72,6 +72,7 @@ namespace GakuMotion
 					if (existing.boneTransforms[i]) ++existing.boundBoneCount;
 					if (hid == 54) existing.upperChestInClip = true;
 				}
+				existing.wristTracks.reset();
 				UpdateClipGroundAnchor(existing, clip);
 				existing.clipBindingDirty = false;
 				existing.lastGeometryProbeTime = -99.0f;
@@ -195,6 +196,13 @@ namespace GakuMotion
 			if (b.actorTransform)
 			{
 				b.restRootPos = b.restActorRot.Inverse().Rotate(hipsWorld - b.restActorPos);
+				if (std::hypot(b.restRootPos.x, b.restRootPos.z) > 0.35f)
+				{
+					GM_DEBUG("[GakuMotion][Bind] Zeroing contaminated horizontal restRootPos (x=%.3f z=%.3f -> 0) for actor=%p",
+					         b.restRootPos.x, b.restRootPos.z, actor);
+					b.restRootPos.x = 0.0f;
+					b.restRootPos.z = 0.0f;
+				}
 			}
 			else
 			{

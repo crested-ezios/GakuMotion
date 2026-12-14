@@ -142,7 +142,7 @@ namespace GakuMotion
 
 		void Configure(const wchar_t* pluginsRoot, GbbLogFn log, void* context)
 		{
-			if (pluginsRoot && *pluginsRoot) path_ = std::wstring(pluginsRoot) + L"/GakuBurstBridge.dll";
+			if (pluginsRoot && *pluginsRoot) path_ = std::wstring(pluginsRoot) + L"\\GakuBurstBridge.dll";
 			config_ = {};
 			config_.size = sizeof(config_);
 			config_.version = GBB_API_VERSION;

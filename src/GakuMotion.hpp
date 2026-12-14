@@ -81,6 +81,54 @@ namespace GakuMotion
 		Vector3 formationAnchorPos{0.0f, 0.0f, 0.0f};
 		Quaternion formationAnchorRot{0.0f, 0.0f, 0.0f, 1.0f};
 		bool formationAnchorCaptured{false};
+		bool stagePlacementAnchorActive{false};
+		Vector3 stagePlacementAnchorPos{0.0f, 0.0f, 0.0f};
+		Quaternion stagePlacementAnchorRot{0.0f, 0.0f, 0.0f, 1.0f};
+		uint64_t stagePlacementAnchorRevision{0};
+		bool (*fnQueryStagePlacementAnchor)(Vector3& outPos, Quaternion& outRot, uint64_t& outRevision){nullptr};
+
+		void RefreshStagePlacementAnchor() noexcept
+		{
+			if (fnQueryStagePlacementAnchor)
+			{
+				Vector3 pos{};
+				Quaternion rot = Quaternion::Identity();
+				uint64_t rev = 0;
+				if (fnQueryStagePlacementAnchor(pos, rot, rev) &&
+					std::isfinite(pos.x) && std::isfinite(pos.y) && std::isfinite(pos.z))
+				{
+					const float n2 = Quaternion::Dot(rot, rot);
+					if (std::isfinite(n2) && n2 > 1e-8f)
+					{
+						stagePlacementAnchorPos = pos;
+						stagePlacementAnchorRot = rot.Normalized();
+						stagePlacementAnchorRevision = rev;
+						stagePlacementAnchorActive = true;
+						return;
+					}
+				}
+			}
+			stagePlacementAnchorActive = false;
+			stagePlacementAnchorPos = {0.0f, 0.0f, 0.0f};
+			stagePlacementAnchorRot = Quaternion::Identity();
+		}
+
+		bool ResolveEffectiveStageAnchor(Vector3& outPos, Quaternion& outRot) const noexcept
+		{
+			if (stagePlacementAnchorActive)
+			{
+				outPos = stagePlacementAnchorPos;
+				outRot = stagePlacementAnchorRot;
+				return true;
+			}
+			if (formationAnchorCaptured)
+			{
+				outPos = formationAnchorPos;
+				outRot = formationAnchorRot;
+				return true;
+			}
+			return false;
+		}
 		uint64_t formationLastFrame{0};
 		uint64_t formationCameraFrame{0};
 		std::unordered_set<void*> formationFrameWrittenActors;

@@ -76,7 +76,7 @@ public:
         return index < slots_.size() ? slots_[index] : empty;
     }
     void Configure(const wchar_t* root,GbbLogFn log,void* context) {
-        if (root && *root) path_=std::wstring(root)+L"/GakuBurstBridge.dll";
+        if (root && *root) path_=std::wstring(root)+L"\\GakuBurstBridge.dll";
         config_={}; config_.size=sizeof(config_); config_.version=GBB_API_VERSION;
         config_.log=log; config_.log_context=context;
     }

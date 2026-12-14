@@ -284,11 +284,10 @@ static void RunActorPhysicsAndProbes(
 			                                                      core.config.sleeveMuscleDiagnostics, filterSceneForces);
 			const std::string reason = requested == 2 ? g_burstBridge.reason : requested == 1 ? "fallback" : "off";
 			const bool pending = IsNativePhysicsPending(requested, reason);
-			const bool waitForNative = filterSceneForces && pending;
-			const int actual = requested == 0 || waitForNative ? 0 : native ? 2 : 1;
+			const int actual = SelectSecondaryPhysicsBackend(requested, native, filterSceneForces);
 			if (g_physicsActual == 1 && actual != 1) g_fallbackPhysics.Restore(player.controller);
 			g_physicsActual = actual;
-			SyncFallbackAnimatorMute(player.controller, activeActor, binding->second, !native && !pending);
+			SyncFallbackAnimatorMute(player.controller, activeActor, binding->second, actual == 1 && !pending);
 			if (g_physicsActual == 1)
 			{
 				// Original engine jobs have completed at this LateUpdate callback.
@@ -332,10 +331,23 @@ static void RunActorPhysicsAndProbes(
 			if (reason != g_physicsReason)
 			{
 				g_physicsReason = reason;
-				// Transient by design: native_pending resolves to native within a
-				// frame or two, so this is a trace, not a warning.
-				GM_DEBUG("[GakuMotion][Physics] requested=%d actual=%d reason=%s", requested, g_physicsActual,
-					reason.c_str());
+				if (requested == 2 && !native && !pending)
+				{
+					GM_WARN("[GakuMotion][Physics] requested=%d actual=%d reason=%s", requested, g_physicsActual,
+					        reason.c_str());
+				}
+				else if (pending)
+				{
+					// Transient by design: native_pending resolves to native within a
+					// frame or two, so this is a trace, not a warning.
+					GM_DEBUG("[GakuMotion][Physics] requested=%d actual=%d reason=%s", requested, g_physicsActual,
+					         reason.c_str());
+				}
+				else
+				{
+					GM_INFO("[GakuMotion][Physics] requested=%d actual=%d reason=%s", requested, g_physicsActual,
+					        reason.c_str());
+				}
 			}
 		}
 	}

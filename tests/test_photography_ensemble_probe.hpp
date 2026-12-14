@@ -79,4 +79,97 @@ static void TestPhotographyEnsembleProbe()
     Frame available = f; available.number = FrameBudget + 100; available.available = true;
     e = session.Observe(available);
     Check(e.frames==1&&e.snapshotAvailable,"first available frame starts at budget count 1 after load");
+
+    // Missing-snapshot exhaustion: prolonged unavailability eventually exhausts the session.
+    session.Reset();
+    for (unsigned i = 0; i < MissingSnapshotBudget; ++i)
+    {
+        unavailable.number = i + 1;
+        unavailable.available = false;
+        e = session.Observe(unavailable);
+    }
+    Check(session.Exhausted() && session.Frames() == 0 && session.MissingFrames() == MissingSnapshotBudget,
+        "missing snapshots exhaust the probe session after MissingSnapshotBudget frames");
+    available.number = MissingSnapshotBudget + 1;
+    e = session.Observe(available);
+    Check(!e.snapshotAvailable && e.frames == 0,
+        "exhausted missing-snapshot session does not observe further frames");
+    session.Reset();
+    e = session.Observe(available);
+    Check(!session.Exhausted() && e.frames == 1 && e.snapshotAvailable,
+        "explicit reset clears missing-snapshot exhaustion");
+
+    // LogGate throttling: only log meaningful transitions/anomalies within budget,
+    // never every playback frame (changedHipsAfterApply) or repeated missing snapshots,
+    // and only log slots when snapshotAvailable is true.
+    LogGate gate;
+    Frame miss{}; miss.number = 1; miss.available = false;
+    Evidence missEv = Session::Compare({}, miss);
+    auto d = gate.Evaluate(miss, missEv, false, true);
+    Check(d.logProbe && !d.logSlots,
+        "initial missing-snapshot frame logs probe state once without slot spam");
+    for (uint64_t n = 2; n <= 10; ++n)
+    {
+        miss.number = n;
+        missEv = Session::Compare({}, miss);
+        d = gate.Evaluate(miss, missEv, false, true);
+        Check(!d.logProbe && !d.logSlots,
+            "repeated missing-snapshot frames are throttled by LogGate");
+    }
+
+    Frame prev{}; Frame cur{};
+    cur.number = 11; cur.owner = 10; cur.scene = 20; cur.layout = 30; cur.capacity = 3; cur.available = true;
+    for (unsigned i = 0; i < 3; ++i)
+    {
+        auto& s = cur.slots[i];
+        s.actor = 100 + i; s.actorRoot = 200 + i; s.hips = 300 + i; s.instanceId = 400 + int(i);
+        s.identityAvailable = s.built = s.rosterMatched = true; s.callbacks = 1;
+        s.actorPose.available = s.beforePose.available = s.appliedPose.available = true;
+        s.actorPose.position = {float(i), 0, 0}; s.beforePose.position = {float(i), 1, 0}; s.appliedPose = s.beforePose;
+    }
+    Evidence ev1 = Session::Compare(prev, cur);
+    d = gate.Evaluate(cur, ev1, false, true);
+    Check(d.logProbe && d.logSlots,
+        "transition to available snapshot logs both probe and slots");
+
+    prev = cur; ++cur.number;
+    Evidence ev2 = Session::Compare(prev, cur);
+    d = gate.Evaluate(cur, ev2, true, true);
+    Check(d.logProbe && d.logSlots,
+        "transition to cross-frame readiness logs both probe and slots");
+
+    for (int i = 0; i < 10; ++i)
+    {
+        prev = cur; ++cur.number;
+        cur.slots[0].beforePose.position.x += 0.05f;
+        cur.slots[1].callbacks += 1;
+        Evidence playEv = Session::Compare(prev, cur);
+        Check(playEv.changedHipsAfterApply > 0, "playback fixture advances hips pose");
+        d = gate.Evaluate(cur, playEv, true, true);
+        Check(!d.logProbe && !d.logSlots,
+            "steady playback with changedHipsAfterApply and advancing callbacks does not spam logs");
+    }
+
+    prev = cur; ++cur.number;
+    cur.slots[0].rosterMatched = false;
+    Evidence anomalyEv = Session::Compare(prev, cur);
+    d = gate.Evaluate(cur, anomalyEv, false, true);
+    Check(d.logProbe && d.logSlots,
+        "anomaly transition (readiness loss / roster mismatch) logs immediately");
+    prev = cur; ++cur.number;
+    Evidence repeatAnomaly = Session::Compare(prev, cur);
+    d = gate.Evaluate(cur, repeatAnomaly, false, true);
+    Check(!d.logProbe && !d.logSlots,
+        "persistent unchanged anomaly does not spam subsequent frames");
+
+    cur.slots[0].rosterMatched = true; ++cur.number;
+    Evidence outOfBudgetEv = Session::Compare(prev, cur);
+    d = gate.Evaluate(cur, outOfBudgetEv, true, false);
+    Check(!d.logProbe && !d.logSlots,
+        "LogGate suppresses even state transitions once log budget is exhausted");
+
+    gate.Reset();
+    d = gate.Evaluate(cur, outOfBudgetEv, true, true);
+    Check(d.logProbe && d.logSlots,
+        "LogGate reset allows logging again on a new session");
 }
