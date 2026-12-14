@@ -22,6 +22,7 @@
 #include "GkJsonLite.hpp"
 #include "GkBoneOverride.hpp"
 #include "GkRuntimeConfig.hpp"
+#include "GkLiveActorPropPolicy.hpp"
 #include "GkIdolController.hpp"
 #include "GkMotionPlayer.hpp"
 #include "GkHotkey.hpp"
@@ -3509,6 +3510,13 @@ int main(int argc, char** argv)
  TestSourceMatchedRootY();
  TestAutomaticSoleContacts();
  TestExperimentalSoleIkTarget();
+ {
+ BeginTest("Attached prop visibility");
+ using namespace GakuMotion::live_actor_props;
+ Check(IsSupportedPair("Root_Microphone","Prop_Microphone(Clone)"),"matched prop");
+ Check(!IsSupportedPair("Root_Hair","Prop_Hair"),"protected mesh");
+ Check(!IsSupportedPair("Root_A","Prop_B"),"unrelated");
+ }
  TestClipSwitchKeepsActorRest();
  TestPreviewWaitsForHumanoid();
  TestSceneIsolation();

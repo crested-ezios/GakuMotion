@@ -164,6 +164,7 @@ static void MotionActorTickImpl(void* activeActor, float deltaTime, const char*&
 	if (isNewPhysicalFrame) TickPortraitExtractionOnMainThread();
 	if (isNewPhysicalFrame) core.ProcessPendingGuiCommands();
 	TickPhotographyEnsemble(core, unityFrame, activeActor);
+	if (isNewPhysicalFrame) RosterVisibility::Tick(core);
 	void* anim = g_motionSceneAllowed && player.state != GakuMotion::PlaybackState::Stopped
 		             ? HelperGetActorAnimator(activeActor)
 		             : nullptr;
