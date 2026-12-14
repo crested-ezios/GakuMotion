@@ -24,6 +24,7 @@
 #include "GkRuntimeConfig.hpp"
 #include "GkIdolController.hpp"
 #include "GkMotionPlayer.hpp"
+#include "GkPhotographyEnsembleProbe.hpp"
 #include "GkHotkey.hpp"
 #include "GkFaceRuntime.hpp"
 #include "GakuMotion.hpp"
@@ -3504,6 +3505,14 @@ int main(int argc, char** argv)
  EnsemblePhysicsRuntimeFixture::TestPausedSixActorPreReleaseAndDepartedCleanup();
 #endif
  TestEnsemblePlacement();
+ {
+ BeginTest("Live roster is admission scoped");
+ using namespace GakuMotion::photography_ensemble_probe;
+ Check(AdmittedLiveRoster(true,true,true,1,2),"active owner");
+ Check(!AdmittedLiveRoster(false,true,true,1,2),"no takeover");
+ Check(!AdmittedLiveRoster(true,true,false,1,2),"other presenter");
+ Check(!AdmittedLiveRoster(true,true,true,0,2),"lost scene");
+ }
  TestPhotographyEnsembleProbe();
  TestClipGroundAnchor();
  TestSourceMatchedRootY();
