@@ -1,6 +1,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include "GkLiveViewingGate.hpp"
 #include "GkCaptureGuard.hpp"
 #include "GkCaptureSafety.hpp"
 #include "GkGmlClient.hpp"
@@ -100,6 +101,8 @@ namespace
 			GakuMotion::host::mainThread.isMainThread(GakuMotion::host::mainThread.context);
 	}
 
+	GakuMotion::live_takeover::Api g_liveApi;
+	GakuMotion::live_takeover::ViewingGate g_liveViewingGate;
 #include "GkSceneOwnerRuntime.hpp"
 #include "GkPhotographyEnsembleProbeRuntime.inl"
 #include "GkStudioRuntime.hpp"
@@ -279,6 +282,8 @@ void MotionShutdown(void*)
 	if (GakuMotion::host::mainThread.isMainThread &&
 		GakuMotion::host::mainThread.isMainThread(GakuMotion::host::mainThread.context))
 		RevokeProtectedInjection();
+	if (ProtectionOnUnityThread() && LiveRuntime::active)
+		LiveRuntime::Tick(SceneOwnerRuntime::Read(g_currentSceneName,true),g_currentSceneName,true);
 	GakuMotion::capture::Shutdown();
 	StageLoadOverride::Shutdown();
 	StageInterop::photographyOwner = {};

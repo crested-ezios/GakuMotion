@@ -18,6 +18,7 @@
 
 #define GKMOTION_CAPTURE_DIAGNOSTICS 1
 #define GKMOTION_SCRUB_TRACE 1
+#include "GkInjectionPolicy.hpp"
 #include "GkMotionData.hpp"
 #include "GkJsonLite.hpp"
 #include "GkBoneOverride.hpp"
@@ -3505,6 +3506,15 @@ int main(int argc, char** argv)
 #endif
  TestEnsemblePlacement();
  TestPhotographyEnsembleProbe();
+ {
+ BeginTest("live takeover permission");
+ using namespace GakuMotion::injection;
+ OwnerSnapshot owner{true,1,2,true,OwnerRole::Live,false};
+ Check(PreviewContext("Live","Live",owner)==Context::Unknown,"no implicit access");
+ Check(LiveTakeoverContext(owner,1,2,true,true,true,true)==Context::Live,"confirmed session");
+ Check(LiveTakeoverContext(owner,1,3,true,true,true,true)==Context::Unknown,"scene replaced");
+ Check(LiveTakeoverContext(owner,1,2,true,true,false,true)==Context::Unknown,"running");
+ }
  TestClipGroundAnchor();
  TestSourceMatchedRootY();
  TestAutomaticSoleContacts();

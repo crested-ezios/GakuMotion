@@ -207,7 +207,8 @@ static void RunActorPhysicsAndProbes(
 {
 	if (!core.formation.active && HasEnsemblePhysics())
 		for (size_t i = 0; i < g_ensemblePhysics.size(); ++i) ClearEnsemblePhysicsSlot(i, true);
-	const bool filterSceneForces = g_sceneOwner.AllowedContext() == GakuMotion::injection::Context::Photography;
+	const bool filterSceneForces = g_sceneOwner.AllowedContext() == GakuMotion::injection::Context::Live ||
+		g_sceneOwner.AllowedContext() == GakuMotion::injection::Context::Photography;
 	if (core.formation.active)
 	{
 		if (ClearSoloPhysicsForEnsemble(core))

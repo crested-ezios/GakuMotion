@@ -202,9 +202,16 @@ void MotionRuntimeReady(void*)
 	uint32_t sceneAlignment = 0;
 	if (!StageLoader::valueSize || StageLoader::valueSize(sceneClass, &sceneAlignment) != sizeof(int))
 		g_activeSceneMethod = nullptr;
+	g_liveApi = GakuMotion::live_takeover::Api::Resolve(FindClass, StageLoader::metadata);
+	auto readStaticField = reinterpret_cast<void (*)(void*, void*)>(
+		GetProcAddress(g_gameAssembly, "il2cpp_field_static_get_value"));
+	g_liveViewingGate = GakuMotion::live_takeover::ViewingGate::Resolve(FindClass, StageLoader::metadata,
+		g_faceRuntime.findField, g_faceRuntime.fieldType, g_faceRuntime.fieldFlags,
+		readStaticField, StageLoader::valueSize);
 	const GakuMotion::capture::Callbacks protection{
-		CustomCaptureActive, nullptr, nullptr, ManualCaptureFault, ProtectedPageChanged,
-		ObserveCapture, nullptr};
+		CustomCaptureActive, BeginProtectedCapture, EndProtectedCapture, ManualCaptureFault, ProtectedPageChanged,
+		ObserveCapture, ContinueProtectedCapture,
+		[]() { return LiveRuntime::active.load(std::memory_order_acquire); }, ProtectionOnUnityThread};
 	const bool captureReady = GakuMotion::capture::Install(g_gameAssembly, FindClass, protection);
 	const bool ownerSceneReady = SceneOwnerRuntime::Resolve();
 	StageLoadOverride::nestedTypes = reinterpret_cast<decltype(StageLoadOverride::nestedTypes)>(
