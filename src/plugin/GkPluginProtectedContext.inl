@@ -374,11 +374,11 @@
 				(!g_sceneOwner.Valid() && SceneOwnerRuntime::ConfirmedUnloaded(g_boundSceneOwner.sceneHandle)));
 		if (oldSceneLost)
 		{
+			core.fixedActorLighting=false;
+			FixedActorLighting::Release();
 			// The old Scene may already have destroyed its actors. Never Rebind or
 			// restore cached Unity instances here; orphan stages have a fresh scan.
 			ClearSecondaryPhysics(true);
-			core.fixedActorLighting=false;
-			FixedActorLighting::Release();
 			core.AbandonScene();
 			HelperClearActorAnimatorCache();
 			NativeAudio::Release(GakuMotion::bgm::ReleaseReason::SceneLost);
