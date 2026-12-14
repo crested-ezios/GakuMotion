@@ -23,6 +23,7 @@
 #include "GkBoneOverride.hpp"
 #include "GkRuntimeConfig.hpp"
 #include "GkIdolController.hpp"
+#include "GkLivePreEndLoop.hpp"
 #include "GkMotionPlayer.hpp"
 #include "GkHotkey.hpp"
 #include "GkFaceRuntime.hpp"
@@ -3508,6 +3509,18 @@ int main(int argc, char** argv)
  TestClipGroundAnchor();
  TestSourceMatchedRootY();
  TestAutomaticSoleContacts();
+ {
+ BeginTest("Live pre-end repeat");
+ using namespace GakuMotion::live_pre_end;
+ Loop loop;
+ Sample s{1,2,true,true,false,true,9.5f,10,1,1};
+ Check(loop.Step(s)==Action::None,"blocked");
+ s.blocked=false;
+ Check(loop.Step(s)==Action::SeekStart,"seek");
+ Check(loop.Step(s)==Action::None,"do not resend");
+ s.time=0;
+ Check(loop.Step(s)==Action::Confirmed,"readback");
+ }
  TestExperimentalSoleIkTarget();
  TestClipSwitchKeepsActorRest();
  TestPreviewWaitsForHumanoid();
