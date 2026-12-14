@@ -278,12 +278,12 @@ void MotionShutdown(void*)
 	core.WaitForLibraryRefresh();
 	core.SetControlActive(false);
 	core.injectionPolicy.SetSceneAllowed(false);
+	if (ProtectionOnUnityThread())
+		LiveRuntime::Tick(SceneOwnerRuntime::Read(g_currentSceneName,true),g_currentSceneName,true);
 	core.injectionPolicy.SetCaptureHooksReady(false);
 	if (GakuMotion::host::mainThread.isMainThread &&
 		GakuMotion::host::mainThread.isMainThread(GakuMotion::host::mainThread.context))
 		RevokeProtectedInjection();
-	if (ProtectionOnUnityThread() && LiveRuntime::active)
-		LiveRuntime::Tick(SceneOwnerRuntime::Read(g_currentSceneName,true),g_currentSceneName,true);
 	GakuMotion::capture::Shutdown();
 	StageLoadOverride::Shutdown();
 	StageInterop::photographyOwner = {};
