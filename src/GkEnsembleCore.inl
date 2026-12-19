@@ -288,7 +288,12 @@
 				}
 				track->audioSourceDuration = 0.0f;
 				track->cameraSourceDuration = 0.0f;
-				track->controller.LoadAuxGroundTruth(track->SlotAuxReplayPath());
+				if (const auto auxPath = track->SlotAuxReplayPath(); !auxPath.empty())
+				{
+					std::error_code auxEc;
+					if (std::filesystem::exists(MotionPathFromUtf8(auxPath), auxEc) && !auxEc)
+						track->controller.LoadAuxGroundTruth(auxPath);
+				}
 			}
 			if (motion)
 			{

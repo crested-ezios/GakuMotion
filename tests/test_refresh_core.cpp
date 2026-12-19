@@ -2434,6 +2434,13 @@ static void TestSecondaryPhysicsConfig()
 	Check(core.config.secondaryPhysicsBackend == 2, "native is the default backend");
 	Check(core.config.beforeQuartzExperiment && core.config.independentActorGraph && !core.config.sleeveMuscleDiagnostics,
 	      "generated template internalizes BeforeQuartz and enables independentActorGraph on native while keeping reader diagnostics off");
+	Check(!core.config.photographySwingRenderAlignment, "photography alignment is opt-in");
+	WriteTextFile(file, R"({"secondary_physics":{"photography_swing_render_alignment":true}})");
+	core.config.Reload();
+	Check(core.config.photographySwingRenderAlignment, "explicit alignment opt-in");
+	WriteTextFile(file, R"({"secondary_physics":{"photography_swing_render_alignment":1}})");
+	core.config.Reload();
+	Check(!core.config.photographySwingRenderAlignment, "invalid alignment option resets to off");
 	Check(RuntimeConfig::DefaultTemplate().find("before_quartz_experiment") == std::string::npos,
 	      "generated template omits obsolete before_quartz_experiment toggle");
 	WriteTextFile(file, R"({"secondary_physics":{"independent_actor_graph":false}})");
@@ -2875,6 +2882,7 @@ static void TestOrderedPlaybackCommands()
 #include "test_scene_actor_selection.hpp"
 #include "test_sole_contact.hpp"
 #include "test_sole_ik.hpp"
+#include "test_actor_roster.hpp"
 #include "test_waist_support.hpp"
 #include "test_waist_support_core.hpp"
 #include "test_waist_support_integration.hpp"
@@ -3468,6 +3476,7 @@ int main(int argc, char** argv)
  TestRuntimeMouthSource();
  TestRinhaFacialFit();
  TestSceneActorSelection();
+ TestActorRoster();
  TestFaceAnimatorCaptureLifecycle();
  TestFaceRuntimeMetadata();
  TestNativeTalkOwnership();
@@ -3527,8 +3536,134 @@ int main(int argc, char** argv)
  TestAutomaticSoleContacts();
  TestExperimentalSoleIkTarget();
  TestClipSwitchKeepsActorRest();
+ {
+ BeginTest("Wrist twist transfer");
+ using namespace GakuMotion;
+ auto hand=Quaternion::FromEulerDegreesXYZ(60.f,0.f,0.f);
+ auto zero=IdolController::WristTwistShareRotation(hand,0);
+ Check(zero.x==0 && zero.w==1,"zero is neutral");
+ auto share=IdolController::WristTwistShareRotation(hand,.5f);
+ auto product=share*(share.Inverse()*hand);
+ Check(std::abs(product.x-hand.x)<1e-5f && std::abs(product.w-hand.w)<1e-5f,"hand orientation preserved");
+ Check(std::abs(share.x-.258819f)<1e-4f,"half twist");
+ }
  TestPreviewWaitsForHumanoid();
  TestSceneIsolation();
+ {
+ BeginTest("Linked folders");
+ using namespace GakuMotion;
+ Check(FolderCacheKey("a")!=FolderCacheKey("b"),"distinct paths");
+ Check(ScanFolderMotions({}).files.empty(),"disabled by default");
+ Check(FolderIsWithin(MotionPathFromUtf8("D:/motions/clip"),"D:/motions"),"exclude managed library");
+ {
+  const auto tempRoot = std::filesystem::temp_directory_path() / "gm_linked_hardening_test";
+  std::error_code ec;
+  std::filesystem::remove_all(tempRoot, ec);
+  std::filesystem::create_directories(tempRoot, ec);
+  Core core;
+  core.motionsRoot = MotionPathToUtf8(tempRoot);
+  core.fnStartImport = [](const MotionImportRequest&, std::string&) { return true; };
+  core.fnPollImport = [](std::string&) { return 0; };
+  core.fnStartCameraImport = [](const CameraImportRequest&, std::string&) { return true; };
+  core.fnPollCameraImport = [](std::string&) { return 0; };
+  MotionEntry ext{};
+  ext.name = "external_folder_deadbeef";
+  ext.dir = MotionPathToUtf8(tempRoot / "ext");
+  ext.externalFolder = true;
+  core.motions.push_back(ext);
+  const auto genBefore = core.libraryMutationGeneration;
+  MotionImportRequest req{};
+  req.editKey = ext.name;
+  core.StartImport(req);
+  Check(!core.importProgress.active && core.pendingImportEditKey.empty() &&
+        core.libraryMutationGeneration == genBefore &&
+        core.playlistNotice == "文件夹引用不支持此操作",
+        "StartImport rejects externalFolder before wedging importProgress");
+  CameraImportRequest creq{};
+  creq.motionKey = ext.name;
+  core.StartCameraImport(creq);
+  Check(core.cameraNotice == "文件夹引用不支持此操作" && !core.cameraImportBusy,
+        "StartCameraImport writes cameraNotice when rejecting externalFolder");
+  std::string coverThumb, coverErr;
+  Check(!core.SetTrackCover(ext.name, true, "", coverThumb, coverErr) &&
+        coverErr == "文件夹引用不支持此操作",
+        "SetTrackCover rejects externalFolder");
+  LibraryScanSnapshot snap{};
+  snap.result.status = MotionLibraryScanStatus::Complete;
+  snap.refreshedFolders = true;
+  snap.scannedFolders = core.config.motionFolders;
+  snap.folders.error = "部分文件夹无法访问";
+  MotionEntry mainEntry{};
+  mainEntry.name = "main_track";
+  mainEntry.dir = MotionPathToUtf8(tempRoot / "main_track");
+  snap.result.motions.push_back(mainEntry);
+  Check(core.ApplyLibrarySnapshot(std::move(snap)),
+        "folder scan error must not block main library refresh");
+  Check(FindPlaylistIndex(core.motions, "main_track") >= 0 &&
+        core.libraryNotice.find("部分文件夹无法访问") != std::string::npos,
+        "main library updated and folder warning preserved");
+  const auto cfgFile = tempRoot / "control.json";
+  core.config.path = MotionPathToUtf8(cfgFile);
+  WriteTextFile(cfgFile, R"({"forearm_slots":[{"wrist_share":0.25,"axis_degrees":15}]})");
+  Check(core.config.Reload(), "reload forearm_slots config");
+  Check(core.config.lastChangeLog.find("forearm_slots:0->1") != std::string::npos,
+        "forearm_slots resize logged in lastChangeLog");
+  WriteTextFile(cfgFile, R"({"forearm_slots":[{"wrist_share":0.5,"axis_degrees":15}]})");
+  LibraryScanSnapshot noVerSnap{};
+  noVerSnap.result.status = MotionLibraryScanStatus::Complete;
+  noVerSnap.refreshedFolders = true;
+  noVerSnap.scannedFolders = core.config.motionFolders;
+  noVerSnap.folders.compiled.push_back(ext);
+  Check(core.ApplyLibrarySnapshot(std::move(noVerSnap)),
+        "ApplyLibrarySnapshot handles missing version entries without throwing");
+  Check(core.config.Reload(), "reload updated forearm_slots config");
+  Check(core.config.lastChangeLog.find("forearm_slots:updated(1)") != std::string::npos,
+        "forearm_slots value change logged in lastChangeLog");
+  WriteTextFile(cfgFile, R"({"leg_rest_basis":false,"eye_pose_relative_gain":true})");
+  Check(core.config.Reload() && core.config.legRestBasis == 0 && core.config.eyePoseRelativeGain == 1,
+        "leg_rest_basis false must not disable eye_pose_relative_gain");
+  WriteTextFile(cfgFile, R"({"leg_rest_basis":true,"eye_pose_relative_gain":false})");
+  Check(core.config.Reload() && core.config.legRestBasis == 1 && core.config.eyePoseRelativeGain == 0,
+        "eye_pose_relative_gain parses independently from leg_rest_basis");
+  {
+   static std::vector<std::string> startedTitles;
+   static int pollResult = 0;
+   startedTitles.clear();
+   pollResult = 0;
+   core.fnStartImport = [](const MotionImportRequest& r, std::string&) {
+    startedTitles.push_back(r.title);
+    pollResult = 0;
+    return true;
+   };
+   core.fnPollImportProgress = nullptr;
+   core.fnPollImport = [](std::string& out) {
+    if (pollResult > 0) out = "ok";
+    return pollResult;
+   };
+   core.player.fnCanPlay = [] { return true; };
+   core.player.state = PlaybackState::Stopped;
+   core.queuedRoots = core.config.motionFolders;
+   core.folderQueue.push_back({"C:/fake/a.vmd", "folder_a", "", ""});
+   core.folderQueue.push_back({"C:/fake/b.vmd", "folder_b", "", ""});
+   core.PollLibraryRefresh();
+   Check(startedTitles.size() == 1 && startedTitles[0] == "folder_a" && core.pendingImportFromQueue,
+         "first queued VMD starts and sets pendingImportFromQueue");
+   pollResult = 1;
+   core.PollImport();
+   Check(!core.pendingImportFromQueue && core.player.state == PlaybackState::Stopped,
+         "queued import keeps player Stopped instead of entering Preview");
+   core.PollLibraryRefresh();
+   Check(startedTitles.size() == 2 && startedTitles[1] == "folder_b" && core.folderQueue.empty(),
+         "second queued VMD drains without stalling in Preview");
+   pollResult = 1;
+   core.PollImport();
+   core.fnStartImport = nullptr;
+   core.fnPollImport = nullptr;
+   core.player.fnCanPlay = nullptr;
+  }
+  std::filesystem::remove_all(tempRoot, ec);
+ }
+ }
  TestGroupSongLibrary();
  TestNativeAudioSettingsPersistence();
  TestSceneActorMetadata();

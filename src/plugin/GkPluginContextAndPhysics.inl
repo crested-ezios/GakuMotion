@@ -130,7 +130,8 @@
 	bool ClearEnsemblePhysicsSlot(size_t index, bool abandoned = false)
 	{
 		auto& slot = g_ensemblePhysics[index];
-		if (slot.actor && g_releaseGraph && !g_releaseGraph(slot.actor)) return false;
+		const bool graphClean = !slot.actor || !g_releaseGraph || g_releaseGraph(slot.actor);
+		if (!graphClean) g_capturePhysicsUnconfirmed = true;
 		if (!abandoned && (slot.fallback.HasCaptureWrites() || g_multiBurstBridge.State(index).outstanding))
 			g_capturePhysicsUnconfirmed = true;
 		if (slot.legacyOwner) g_burstBridge.Clear();
@@ -141,7 +142,7 @@
 			return false;
 		}
 		slot = EnsemblePhysicsState{};
-		return true;
+		return graphClean;
 	}
 	bool ReconcileEnsemblePhysicsSlots(GakuMotion::Core& core)
 	{
@@ -186,12 +187,13 @@
 	}
 	bool ClearSoloPhysicsForEnsemble(GakuMotion::Core& core)
 	{
-		if (g_physicsActor && g_releaseGraph && !g_releaseGraph(g_physicsActor)) return false;
-		if (!HasSoloPhysics()) return true;
+		const bool graphClean = !g_physicsActor || !g_releaseGraph || g_releaseGraph(g_physicsActor);
+		if (!graphClean) g_capturePhysicsUnconfirmed = true;
+		if (!HasSoloPhysics()) return graphClean;
 		const auto* observed = g_physicsActor ? core.sceneActorRegistry.Find(g_physicsActor) : nullptr;
 		const bool live = observed && (!core.player.controller.fnCanDriveActor ||
 			core.player.controller.fnCanDriveActor(g_physicsActor));
-		bool clean = true;
+		bool clean = graphClean;
 		if (live && g_fallbackPhysics.HasCaptureWrites())
 			clean = g_fallbackPhysics.RestoreForCapture(core.player.controller) && clean;
 		if (g_burstBridge.HasCaptureInput())
@@ -223,9 +225,11 @@
 	}
 	bool RestoreSecondaryPhysics()
 	{
-		if (g_releaseGraph && !g_releaseGraph(nullptr)) return false;
+		const bool graphClean = !g_releaseGraph || g_releaseGraph(nullptr);
+		if (!graphClean) g_capturePhysicsUnconfirmed = true;
 		auto& core = GakuMotion::Core::Instance();
-		bool clean = g_fallbackPhysics.RestoreForCapture(core.player.controller);
+		bool clean = graphClean;
+		clean = g_fallbackPhysics.RestoreForCapture(core.player.controller) && clean;
 		clean = g_burstBridge.ClearForCapture() && clean;
 		for (size_t i = 0; i < g_ensemblePhysics.size(); ++i)
 		{
@@ -262,8 +266,9 @@
 	}
 	bool ReleaseActorSecondaryPhysics(GakuMotion::Core& core, void* actor, uint64_t token, bool departed)
 	{
-		if (actor && g_releaseGraph && !g_releaseGraph(actor)) return false;
-		bool clean = true;
+		const bool graphClean = !actor || !g_releaseGraph || g_releaseGraph(actor);
+		if (!graphClean) g_capturePhysicsUnconfirmed = true;
+		bool clean = graphClean;
 		for (size_t i = 0; i < g_ensemblePhysics.size(); ++i)
 		{
 			auto& slot = g_ensemblePhysics[i];
@@ -356,7 +361,7 @@
 		}
 	}
 	void DispatchEnsemblePhysics(GakuMotion::Core& core, void* actor, int frame,
-		float realDeltaTime, std::chrono::steady_clock::time_point bodyBegin, bool filterSceneForces = false)
+		float realDeltaTime, std::chrono::steady_clock::time_point bodyBegin, bool filterSceneForces = false, bool hasUnityFrame = false)
 	{
 		auto* track = core.PlayerForActor(actor);
 		if (!track) return;
@@ -448,10 +453,12 @@
 		slot.lastTick = dispatchBegin;
 		bool native = false;
 		// PreQuartz sync is internalized unconditionally inside GakuBurstBridge for native injection.
-		if (useV3) native = g_multiBurstBridge.Publish(index, binding->second, ctrl, slot.time, frame,
-			false, slot.sleeveDiagnostics, filterSceneForces);
+		const bool alignPose = filterSceneForces && hasUnityFrame && core.config.photographySwingRenderAlignment &&
+            track->state == GakuMotion::PlaybackState::Playing && !timelineDiscontinuity && !structuralChange;
+        if (useV3) native = g_multiBurstBridge.Publish(index, binding->second, ctrl, slot.time, frame,
+			false, slot.sleeveDiagnostics, filterSceneForces, alignPose);
 		else if (legacyOwner) native = g_burstBridge.Publish(binding->second, ctrl, slot.time, frame,
-			false, slot.sleeveDiagnostics, filterSceneForces);
+			false, slot.sleeveDiagnostics, filterSceneForces, alignPose);
 		const std::string multiUnavailableReason = g_multiBurstBridge.reason.empty()
 			? std::string("fallback_legacy_bridge_master_only")
 			: ("fallback_legacy_bridge_master_only (" + g_multiBurstBridge.reason + ")");

@@ -3,6 +3,7 @@
 #include "GakuSwingPhysics.h"
 #include "GkNativeGraphInput.hpp"
 #include "GkIdolController.hpp"
+#include "GkNativeSwingRenderPose.hpp"
 #include <deque>
 #include <chrono>
 #include <string>
@@ -16,6 +17,7 @@ class BurstBridgeMultiClient {
 public:
     struct Slot {
         GbbContext token{}; void* actor{};
+        NativeSwingRenderHistory renderHistory;
         bool faulted{}, outstanding{};
         uint64_t sequence{}, generation{};
         int minimumFrame{-1};
@@ -70,6 +72,7 @@ private:
     }
     bool Fail(size_t index,std::string why) {
         auto& slot=slots_[index];
+        slot.renderHistory.Clear();
         if (slot.token && api_.clear_context) ClearApi(api_,slot.token,0);
         slot.faulted=true; slot.reason=std::move(why); slot.status.state=GBB_STATE_FAULTED;
         slot.status.injection_fault=1; return false;
@@ -133,10 +136,11 @@ public:
         reason="discovering"; return true;
     }
     bool Publish(size_t index,const IdolBoneBinding& binding,const IdolController& ctrl,float time,int frame,
-        bool quartz=false,bool diagnostics=false,bool filterSceneForces=false) {
+        bool quartz=false,bool diagnostics=false,bool filterSceneForces=false,bool alignPose=false) {
         if (!Ensure()) return false;
         if (slots_.size() <= index) slots_.resize(index + 1);
         auto& slot=slots_[index]; if (slot.faulted) return false;
+        if (!alignPose) slot.renderHistory.Clear();
         if (slot.token && slot.actor!=binding.actor && !Clear(index)) return false;
         if (!slot.token) {
             if (Create(api_,&slot.token)!=GBB_OK || !slot.token) return Fail(index,"context_create_failed");
@@ -144,8 +148,10 @@ public:
             GbbStatus initial{}; initial.size=sizeof(initial); initial.version=GBB_API_VERSION;
             if (Status(api_,slot.token,&initial)!=GBB_OK || initial.size!=sizeof(initial) || initial.version!=GBB_API_VERSION ||
                 !initial.generation || initial.actor || initial.sequence || initial.writes || initial.injected || initial.injection_fault ||
-                initial.state==GBB_STATE_SHUTDOWN || initial.state==GBB_STATE_FAULTED)
+                initial.state==GBB_STATE_SHUTDOWN || initial.state==GBB_STATE_FAULTED) {
+                slot.outstanding=true;
                 return Fail(index,"context_lifetime_unconfirmed");
+            }
             slot.generation=initial.generation; slot.minimumFrame=frame;
         }
         if (!binding.cachedAnimator || !ctrl.fnGetLocalRotation || !ctrl.fnGetLocalPosition) {
@@ -203,6 +209,17 @@ public:
             if (static_cast<int64_t>(frame)-slot.status.source_frame>4 || now-slot.matched>std::chrono::milliseconds(100)) {
                 slot.reason="native_pending_stale"; return false;
             }
+            if (alignPose && result==GBB_OK) {
+                if (slot.renderHistory.Present(packet,slot.status,ctrl) && config_.log &&
+                    (slot.renderHistory.alignedCount==1 || (slot.renderHistory.alignedCount%300)==0)) {
+                    char msg[128]{};
+                    std::snprintf(msg,sizeof(msg),"[SwingAlign] slot=%zu aligned=%llu skipped=%llu frame=%d",
+                        index,static_cast<unsigned long long>(slot.renderHistory.alignedCount),
+                        static_cast<unsigned long long>(slot.renderHistory.skippedCount),frame);
+                    config_.log(config_.log_context,0,msg);
+                }
+            }
+            else slot.renderHistory.Clear();
             slot.reason="native"; return true;
         }
         slot.reason="native_pending"; return false;
@@ -210,7 +227,7 @@ public:
     bool HasCaptureInput() const { for (const auto& slot:slots_) if (slot.outstanding) return true; return false; }
     bool ClearForCapture(size_t index) {
         if (index>=slots_.size()) return true;
-        auto& slot=slots_[index]; if (!slot.outstanding) return true;
+        auto& slot=slots_[index]; slot.renderHistory.Clear(); if (!slot.outstanding) return true;
         if (!slot.token || !api_.clear_context) return false;
         GbbStatus before{}; before.size=sizeof(before); before.version=GBB_API_VERSION;
         if (Status(api_,slot.token,&before)!=GBB_OK || before.size!=sizeof(before) || before.version!=GBB_API_VERSION ||

@@ -118,6 +118,7 @@ struct NativeActorGraph
     bool owned{}, originalRigChanged{};
     alignas(16) Handle suspendedOriginal{};
     bool originalSuspended{}, restoredRunningOriginal{};
+    unsigned releaseFailures{};
     double nextCheck{};
     const char* reason{};
 
@@ -197,7 +198,17 @@ struct NativeActorGraph
         // graph. Use only the versioned graph handle, never the old player.
         if (originalSuspended) {
             unsigned char valid{};
-            if (!LiveIndependentGraphProbe::Read(clock.valid, suspendedOriginal.data(), valid)) return false;
+            if (!LiveIndependentGraphProbe::Read(clock.valid, suspendedOriginal.data(), valid)) {
+                if (++releaseFailures >= 3) {
+                    if (g_hostContext.logWarn)
+                        g_hostContext.logWarn("[GakuMotion][ActorGraph] abandoning suspended original graph after %u unreadable handle checks", releaseFailures);
+                    suspendedOriginal = {};
+                    originalSuspended = false;
+                    releaseFailures = 0;
+                    return true;
+                }
+                return false;
+            }
             if (valid) {
                 int gameTime = 1;
                 void* args[]{&gameTime};
@@ -207,13 +218,24 @@ struct NativeActorGraph
                             LiveIndependentGraphProbe::Read(clock.playing,suspendedOriginal.data(),playing);
                     },
                     [&]{return Invoke(clock.setMode,suspendedOriginal.data(),args);},
-                    [&]{return Invoke(clock.play,suspendedOriginal.data());})) return false;
+                    [&]{return Invoke(clock.play,suspendedOriginal.data());})) {
+                    if (++releaseFailures >= 3) {
+                        if (g_hostContext.logWarn)
+                            g_hostContext.logWarn("[GakuMotion][ActorGraph] abandoning suspended original graph after %u failed restore attempts", releaseFailures);
+                        suspendedOriginal = {};
+                        originalSuspended = false;
+                        releaseFailures = 0;
+                        return true;
+                    }
+                    return false;
+                }
             }
             if (g_hostContext.logInfo)
                 g_hostContext.logInfo("[GakuMotion][IndependentActorGraph] original_valid=%d release_complete=1",int(valid));
             restoredRunningOriginal = valid != 0;
             suspendedOriginal = {};
             originalSuspended = false;
+            releaseFailures = 0;
         }
         return true;
     }
@@ -481,11 +503,14 @@ struct Lease {
     uint64_t sequence{};
     double lastWrite{};
     bool disabled{};
+    unsigned stallTicks{};
     int seek{};
 };
+inline std::recursive_mutex leasesMutex;
 inline std::unordered_map<void*,Lease> leases;
 
 inline bool Release(void* actor) {
+    std::lock_guard<std::recursive_mutex> lock(leasesMutex);
     bool ok=true;
     for (auto it=leases.begin();it!=leases.end();) {
         if (actor && it->first!=actor) { ++it; continue; }
@@ -525,8 +550,17 @@ inline void Published(const GbbFrame& packet,const GbbStatus& status) {
     if (!actor || !packet.animator || !packet.bone_count || !core.config.independentActorGraph ||
         !core.InjectionAllowed() || core.captureSuspended || core.player.scrubbing ||
         core.player.state==GakuMotion::PlaybackState::Stopped) return;
+    std::lock_guard<std::recursive_mutex> lock(leasesMutex);
     auto& lease=leases[actor];
     auto& graph=lease.graph;
+    if (lease.animator && lease.animator!=packet.animator) {
+        if (!graph.Release()) {
+            lease.disabled=true;
+            g_capturePhysicsUnconfirmed=true;
+            return;
+        }
+        lease=Lease{};
+    }
     if (lease.disabled) return;
     const double now=std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     const bool starting=!graph.owned;
@@ -535,17 +569,24 @@ inline void Published(const GbbFrame& packet,const GbbStatus& status) {
         lease.animator=packet.animator;
         lease.lastWrite=now;
         lease.sequence=status.sequence;
+        lease.stallTicks=0;
         ok=Bind(actor,graph) && graph.Start(actor,now);
     } else {
         if (status.actor==actor && status.injected && status.writes && status.sequence!=lease.sequence) {
             lease.sequence=status.sequence;
             lease.lastWrite=now;
+            lease.stallTicks=0;
+        } else if (now-lease.lastWrite>=2.0) {
+            ++lease.stallTicks;
         }
-        ok=packet.animator==lease.animator && graph.Check(now) && now-lease.lastWrite<2.0;
+        const bool stalled=now-lease.lastWrite>=2.0 && lease.stallTicks>=10;
+        if (stalled && !graph.reason) graph.reason="swing_write_stalled";
+        ok=packet.animator==lease.animator && graph.Check(now) && !stalled;
     }
     if (ok && (starting || lease.seek!=core.player.SeekCount())) {
         lease.seek=core.player.SeekCount();
         ok=ResetMotionSkin(actor,packet.animator);
+        if (!ok) graph.reason="reset_dynamic_skin_failed";
     }
     if (!ok) {
         lease.disabled=true;
@@ -559,6 +600,7 @@ inline void Published(const GbbFrame& packet,const GbbStatus& status) {
 inline void Tick(GakuMotion::Core& core) {
     const bool active=core.config.independentActorGraph && core.config.secondaryPhysicsBackend==2 &&
         core.InjectionAllowed() && !core.captureSuspended && core.player.state!=GakuMotion::PlaybackState::Stopped;
+    std::lock_guard<std::recursive_mutex> lock(leasesMutex);
     for (auto it=leases.begin();it!=leases.end();) {
         auto* actor=it->first;
         auto& lease=it++->second;

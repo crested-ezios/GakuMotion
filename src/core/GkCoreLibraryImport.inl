@@ -14,6 +14,7 @@ namespace GakuMotion
 		if (importBusy || cameraImportBusy) { playlistNotice = "正在导入，完成后可删除曲目"; return false; }
 		const int index = FindPlaylistIndex(motions, key);
 		if (index < 0) return false;
+		if (motions[index].externalFolder) { playlistNotice = "文件夹引用不支持此操作"; return false; }
 		const auto root = MotionPathFromUtf8(motionsRoot);
 		const auto source = MotionPathFromUtf8(motions[index].dir);
 		if (source.filename() != MotionPathFromUtf8(key).filename() || MotionPathFromUtf8(key).has_parent_path())
@@ -92,6 +93,15 @@ namespace GakuMotion
 		{
 			playlistNotice = "正在导入，请等待完成";
 			return;
+		}
+		if (!request.editKey.empty())
+		{
+			const int editIdx = FindPlaylistIndex(motions, request.editKey);
+			if (editIdx >= 0 && motions[editIdx].externalFolder)
+			{
+				playlistNotice = "文件夹引用不支持此操作";
+				return;
+			}
 		}
 		if (request.rebakeLibrary)
 		{
@@ -183,6 +193,7 @@ namespace GakuMotion
 			pendingImportEditKey.clear();
 			pendingImportExistingKeys.clear();
 			pendingImportCover = {};
+			pendingImportFromQueue = false;
 		}
 		else if (request.rebakeLibrary)
 		{
@@ -224,6 +235,7 @@ namespace GakuMotion
 			cameraNotice = "镜头导入服务未就绪";
 			return;
 		}
+		if (motions[index].externalFolder) { cameraNotice = "文件夹引用不支持此操作"; return; }
 		request.motionDirectory = motions[index].dir;
 		request.log = logsRoot + "/camera_import.log";
 		cameraImportDirectory = request.motionDirectory;

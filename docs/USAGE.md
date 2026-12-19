@@ -135,3 +135,7 @@ MMD 表演期间（加载预览、暂停与播放中）默认自动静音游戏 
 ### 独立原生角色图
 
 使用原生物理时默认启用 `secondary_physics.independent_actor_graph`（如需回退可在 `control.json` 中显式设为 `false`）。仅在已获准的场景中使用原生后端。接收到当前姿态后核实角色图归属，建立零动作混合器并请求 ResetDynamicSkin。停止或交接时销毁借用骨架的新图，恢复原先运行的图。绑定或持续写入检查失败时退回现有路径。
+
+### 摄影原生物理出画对齐（实验）
+
+在 `control.json` 的 `secondary_physics` 下设置 `photography_swing_render_alignment` 为 `true` 可启用，默认关闭。连续播放且原生物理确认使用上一帧输入时，身体姿态延后一帧显示，当前采样仍正常提交。暂停、拖动、换人和输入不匹配时跳过。不修改发束、衣物骨骼或求解频率。

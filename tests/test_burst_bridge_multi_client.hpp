@@ -86,6 +86,28 @@ static void TestBurstBridgeMultiClient() {
         b.boneTransforms={reinterpret_cast<void*>(0x20),reinterpret_cast<void*>(0x21)}; b.boneHids={0,10};
         Check(client.Publish(i,b,ctrl,1.f,60),"each actor consumes only its own confirmed native context");
     }
+    {
+        NativeSwingRenderHistory history;
+        float display=0;
+        IdolController renderer;
+        renderer.fnSetLocalPosition=[](void* t,float x,float,float){*static_cast<float*>(t)=x;};
+        renderer.fnSetLocalRotation=[](void*,float,float,float,float){};
+        GbbFrame frame{};
+        frame.actor=&renderer; frame.animator=&history; frame.bone_count=1; frame.unity_frame=10;
+        frame.bones[0].transform=&display; frame.bones[0].humanoid_id=0; frame.bones[0].local_position.x=7;
+        GbbStatus observed{}; observed.generation=1; observed.injected=1; observed.writes=1;
+        observed.actor=frame.actor; observed.source_frame=9;
+        Check(!history.Present(frame,observed,renderer),"first pose only primes the history");
+        frame.unity_frame++; observed.source_frame++; frame.bones[0].local_position.x=8;
+        Check(history.Present(frame,observed,renderer) && display==7 && history.previous.bones[0].local_position.x==8,
+              "display follows the consumed pose without modifying the next sample");
+        frame.unity_frame++; observed.source_frame++; observed.generation++;
+        Check(!history.Present(frame,observed,renderer),"generation boundary drops prior poses");
+        frame.unity_frame+=2; observed.source_frame+=2;
+        Check(!history.Present(frame,observed,renderer),"missing frames are not interpolated");
+        history.Clear(); frame.unity_frame++; observed.source_frame++;
+        Check(!history.Present(frame,observed,renderer),"clear invalidates render history");
+    }
     const auto a=client.State(0).token,b=client.State(1).token,c=client.State(2).token;
     Check(a && b && c && a!=b && b!=c && a!=c,"three actors have distinct opaque context tokens");
     Check(client.Publish(0,bindings[0],ctrl,1.f,60,false,false,true) &&

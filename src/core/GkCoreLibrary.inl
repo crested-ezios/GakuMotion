@@ -62,6 +62,11 @@ namespace GakuMotion
 			outError = "Motion key not found: " + key;
 			return false;
 		}
+		if (motions[index].externalFolder)
+		{
+			outError = "文件夹引用不支持此操作";
+			return false;
+		}
 		const std::filesystem::path trackDir = MotionPathFromUtf8(motions[index].dir);
 		std::string savedFile;
 		if (!ApplyTrackCoverToDirectory(trackDir, clear, coverDataUri, savedFile, outError))
@@ -98,13 +103,15 @@ namespace GakuMotion
 		{
 			const auto& entry = *it;
 			if (entry.path().filename() == LibraryDelete::LegacyTrashDirectoryName) continue;
-			if (!entry.is_directory(ec)) continue;
+			if (!entry.is_directory(ec)) { ec.clear(); continue; }
 			const auto utf8Name = entry.path().filename().u8string();
 			std::string name(utf8Name.begin(), utf8Name.end());
 			if (pendingImportExistingKeys.count(name)) continue;
 			for (const char* candidate : {"motion.gkclip", "motion.gk_world_dump", "motion.gkmotion"})
 			{
-				if (std::filesystem::exists(entry.path() / candidate, ec))
+				const bool hasFile = std::filesystem::exists(entry.path() / candidate, ec);
+				if (ec) { ec.clear(); continue; }
+				if (hasFile)
 				{
 					if (!found.empty()) return {};
 					found = MotionPathToUtf8(entry.path());
@@ -198,7 +205,7 @@ namespace GakuMotion
 					}
 					lastImportedKey = importedKey;
 
-					if (isNewImport && !importedKey.empty() && player.state != PlaybackState::Playing)
+					if (isNewImport && !pendingImportFromQueue && !importedKey.empty() && player.state != PlaybackState::Playing)
 					{
 						const int idx = FindPlaylistIndex(motions, importedKey);
 						if (idx >= 0) SelectMotionByIndex(idx, false, /*forcePreview=*/true);
@@ -218,6 +225,7 @@ namespace GakuMotion
 				pendingImportEditKey.clear();
 				pendingImportExistingKeys.clear();
 				pendingImportCover = {};
+				pendingImportFromQueue = false;
 				playlistNotice = result;
 			}
 		}
@@ -240,6 +248,39 @@ namespace GakuMotion
 		const std::string current = !loadedMotionKey.empty() ? loadedMotionKey :
 			(CurrentMotion() ? CurrentMotion()->name : "");
 		auto found = std::move(snapshot.result.motions);
+		std::string folderWarning;
+		if (snapshot.refreshedFolders)
+		{
+			if (snapshot.scannedFolders != config.motionFolders)
+			{
+				folderWarning = "外部目录已变化，请重新刷新";
+				if (queuedRoots != config.motionFolders) folderQueue.clear();
+			}
+			else if (!snapshot.folders.error.empty())
+			{
+				folderWarning = snapshot.folders.error;
+			}
+			else
+			{
+				linkedMotions = std::move(snapshot.folders.compiled);
+				linkedVersions.clear();
+				for (const auto& entry : linkedMotions)
+				{
+					const auto itVer = snapshot.versions.find(entry.name);
+					linkedVersions.emplace(entry.name, itVer != snapshot.versions.end() ? itVer->second : MotionFileVersion{});
+				}
+				queuedRoots = config.motionFolders;
+				folderQueue.clear();
+				for (auto& item : snapshot.folders.files) folderQueue.push_back(std::move(item));
+			}
+		}
+		for (const auto& entry : linkedMotions)
+			if (FindPlaylistIndex(found, entry.name) < 0)
+			{
+				found.push_back(entry);
+				const auto itVer = linkedVersions.find(entry.name);
+				snapshot.versions.emplace(entry.name, itVer != linkedVersions.end() ? itVer->second : MotionFileVersion{});
+			}
 		const bool complete = snapshot.result.Complete();
 		if (!complete)
 		{
@@ -280,6 +321,8 @@ namespace GakuMotion
 			: "曲库已是最新";
 		if (!snapshot.result.warnings.empty())
 			libraryNotice += detail::FormatMsg("；%zu 项扫描提示：", snapshot.result.warnings.size()) + snapshot.result.warnings.front();
+		if (!folderWarning.empty())
+			libraryNotice += "；外部目录提示：" + folderWarning;
 		return true;
 	}
 
@@ -291,7 +334,15 @@ namespace GakuMotion
 		const auto root = motionsRoot;
 		try
 		{
-			libraryScan = std::async(std::launch::async, [root] { return ReadLibrarySnapshot(root); });
+			libraryScan = std::async(std::launch::async, [root, roots=config.motionFolders] {
+                auto snapshot=ReadLibrarySnapshot(root);
+                snapshot.refreshedFolders=true;
+                snapshot.scannedFolders=roots;
+                snapshot.folders=ScanFolderMotions(roots,root);
+                for (const auto& entry:snapshot.folders.compiled)
+                    snapshot.versions.emplace(entry.name,ReadMotionFileVersion(entry.dir));
+                return snapshot;
+            });
 			libraryNotice = "正在刷新曲库…";
 		}
 		catch (const std::exception& error) { libraryNotice = "无法启动刷新: " + std::string(error.what()); }
@@ -299,6 +350,26 @@ namespace GakuMotion
 
 	inline void Core::PollLibraryRefresh()
 	{
+        if (queuedRoots!=config.motionFolders) folderQueue.clear();
+        if (!folderQueue.empty() && !libraryScan.valid() && !importBusy && !cameraImportBusy &&
+            !libraryRebakeActive && !captureSuspended && player.state==PlaybackState::Stopped && fnStartImport)
+        {
+            auto file=std::move(folderQueue.front());
+            folderQueue.pop_front();
+            if (FindPlaylistIndex(motions,file.title)<0 &&
+                std::none_of(motions.begin(),motions.end(),[&](const auto& entry){
+                    return !entry.sourceVmd.empty() && MotionPathEqualsUtf8(entry.sourceVmd,file.source);
+                }))
+            {
+                MotionImportRequest request;
+                request.vmd=file.source;
+                request.title=file.title;
+                request.audio=file.audio;
+                request.cameraVmd=file.camera;
+                StartImport(std::move(request));
+                if (importBusy) pendingImportFromQueue = true;
+            }
+        }
 		if (!libraryScan.valid() || libraryScan.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
 		try
 		{

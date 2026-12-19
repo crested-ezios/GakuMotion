@@ -686,6 +686,13 @@ GakuStatus PublishActorReleaseApi()
 		GAKU_MOTION_ACTOR_RELEASE_SERVICE, sizeof(service), &service);
 }
 
+GakuStatus PublishActorRosterApi()
+{
+	const auto service = GakuMotion::MakeActorRosterService();
+	return GakuMotion::host::api.registerService(GakuMotion::host::api.hostContext,
+		GAKU_MOTION_ACTOR_ROSTER_SERVICE, sizeof(service), &service);
+}
+
 template<class Function>
 GakuMotion::scene_nodes::v1::Status SceneNodesCall(bool mutation, Function&& function) noexcept
 {
@@ -804,6 +811,9 @@ GakuStatus MotionActivate(const GakuHostApi* host, void** pluginState)
 	const auto actorReleasePublished = PublishActorReleaseApi();
 	if (actorReleasePublished != GAKU_OK)
 		MotionLogWarn("[GakuMotion] Actor release service unavailable (%d).", actorReleasePublished);
+	const auto rosterPublished = PublishActorRosterApi();
+	if (rosterPublished != GAKU_OK)
+		MotionLogWarn("[GakuMotion] Actor roster service unavailable (%d).", rosterPublished);
 	const auto clockPublished = PublishClockApi();
 	if (clockPublished != GAKU_OK)
 		MotionLogWarn("[GakuMotion] Clock service unavailable (%d).", clockPublished);
@@ -911,9 +921,9 @@ void MotionTick(void*, float)
 			phase = "refresh-actors";
 			RefreshSceneActors(core);
 			phase = "reconcile-physics";
-			ReconcileEnsemblePhysicsSlots(core);
 			g_releaseGraph=ActorGraphRuntime::Release;
 			GakuMotion::nativeGraphInput=ActorGraphRuntime::Published;
+			ReconcileEnsemblePhysicsSlots(core);
 			ActorGraphRuntime::Tick(core);
 			phase = "tick-studio";
 			TickStudio(core);

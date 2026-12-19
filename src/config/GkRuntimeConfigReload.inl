@@ -17,6 +17,7 @@ namespace GakuMotion
 
 		// ---- 变更检测快照 ----
 		const std::string prevMotion = selectedMotion;
+		const auto prevForearmSlots = forearmSlots;
 		const int prevGaze = gazeMode;
 		const int prevDesktop = desktopLookAtEnabled;
 		const float prevEye = eyeWeight;
@@ -28,6 +29,7 @@ namespace GakuMotion
 		const int prevPhysicsBackend = secondaryPhysicsBackend;
 		const bool prevBeforeQuartz = beforeQuartzExperiment;
 		const bool prevIndependentActorGraph = independentActorGraph;
+		const bool prevAlignment = photographySwingRenderAlignment;
 		const bool prevSleeveDiagnostics = sleeveMuscleDiagnostics;
 		const int prevRest = useRestRotations;
 		const int prevOverrides = overridesEnabled;
@@ -217,6 +219,7 @@ namespace GakuMotion
 		pollIntervalSeconds = root.FloatPath("poll_interval_seconds", pollIntervalSeconds);
 		selectedMotion = root.StringPath("selected_motion", selectedMotion);
 		autoPlayOnSelect = root.BoolPath("autoplay", autoPlayOnSelect);
+		ReadForearmSlots(root);
 		{
 			// 旧 python/cs 配置均迁移到唯一的原生产品后端。
 			importBackend = "csharp";
@@ -244,6 +247,9 @@ namespace GakuMotion
 		if (const jsonlite::Value* v = root.Find("leg_rest_basis"))
 		{
 			legRestBasis = v->AsBool(false) ? 1 : 0;
+		}
+		if (const jsonlite::Value* v = root.Find("eye_pose_relative_gain"))
+		{
 			eyePoseRelativeGain = v->AsBool(true) ? 1 : 0;
 		}
 		if (const jsonlite::Value* v = root.Find("use_rest_rotations"))
@@ -256,6 +262,14 @@ namespace GakuMotion
 		}
 		// Waist support is internalized as always-on behavior.
 		experimentalWaistSupport = 1;
+        motionFolders.clear();
+        if (auto* list = root.Find("motion_folders"); list && list->IsArray())
+            for (size_t i=0; i<list->Size() && i<32; ++i)
+            {
+                const auto* item = list->At(i);
+                if (item && item->IsString() && MotionPathFromUtf8(item->stringValue).is_absolute())
+                    motionFolders.push_back(item->stringValue);
+            }
 		if (const jsonlite::Value* v = root.FindPath("native_audio.mute_sound_effects"))
 		{
 			if (v->IsBool()) muteNativeSoundEffects = v->AsBool(true) ? 1 : 0;
@@ -274,6 +288,8 @@ namespace GakuMotion
 		independentActorGraph = true;
 		if (const auto* v = root.FindPath("secondary_physics.independent_actor_graph"); v && v->IsBool())
 			independentActorGraph = v->boolValue;
+		const auto* alignment = root.FindPath("secondary_physics.photography_swing_render_alignment");
+		photographySwingRenderAlignment = alignment && alignment->IsBool() && alignment->boolValue;
 		sleeveMuscleDiagnostics = false;
 		if (const auto* v = root.FindPath("secondary_physics.sleeve_muscle_diagnostics"); v && v->IsBool())
 			sleeveMuscleDiagnostics = v->boolValue;
@@ -447,6 +463,8 @@ namespace GakuMotion
 		AppendChange(log, "secondary_physics.before_quartz_experiment", prevBeforeQuartz, beforeQuartzExperiment);
 		AppendChange(log, "secondary_physics.independent_actor_graph", prevIndependentActorGraph,
 		             independentActorGraph);
+		AppendChange(log, "secondary_physics.photography_swing_render_alignment", prevAlignment,
+		             photographySwingRenderAlignment);
 		AppendChange(log, "secondary_physics.sleeve_muscle_diagnostics", prevSleeveDiagnostics, sleeveMuscleDiagnostics);
 		AppendChange(log, "use_rest_rotations", prevRest, useRestRotations);
 		AppendChange(log, "aux.mode", prevAuxMode, auxMode);
@@ -454,6 +472,29 @@ namespace GakuMotion
 		AppendChange(log, "overrides.enabled", prevOverrides, overridesEnabled);
 		AppendChange(log, "overrides.global_file", prevGlobalFile, overrideGlobalFile);
 		AppendChange(log, "overrides.motion_file", prevMotionFile, overrideMotionFile);
+		{
+			bool forearmChanged = prevForearmSlots.size() != forearmSlots.size();
+			if (!forearmChanged)
+			{
+				for (size_t i = 0; i < forearmSlots.size(); ++i)
+				{
+					if (prevForearmSlots[i].share != forearmSlots[i].share ||
+						prevForearmSlots[i].degrees != forearmSlots[i].degrees)
+					{
+						forearmChanged = true;
+						break;
+					}
+				}
+			}
+			if (forearmChanged)
+			{
+				if (!log.empty()) log += " | ";
+				if (prevForearmSlots.size() != forearmSlots.size())
+					log += "forearm_slots:" + std::to_string(prevForearmSlots.size()) + "->" + std::to_string(forearmSlots.size());
+				else
+					log += "forearm_slots:updated(" + std::to_string(forearmSlots.size()) + ")";
+			}
+		}
 		AppendChange(log, "playback_speed_multiplier", prevPlaybackSpeed, playbackSpeedMultiplier);
 		if (seqReported)
 		{

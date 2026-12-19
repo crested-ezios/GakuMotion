@@ -217,7 +217,19 @@ static void MotionActorTickImpl(void* activeActor, float deltaTime, const char*&
 	float dtToPass = realDeltaTime;
 	const auto bodyBegin = std::chrono::steady_clock::now();
 	const uint64_t poseSerialBefore = player.controller.footPoseWriteStamp.serial;
-	const auto* ensembleProbeTrack = core.PlayerForActor(activeActor);
+	auto* ensembleProbeTrack = core.PlayerForActor(activeActor);
+    if (ensembleProbeTrack)
+    {
+        const int index = core.formation.active ? core.SlotIndexForActor(activeActor) : 0;
+        auto& ctrl = ensembleProbeTrack->controller;
+        ctrl.wristTwistShare = ctrl.forearmAxisAdjustmentDeg = 0.f;
+        if (index >= 0 && size_t(index) < core.config.forearmSlots.size())
+        {
+            const auto& calibration = core.config.forearmSlots[index];
+            ctrl.wristTwistShare = calibration.share;
+            ctrl.forearmAxisAdjustmentDeg = calibration.degrees;
+        }
+    }
 	const uint64_t ensembleProbePoseBefore = ensembleProbeTrack ? ensembleProbeTrack->controller.footPoseWriteStamp.serial : 0;
 	phase = "late-update";
 	auto auxProbeFrame = AuxPoseProbe::Begin(core, activeActor, unityFrame);

@@ -282,8 +282,10 @@
 		MCIERROR err = g_sendMciAudio("status mmd_song position", buf, sizeof(buf), NULL);
 		if (err == 0 && buf[0] != '\0')
 		{
-			int ms = atoi(buf);
-			return static_cast<float>(ms) / 1000.0f;
+			char* end = nullptr;
+			const long ms = std::strtol(buf, &end, 10);
+			if (end != buf && ms >= 0)
+				return static_cast<float>(ms) / 1000.0f;
 		}
 		return -1.0f;
 	}

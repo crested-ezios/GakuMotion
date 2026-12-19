@@ -119,6 +119,8 @@ namespace GakuMotion
 		bool isGroup{false};
 		int positionCount{1};
 		std::vector<MotionPositionEntry> positions;
+		bool externalFolder{};
+		std::string libraryFolder;
 
 		std::string SlotDirectory(int slot1Based) const
 		{

@@ -43,6 +43,30 @@ namespace GakuMotion
 			fnSetLocalRotation(b.rootTransform, q.x, q.y, q.z, q.w);
 			b.placementYawApplied = false;
 		}
+		Quaternion wristShare[2]{Quaternion::Identity(), Quaternion::Identity()};
+		bool wristShareActive[2]{false, false};
+		if (clip.IsLocalDeltaStream() && (wristTwistShare != 0.0f || forearmAxisAdjustmentDeg != 0.0f))
+		{
+			for (int side = 0; side < 2; ++side)
+			{
+				const int foreHid = 15 + side, handHid = 17 + side;
+				int foreIndex = -1, handIndex = -1;
+				for (size_t i = 0; i < clip.bones.size() && i < b.boneTransforms.size(); ++i)
+				{
+					if (!b.boneTransforms[i]) continue;
+					if (clip.bones[i].humanoid_id == foreHid) foreIndex = static_cast<int>(i);
+					if (clip.bones[i].humanoid_id == handHid) handIndex = static_cast<int>(i);
+				}
+				if (foreIndex >= 0 && handIndex > foreIndex && static_cast<size_t>(handIndex) < vmdRotations.size() &&
+				    static_cast<size_t>(handIndex) < clip.bone_parent_hids.size() &&
+				    clip.bone_parent_hids[handIndex] == foreHid)
+				{
+					wristShare[side] = WristTwistShareRotation(vmdRotations[handIndex], wristTwistShare) *
+						Quaternion::FromEulerDegreesXYZ(forearmAxisAdjustmentDeg, 0.0f, 0.0f);
+					wristShareActive[side] = true;
+				}
+			}
+		}
 		if (facialTimeSeconds < 0.0f) facialTimeSeconds = currentTimeSeconds;
 		if (facialTimeSeconds != currentTimeSeconds && std::any_of(clip.bones.begin(), clip.bones.end(),
 			[](const auto& bone) { return bone.head_space_eye_delta; }))
@@ -164,6 +188,26 @@ namespace GakuMotion
 			                           rTarget, gkLocalOut, isGkClip, appliedOverrides))
 			{
 				continue;
+			}
+
+			// Transfer axial rotation from hand to forearm. Forearm offsets lie
+			// along local X; the inverse hand pre-rotation preserves P*L exactly.
+			if (isGkClip && hid >= 15 && hid <= 18)
+			{
+				const int side = (hid == 15 || hid == 17) ? 0 : 1;
+				if (wristShareActive[side])
+				{
+					if (hid == 15 || hid == 16)
+					{
+						gkLocalOut = gkLocalOut * wristShare[side];
+						rTarget = rTarget * wristShare[side];
+					}
+					else
+					{
+						gkLocalOut = wristShare[side].Inverse() * gkLocalOut;
+						if (writtenWorldRotValid[15 + side]) rTarget = writtenWorldRots[15 + side] * gkLocalOut;
+					}
+				}
 			}
 
 			// A local X edit can itself cross the seam on a paused frame.

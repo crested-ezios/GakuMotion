@@ -130,6 +130,17 @@ namespace GakuMotion
 		float armOffsetPitch{0.0f};
 		float armOffsetYaw{0.0f};
 		float armOffsetRoll{0.0f};
+		float wristTwistShare{}, forearmAxisAdjustmentDeg{};
+		static Quaternion WristTwistShareRotation(const Quaternion& handLocal, float fraction) noexcept
+		{
+			if (!std::isfinite(fraction) || fraction == 0.0f) return Quaternion::Identity();
+			fraction = (std::clamp)(fraction, -1.0f, 1.0f);
+			float x = handLocal.x, w = handLocal.w;
+			if (w < 0.0f || (w == 0.0f && x < 0.0f)) { x = -x; w = -w; }
+			if (x * x + w * w < 1e-12f) return Quaternion::Identity();
+			const float halfAngle = std::atan2(x, w) * fraction;
+			return Quaternion(std::sin(halfAngle), 0.0f, 0.0f, std::cos(halfAngle));
+		}
 
 		// If true (default), bone rotations are calibrated relative to actor-relative rest pose
 		bool useRestRotations{true};

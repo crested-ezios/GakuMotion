@@ -92,7 +92,7 @@ GakuMotion 目前处于 Developer Preview 阶段。
 
 详细的功能说明与进阶设置请查阅 [使用指南](docs/USAGE.md)。
 
-可选的 `chara-adapter` v1 服务可为实际载入的脸部提供角色身份、显示名与表情拟合表。GakuMotion 也兼容现有的 `rinha.facial-fit` v1。眼眉拟合依据整段曲线判断实际使用的键，零权重的未验收曲线不会阻止已验收曲线。其他插件可通过 `gakumotion.actor/v1` 读取当前选中角色的身份与脸部快照（[GakuMotionActor.h](include/GakuMotionActor.h)），或通过 `gakumotion.control/v1` 与 `GakuAutoTools` 自动化接口编排演出与采集诊断（详见 [Control API v1](docs/CONTROL_API_V1.md) 与 [MCP 工具手册](docs/MCP_TOOLS.md)）。
+可选的 `chara-adapter` v1 服务可为实际载入的脸部提供角色身份、显示名与表情拟合表。GakuMotion 也兼容现有的 `rinha.facial-fit` v1。眼眉拟合依据整段曲线判断实际使用的键，零权重的未验收曲线不会阻止已验收曲线。其他插件可通过 `gakumotion.actor/v1` 读取当前选中角色的身份与脸部快照（[GakuMotionActor.h](include/GakuMotionActor.h)），或通过 `gakumotion.control/v1` 与 `GakuAutoTools` 自动化接口编排演出与采集诊断（详见 [Control API v1](docs/CONTROL_API_V1.md) 与 [MCP 工具手册](docs/MCP_TOOLS.md)）。需要多人名单的插件可读取只读的 `gakumotion.actor-roster/v1`（[GakuMotionActorRoster.h](include/GakuMotionActorRoster.h)、[说明](docs/ACTOR_ROSTER_API_V1.md)）。
 
 ## 常见问题与排查
 

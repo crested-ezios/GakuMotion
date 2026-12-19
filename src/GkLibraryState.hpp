@@ -1,6 +1,7 @@
 #pragma once
 #include "GkAudioPlayback.hpp"
 #include "GkRuntimeConfig.hpp"
+#include "GkFolderLibrary.hpp"
 #include <array>
 #include <map>
 
@@ -104,6 +105,9 @@ namespace GakuMotion
 	{
 		MotionLibraryScanResult result;
 		std::map<std::string, MotionFileVersion> versions;
+		FolderScanResult folders;
+		std::vector<std::string> scannedFolders;
+		bool refreshedFolders{};
 	};
 
 	inline LibraryScanSnapshot ReadLibrarySnapshot(const std::string& root)

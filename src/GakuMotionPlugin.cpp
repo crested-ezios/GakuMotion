@@ -5,6 +5,7 @@
 #include "GkCaptureSafety.hpp"
 #include "GkGmlClient.hpp"
 #include "GakuMotion.hpp"
+#include "GkActorRosterServiceTable.hpp"
 #include "GakuPluginMetadata.h"
 #include "GkAudioPluginClient.hpp"
 #include "GkWicCover.hpp"
@@ -280,8 +281,14 @@ void MotionShutdown(void*)
 	core.injectionPolicy.SetCaptureHooksReady(false);
 	if (GakuMotion::host::mainThread.isMainThread &&
 		GakuMotion::host::mainThread.isMainThread(GakuMotion::host::mainThread.context))
+	{
 		RevokeProtectedInjection();
-	ActorGraphRuntime::Release(nullptr);
+		ActorGraphRuntime::Release(nullptr);
+	}
+	else if (g_hostContext.logWarn)
+	{
+		g_hostContext.logWarn("[GakuMotion][ActorGraph] shutdown release skipped (no off-thread game call)");
+	}
 	GakuMotion::capture::Shutdown();
 	StageLoadOverride::Shutdown();
 	StageInterop::photographyOwner = {};

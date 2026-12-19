@@ -72,9 +72,29 @@ namespace GakuMotion
 
 		// ---- 声明式状态（-1 / 空 表示「未设置」，不覆盖运行时既有值） ----
 		std::string selectedMotion;
+		std::vector<std::string> motionFolders;
 		// 兼容旧配置键；产品运行时始终使用 C# NativeAOT，不启动 Python。
 		std::string importBackend{"csharp"};
 		bool autoPlayOnSelect{false};
+        struct ArmCalibration { float share{}, degrees{}; };
+        std::vector<ArmCalibration> forearmSlots;
+        void ReadForearmSlots(const jsonlite::Value& root)
+        {
+            forearmSlots.clear();
+            const auto* list = root.Find("forearm_slots");
+            if (!list || !list->IsArray()) return;
+            for (size_t i=0; i<list->Size() && i<64; ++i)
+            {
+                const auto* slot = list->At(i);
+                const auto value = [slot](const char* name, double limit) {
+                    auto* v = slot ? slot->Find(name) : nullptr;
+                    return v && v->IsNumber() && std::isfinite(v->numberValue) &&
+                        std::abs(v->numberValue)<=limit ? static_cast<float>(v->numberValue) : 0.f;
+                };
+                forearmSlots.push_back({value("wrist_share",1),value("axis_degrees",180)});
+            }
+        }
+
 		int gazeMode{-1}; // 0=Auto 1=ForceOff 2=DesktopOn
 		int desktopLookAtEnabled{-1}; // 三态
 		float eyeWeight{-1.0f};
@@ -94,6 +114,7 @@ namespace GakuMotion
 		int secondaryPhysicsBackend{2}; // 0=off, 1=fallback, 2=native
 		bool beforeQuartzExperiment{true}; // Internalized always-on for native injection.
 		bool independentActorGraph{true};
+		bool photographySwingRenderAlignment{false};
 		bool sleeveMuscleDiagnostics{false}; // Bounded read-only native-reader samples.
 		int overridesEnabled{-1}; // 三态
 		int auxMode{-1}; // 三态：辅助骨驱动模式 0=normal 1=silence 2=identity 3=replay
