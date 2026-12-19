@@ -310,6 +310,7 @@
 		}
 	}
 
+#include "GkLiveTakeover.inl"
 	void RefreshProtectedContext(bool forceOwnerRead)
 	{
 		if (!ProtectionOnUnityThread()) return;
@@ -366,7 +367,8 @@
 		g_sceneOwner = ownerObservation.owner;
 		g_verifiedOwnerSceneName = ownerObservation.sceneName;
 		StageLoadOverride::ObserveActiveScene(g_verifiedActiveSceneHandle, name);
-		core.injectionPolicy.SetContext(g_activeSceneVerified ? ownerObservation.context :
+		const auto context = LiveRuntime::Tick(ownerObservation, name);
+		core.injectionPolicy.SetContext(g_activeSceneVerified ? context :
 			GakuMotion::injection::Context::Unknown);
 		g_motionSceneAllowed = core.InjectionAllowed();
 		const bool oldSceneLost = g_currentSceneHandle != INT_MIN &&

@@ -107,6 +107,7 @@ namespace GakuMotion
 		// gkclip 眼骨按角色实测几何响应缩放（#150 §8）。三态：-1 未设置（默认开）、
 		// 0 关（raw 1:1 对照）、1 开。这是眼骨自身的角度缩放，不是 LookAt、也不是晚写。
 		int eyePoseRelativeGain{-1};
+		bool liveEnableTakeover{false};
 		// Opt-in experiment: preserve the Animator graph for native hair/cloth jobs.
 		// Missing keeps the existing runtime setting; default remains legacy mute.
 		int preserveAnimatorForSecondaryPhysics{-1};

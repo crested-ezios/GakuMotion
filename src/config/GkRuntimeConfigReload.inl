@@ -283,6 +283,8 @@ namespace GakuMotion
 				else if (v->stringValue == "native") secondaryPhysicsBackend = 2;
 			}
 		}
+		const auto* liveEnableTakeoverOption = root.FindPath("live.enable_takeover");
+		liveEnableTakeover = liveEnableTakeoverOption && liveEnableTakeoverOption->IsBool() && liveEnableTakeoverOption->boolValue;
 		// Pre-Quartz sync is internalized as always-on whenever native backend is active.
 		beforeQuartzExperiment = (secondaryPhysicsBackend == 2);
 		independentActorGraph = true;
