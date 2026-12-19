@@ -105,3 +105,12 @@ components, the Motion player clock and the native Live observer. Interaction
 reference only, [54yq/GakuStage](https://github.com/54yq/GakuStage) 1dcb06a
 (AGPL-3.0), frontend/index.html and frontend/stage-console.js. No Stage UI
 source, styles, artwork or binary were incorporated.
+
+## GakuAudio v0.2.0
+
+Copyright (c) 2026 GakuAudio Contributors. MIT.
+https://github.com/crested-ezios/GakuAudio/tree/124cbfa7afbab2d3318e4244669f23dcc6f18c90
+
+Motion embeds the engine, Media Foundation decoder, DSP graph, metadata reader,
+miniaudio and stb_vorbis. The private adapter uses callbacks from GakuAudioPlugin.cpp.
+See deps/GakuAudio/LICENSE and THIRD_PARTY_NOTICES.md (deps/GakuAudio in binary packages).

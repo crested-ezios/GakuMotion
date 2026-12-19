@@ -9,6 +9,7 @@
 #include "GkActorRosterServiceTable.hpp"
 #include "GakuPluginMetadata.h"
 #include "GkAudioPluginClient.hpp"
+#include "GkEmbeddedAudio.hpp"
 #include "GkWicCover.hpp"
 #include "GkWebPanelBridge.hpp"
 #include "GakuMotionActorRelease.h"
@@ -350,6 +351,8 @@ void MotionShutdown(void*)
 	{
 		g_hostContext.logInfo("[GakuMotion] Plugin shut down.");
 	}
+	g_audioPlugin.BindDirectService(nullptr);
+	GakuMotion::audio::ShutdownEmbeddedAudio();
 	g_pluginInitialized = false;
 }
 
@@ -418,9 +421,6 @@ extern "C" GAKU_PLUGIN_EXPORT GakuStatus GakuPlugin_QueryMetadata(
 		{"zh-Hant", "適用於 GakuLoader 的自訂 VMD/動作回放、表情重定向、鏡頭與舞台攝影棚外掛。"},
 		{"ja", "GakuLoader 向けのカスタム VMD・モーション再生、表情リターゲット、カメラおよびステージスタジオプラグイン。"},
 	};
-	static const GakuPluginDependencyV1 kDependencies[] = {
-		{"gakuaudio", "GakuAudio", ">=0.1.0", GAKU_DEPENDENCY_OPTIONAL, 0u},
-	};
 	static const char* const kAuxiliaryDlls[] = {
 		"GakuBurstBridge.dll",
 		"GakuMotion.VmdImporter.Native.dll",
@@ -448,9 +448,9 @@ extern "C" GAKU_PLUGIN_EXPORT GakuStatus GakuPlugin_QueryMetadata(
 		"https://github.com/crested-ezios/GakuMotion/issues",
 		"MIT",
 		"1.1.0",
-		static_cast<uint32_t>(std::size(kDependencies)),
 		0u,
-		kDependencies,
+		0u,
+		nullptr,
 		static_cast<uint32_t>(std::size(kAuxiliaryDlls)),
 		0u,
 		kAuxiliaryDlls,

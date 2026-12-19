@@ -21,7 +21,8 @@ if ([string]::IsNullOrWhiteSpace($OutputRoot)) {
     $OutputRoot = Join-Path $repo 'build'
 }
 $OutputRoot = [IO.Path]::GetFullPath($OutputRoot)
-$runtimeInputs = @('GakuMotion.vcxproj', 'src/GakuMotionPlugin.cpp',
+$runtimeInputs = @('src/GkEmbeddedAudio.cpp', 'deps/GakuAudio/src/MiniaudioImpl.cpp',
+    'deps/GakuAudio/deps/miniaudio/stb_vorbis.c', 'GakuMotion.vcxproj', 'src/GakuMotionPlugin.cpp',
     'deps/KineTexture/src/KineTexture/Math.hpp')
 if ($SoleIkDeveloperExperiment) {
     $runtimeInputs += @('src/GkOzzTwoBoneIk.cpp', 'deps/ozz-animation/src/animation/runtime/ik_two_bone_job.cc')
@@ -86,7 +87,7 @@ if ($Target -eq 'Preflight') { Write-Host 'Build inputs, MSVC, Windows SDK, .NET
 if ($Target -eq 'Runtime' -or $Target -eq 'All') {
     if ($PortableVisualStudio) {
         $env:INCLUDE = @((Join-Path $msvc.FullName 'include'), (Join-Path $sdk "Include\$($sdkVersion.Name)\ucrt"),
-            (Join-Path $sdk "Include\$($sdkVersion.Name)\um"), (Join-Path $sdk "Include\$($sdkVersion.Name)\shared")) -join ';'
+            (Join-Path $sdk "Include\$($sdkVersion.Name)\um"), (Join-Path $sdk "Include\$($sdkVersion.Name)\shared"), (Join-Path $sdk "Include\$($sdkVersion.Name)\winrt")) -join ';'
         $env:LIB = @((Join-Path $msvc.FullName 'lib\x64'), (Join-Path $sdk "Lib\$($sdkVersion.Name)\ucrt\x64"),
             (Join-Path $sdk "Lib\$($sdkVersion.Name)\um\x64")) -join ';'
         $env:PATH = (Join-Path $msvc.FullName 'bin\Hostx64\x64') + ';' + (Join-Path $sdk "bin\$($sdkVersion.Name)\x64") + ';' + $env:PATH
@@ -94,7 +95,8 @@ if ($Target -eq 'Runtime' -or $Target -eq 'All') {
         $nativeObjects = Join-Path $OutputRoot 'obj\native'
         New-Item -ItemType Directory -Path $nativeOutput,$nativeObjects -Force | Out-Null
         $compiler = Join-Path $msvc.FullName 'bin\Hostx64\x64\cl.exe'
-        $sources = @('src/GakuMotionPlugin.cpp', 'include/minhook/src/buffer.c',
+        $sources = @('src/GakuMotionPlugin.cpp', 'src/GkEmbeddedAudio.cpp',
+            'deps/GakuAudio/src/MiniaudioImpl.cpp', 'deps/GakuAudio/deps/miniaudio/stb_vorbis.c', 'include/minhook/src/buffer.c',
             'include/minhook/src/hook.c', 'include/minhook/src/trampoline.c',
             'include/minhook/src/hde/hde32.c', 'include/minhook/src/hde/hde64.c')
         $imguiArgs = @()
@@ -115,7 +117,7 @@ if ($Target -eq 'Runtime' -or $Target -eq 'All') {
             '/DWIN32', '/DNDEBUG', '/D_WINDOWS', '/D_USRDLL',
             "/I$(Join-Path $repo 'include')", "/I$(Join-Path $repo 'src')",
             "/I$(Join-Path $repo 'deps/KineTexture/src')") + $imguiArgs + $soleIkArgs + @(
-            "/Fo$nativeObjects/") + $sources + @('winmm.lib', 'user32.lib', 'comdlg32.lib', 'windowscodecs.lib', 'ole32.lib', 'bcrypt.lib', 'shell32.lib',
+            "/Fo$nativeObjects/") + $sources + @('mfplat.lib', 'mfreadwrite.lib', 'mfuuid.lib', 'propsys.lib', 'winmm.lib', 'user32.lib', 'comdlg32.lib', 'windowscodecs.lib', 'ole32.lib', 'bcrypt.lib', 'shell32.lib',
             '/link', "/OUT:$(Join-Path $nativeOutput 'GakuMotion.dll')", '/SUBSYSTEM:WINDOWS', '/OPT:REF', '/OPT:ICF')
         & $compiler @args
         if ($LASTEXITCODE -ne 0) { throw ('Portable runtime build failed: ' + $LASTEXITCODE) }
@@ -180,7 +182,7 @@ if ($Target -ne 'Contracts') { Write-Host 'Requested product build completed loc
 # ToolTask on hosts that expose Path/PATH/path as separate environment keys
 # ("An item with the same key has already been added", MSB6001).
 $env:INCLUDE = @((Join-Path $msvc.FullName 'include'), (Join-Path $sdk "Include\$($sdkVersion.Name)\ucrt"),
-    (Join-Path $sdk "Include\$($sdkVersion.Name)\um"), (Join-Path $sdk "Include\$($sdkVersion.Name)\shared")) -join ';'
+    (Join-Path $sdk "Include\$($sdkVersion.Name)\um"), (Join-Path $sdk "Include\$($sdkVersion.Name)\shared"), (Join-Path $sdk "Include\$($sdkVersion.Name)\winrt")) -join ';'
 $env:LIB = @((Join-Path $msvc.FullName 'lib\x64'), (Join-Path $sdk "Lib\$($sdkVersion.Name)\ucrt\x64"),
     (Join-Path $sdk "Lib\$($sdkVersion.Name)\um\x64")) -join ';'
 $env:PATH = (Join-Path $msvc.FullName 'bin\Hostx64\x64') + ';' + (Join-Path $sdk "bin\$($sdkVersion.Name)\x64") + ';' + $env:PATH
@@ -192,6 +194,14 @@ $argsForCompiler = @('/nologo', '/std:c++20', '/utf-8', '/EHsc', '/MT', '/W4',
     (Join-Path $repo 'tests\test_stage_load_runtime.cpp'), "/Fe:$exe", "/Fo:$obj")
 Push-Location -LiteralPath $OutputRoot
 try {
+    $audioExe = Join-Path $OutputRoot 'embedded_audio_contracts.exe'
+    & $compiler /nologo /std:c++20 /utf-8 /EHsc /MT /bigobj "/I$repo/deps/KineTexture/src" "/I$repo/deps/ozz-animation/include" "/I$repo/src" "/I$repo/include" `
+        "$repo/tests/test_embedded_audio.cpp" "$repo/src/GkEmbeddedAudio.cpp" `
+        "$repo/deps/GakuAudio/src/MiniaudioImpl.cpp" "$repo/deps/GakuAudio/deps/miniaudio/stb_vorbis.c" `
+        "/Fo$OutputRoot/" "/Fe:$audioExe" mfplat.lib mfreadwrite.lib mfuuid.lib propsys.lib ole32.lib winmm.lib user32.lib shell32.lib
+    if ($LASTEXITCODE) { throw 'Embedded audio contract compile failed.' }
+    & $audioExe
+    if ($LASTEXITCODE) { throw 'Embedded audio contract failed.' }
     & $compiler @argsForCompiler
     if ($LASTEXITCODE -ne 0) { throw ('Synthetic contract build failed: ' + $LASTEXITCODE) }
     & $exe

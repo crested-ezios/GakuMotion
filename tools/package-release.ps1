@@ -241,6 +241,8 @@ if ($BuildFrontend) {
 }
 
 $legalPayload = [ordered]@{
+    'deps/GakuAudio/LICENSE' = (Join-Path $repoRoot 'deps/GakuAudio/LICENSE')
+    'deps/GakuAudio/THIRD_PARTY_NOTICES.md' = (Join-Path $repoRoot 'deps/GakuAudio/THIRD_PARTY_NOTICES.md')
     'LICENSE' = (Join-Path $repoRoot 'LICENSE')
     'THIRD_PARTY_NOTICES.md' = (Join-Path $repoRoot 'THIRD_PARTY_NOTICES.md')
     'candidate/csharp/THIRD_PARTY_NOTICES.md' = (Join-Path $repoRoot 'candidate\csharp\THIRD_PARTY_NOTICES.md')

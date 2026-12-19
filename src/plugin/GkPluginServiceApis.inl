@@ -796,7 +796,6 @@ GakuStatus MotionActivate(const GakuHostApi* host, void** pluginState)
 	if (g_pluginInitialized) return GAKU_E_CONFLICT;
 	const auto status = GakuMotion::host::Connect(host);
 	if (status != GAKU_OK) return status;
-	g_audioPlugin.BindHost(&GakuMotion::host::api);
 	const auto published = GakuMotion::host::PublishPlayback();
 	if (published != GAKU_OK) return published;
 	const auto controlPublished = PublishControlApi();
