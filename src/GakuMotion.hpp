@@ -191,6 +191,28 @@ namespace GakuMotion
 		bool customWasActivated{false};
 		bool stageStoppedByTransport{false};
 		std::string injectionStatus;
+		struct ActorLightingStrengths
+		{
+			float key{0.40f}, fill{0.035f}, rim{0.25f};
+			bool operator==(const ActorLightingStrengths&) const = default;
+		};
+		struct ActorLightingAngles { float x, y; };
+		struct ActorLightingStyle {
+			ActorLightingAngles keyAngle{-15.f, 25.f}, rimAngle{35.f, 15.f};
+			Vector3 colors[3]{{1,1,1},{1,1,1},{1,1,1}};
+			float weight{1.f};
+		};
+		ActorLightingStyle actorLightingStyle;
+		uint64_t actorLightingStyleRevision{};
+		ActorLightingStrengths actorLightingStrengths;
+		static constexpr float actorLightingMax = 10.f;
+		uint64_t actorLightingSampleActor{};
+		uintptr_t actorLightingSampleOwner{};
+		bool actorLightingSampled{};
+		bool fixedActorLighting{false};
+
+		std::string fixedActorLightingNotice;
+
 		bool (*fnBeforeInjection)(){nullptr};
 		bool InjectionAllowed() const { return !enforceInjectionPolicy || injectionPolicy.CanInject(); }
 		bool PrepareInjection();

@@ -113,6 +113,7 @@ namespace
 #include "GkPhotographyEnsembleProbeRuntime.inl"
 #include "GkStudioRuntime.hpp"
 #include "plugin/GkPhotographyMask.inl"
+#include "GkFixedActorLighting.hpp"
 #include "plugin/GkPluginStageInterop.inl"
 #include "GkStageLoadOverride.hpp"
 #include "GkStudioLightingRuntime.hpp"
