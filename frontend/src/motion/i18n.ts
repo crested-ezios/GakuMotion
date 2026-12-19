@@ -405,6 +405,8 @@ const ZH_CN = {
 
   // Motion Page
   'motion.title': '动作设置',
+  'motion.editTab': '角色与站位',
+  'motion.toolsTab': 'Live 与编队',
   'motion.formationTitle': '舞台站位与角色编排',
   'performance.live': 'Live 接管',
   'performance.grid': '逐帧基准',
@@ -1219,6 +1221,8 @@ const ZH_TW: Record<I18nKey, string> = {
   'cover.previewRow': '列表圖示',
 
   'motion.title': '動作設定',
+  'motion.editTab': '角色與站位',
+  'motion.toolsTab': 'Live 與編隊',
   'motion.formationTitle': '舞台站位與角色編排',
   'performance.live': 'Live 接管',
   'performance.grid': '逐幀基準',
@@ -2024,6 +2028,8 @@ const EN: Record<I18nKey, string> = {
   'cover.previewRow': 'Row icon',
 
   'motion.title': 'Motion settings',
+  'motion.editTab': 'Actors & positions',
+  'motion.toolsTab': 'Live & formation',
   'motion.formationTitle': 'Stage formation',
   'performance.live': 'Live takeover',
   'performance.grid': 'Frame grid',
@@ -2829,6 +2835,8 @@ const JA: Record<I18nKey, string> = {
   'cover.previewRow': 'アイコン',
 
   'motion.title': 'モーション設定',
+  'motion.editTab': 'キャラと位置',
+  'motion.toolsTab': 'Live と編成',
   'motion.formationTitle': 'フォーメーション',
   'performance.live': 'Live 制御',
   'performance.grid': 'フレーム基準',

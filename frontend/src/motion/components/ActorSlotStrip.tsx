@@ -7,7 +7,6 @@ import { motionStore, useMotionLanguage, useMotionStore } from '../store'
 
 const CARD_WIDTH_PX = 136
 const CARD_GAP_PX = 8
-const CARD_STEP_PX = CARD_WIDTH_PX + CARD_GAP_PX
 
 export function ActorSlotStrip() {
   const lang = useMotionLanguage()
@@ -57,9 +56,15 @@ export function ActorSlotStrip() {
     }
   }, [measureViewport, slots.length])
 
+  // Fit whole cards on narrow panels. Paging and dragging share the same geometry.
+  const columns = Math.max(1, Math.floor((viewportWidth + CARD_GAP_PX) / (108 + CARD_GAP_PX)))
+  const cardWidth = viewportWidth > 0
+    ? Math.min(CARD_WIDTH_PX, Math.floor((viewportWidth + CARD_GAP_PX) / columns) - CARD_GAP_PX)
+    : CARD_WIDTH_PX
+  const cardStep = cardWidth + CARD_GAP_PX
   const visibleCount =
     viewportWidth > 0
-      ? Math.max(1, Math.floor((viewportWidth + CARD_GAP_PX) / CARD_STEP_PX))
+      ? Math.max(1, Math.floor((viewportWidth + CARD_GAP_PX) / cardStep))
       : Math.max(1, slots.length)
   const maxStart = Math.max(0, slots.length - visibleCount)
   const clampedStart = Math.min(Math.max(0, windowStart), maxStart)
@@ -248,8 +253,8 @@ export function ActorSlotStrip() {
         className="min-w-0 flex-1 overflow-hidden py-1"
       >
         <div
-          className="flex items-stretch gap-2 transition-transform duration-200 ease-out"
-          style={{ transform: `translateX(-${clampedStart * CARD_STEP_PX}px)` }}
+          className="flex items-stretch transition-transform duration-200 ease-out"
+          style={{ gap: CARD_GAP_PX, transform: `translateX(-${clampedStart * cardStep}px)` }}
         >
           {slots.map((slot) => {
             const selected = slot.slotIndex === formation.selectedSlotIndex
@@ -291,7 +296,7 @@ export function ActorSlotStrip() {
                     void motionStore.selectFormationSlot(slot.slotIndex)
                   }
                 }}
-                style={{ width: `${CARD_WIDTH_PX}px` }}
+                style={{ width: `${cardWidth}px` }}
                 className={cn(
                   'group relative flex shrink-0 select-none flex-col overflow-hidden rounded-lg border transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                   slot.isOverflow ? 'border-dashed' : 'border-solid',
@@ -325,13 +330,13 @@ export function ActorSlotStrip() {
                 </div>
 
                 {/* Portrait / translucent '+' empty slot */}
-                <div className="relative flex h-24 w-full items-center justify-center overflow-hidden bg-muted/30">
+                <div className="relative flex h-16 w-full items-center justify-center overflow-hidden bg-muted/30">
                   {slot.occupied ? (
                     portraitUri ? (
                       <img
                         src={portraitUri}
                         alt={actorName}
-                        className="h-full w-full object-cover object-top"
+                        className="h-full w-full object-contain object-center"
                         draggable={false}
                       />
                     ) : (
