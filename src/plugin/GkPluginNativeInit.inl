@@ -5,16 +5,45 @@ bool InitializeMotion()
 	std::lock_guard<std::mutex> lifecycleLock(g_lifecycleMutex);
 	if (g_pluginInitialized) return true;
 	g_autoToolsShuttingDown.store(false, std::memory_order_release);
+	const GakuSwingPhysicsServiceV1* swingPhysicsService = nullptr;
+	if (!GakuMotion::host::swingPhysics.acquireTarget &&
+		GakuMotion::host::api.queryService && GakuMotion::host::api.hostContext)
+	{
+		GakuSwingPhysicsServiceV1 candidate{};
+		if (GakuMotion::host::api.queryService(
+				GakuMotion::host::api.hostContext,
+				GAKU_SERVICE_SWING_PHYSICS,
+				GAKU_SWING_PHYSICS_VERSION,
+				sizeof(candidate),
+				&candidate) == GAKU_OK &&
+			candidate.abiVersion == GAKU_SWING_PHYSICS_VERSION &&
+			candidate.structSize >= sizeof(GakuSwingPhysicsServiceV1) &&
+			candidate.acquireTarget && candidate.releaseTarget &&
+			candidate.registerPoseInjector && candidate.unregisterPoseInjector)
+		{
+			GakuMotion::host::swingPhysics = candidate;
+		}
+	}
+	if (GakuMotion::host::swingPhysics.acquireTarget)
+	{
+		swingPhysicsService = &GakuMotion::host::swingPhysics;
+		if (g_hostContext.logInfo)
+		{
+			g_hostContext.logInfo(
+				"[GakuMotion][Physics] %s v%u connected for Layer 1 pose injection",
+				GAKU_SERVICE_SWING_PHYSICS, GAKU_SWING_PHYSICS_VERSION);
+		}
+	}
 	g_burstBridge.Configure(g_hostContext.pluginsRoot, [](void*, int32_t level, const char* message)
 	{
 		auto log = level > 0 ? g_hostContext.logWarn : g_hostContext.logInfo;
 		if (log) log("[GakuMotion][BurstBridge] %s", message);
-	}, nullptr);
+	}, nullptr, swingPhysicsService);
 	g_multiBurstBridge.Configure(g_hostContext.pluginsRoot, [](void*, int32_t level, const char* message)
 	{
 		auto log = level > 0 ? g_hostContext.logWarn : g_hostContext.logInfo;
 		if (log) log("[GakuMotion][BurstBridge] %s", message);
-	}, nullptr);
+	}, nullptr, swingPhysicsService);
 	g_gameAssembly = reinterpret_cast<HMODULE>(g_hostContext.gameAssemblyHandle);
 	if (!g_gameAssembly)
 	{

@@ -25,6 +25,7 @@
 #include "GkCoverCache.hpp"
 #include <cstddef>
 #include "GkFaceRuntime.hpp"
+#include "GkActorGraphPolicy.hpp"
 #include "GkBurstBridgeClient.hpp"
 #include "GkBurstBridgeMultiClient.hpp"
 #include "GkFallbackPhysics.hpp"
@@ -88,6 +89,7 @@ namespace
 #endif
 
 #include "GkStageRuntime.hpp"
+#include "plugin/GkNativeActorGraph.inl"
 #include "GkActorGroundShadow.hpp"
 #include "GkNativeAudio.hpp"
 #include "GkGroundShadowProbe.hpp"
@@ -279,6 +281,7 @@ void MotionShutdown(void*)
 	if (GakuMotion::host::mainThread.isMainThread &&
 		GakuMotion::host::mainThread.isMainThread(GakuMotion::host::mainThread.context))
 		RevokeProtectedInjection();
+	ActorGraphRuntime::Release(nullptr);
 	GakuMotion::capture::Shutdown();
 	StageLoadOverride::Shutdown();
 	StageInterop::photographyOwner = {};

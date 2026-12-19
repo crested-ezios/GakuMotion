@@ -105,6 +105,39 @@ function StudioFocusSettings() {
   )
 }
 
+function FormationPhysics() {
+  const lang = useMotionLanguage()
+  const formation = useMotionStore((state) => state.formation)
+  if (!formation.active || !formation.verified) return null
+  const slots = formation.slots.filter((slot) => slot.occupied && slot.physicsBackend)
+  if (!slots.length) return null
+
+  function label(value: string) {
+    if (value === 'native') return physicsBackendLabel(lang, 2)
+    if (value === 'off') return physicsBackendLabel(lang, 0)
+    if (value.startsWith('fallback:')) return physicsBackendLabel(lang, 1)
+    if (value.startsWith('native pending:')) return t(lang, 'settings.physicsPending')
+    if (value.startsWith('native unavailable:')) return t(lang, 'settings.physicsUnavailable')
+    if (value === 'capture_destroy_unconfirmed') return t(lang, 'settings.physicsReleasePending')
+    return value
+  }
+
+  return (
+    <PropertyRow label={t(lang, 'settings.slotPhysics')}>
+      <ul className="min-w-0 space-y-1 text-xs" aria-label={t(lang, 'settings.slotPhysics')}>
+        {slots.map((slot) => (
+          <li key={slot.slotIndex} className="flex items-center justify-between gap-3">
+            <span className="truncate text-muted-foreground">
+              #{slot.slotIndex + 1} {slot.displayName || slot.shortName || slot.character}
+            </span>
+            <span className="shrink-0" title={slot.physicsBackend}>{label(slot.physicsBackend)}</span>
+          </li>
+        ))}
+      </ul>
+    </PropertyRow>
+  )
+}
+
 export function SettingsPage() {
   const lang = useMotionLanguage()
   const physicsBackend = useMotionStore((state) => state.physicsBackend)
@@ -156,6 +189,7 @@ export function SettingsPage() {
           </Select>
         </PropertyRow>
 
+        <FormationPhysics />
         {physicsBackend === 2 && (
           <div className="bg-warning/10 px-3.5 py-2 text-xs text-warning">
             {t(lang, 'settings.physicsNativeWarn')}

@@ -108,6 +108,26 @@ describe('DeveloperPage', () => {
 })
 
 describe('SettingsPage', () => {
+  it('displays reported physics per occupied slot and clears unverified results', async () => {
+    const base = motionStore.getState().formation
+    const slot = base.slots[0]
+    const formation = {
+      ...base, active: true, verified: true, available: true, slotCount: 3, revision: base.revision + 1,
+      slots: ['native', 'fallback: missing_api', 'native pending: discovering'].map((physicsBackend, i) => ({
+        ...slot, slotIndex: i, actorToken: i + 1, occupied: i < 2, displayName: 'Actor ' + i, physicsBackend,
+      })),
+    }
+    render(<SettingsPage />)
+    act(() => bridge.push('formation.changed', formation))
+    const list = within(await screen.findByRole('list', { name: '多人角色物理' }))
+    expect(list.getByText('原生物理')).toBeTruthy()
+    expect(list.getByText('内建物理').title).toBe('fallback: missing_api')
+    expect(list.queryByText('等待原生物理')).toBeNull()
+    act(() => bridge.push('formation.changed', { ...formation, revision: formation.revision + 1, verified: false }))
+    await waitFor(() => expect(screen.queryByRole('list', { name: '多人角色物理' })).toBeNull())
+  })
+
+
   it('lists failed migration tracks across pages and does not reopen an acknowledged result', async () => {
     bridge.close()
     bridge = new MotionMockBridgeClient({ rebakeScenario: 'failures' })

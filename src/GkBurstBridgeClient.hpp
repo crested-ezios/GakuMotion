@@ -1,5 +1,7 @@
 #pragma once
 #include "GakuBurstBridge.h"
+#include "GakuSwingPhysics.h"
+#include "GkNativeGraphInput.hpp"
 #include "GkIdolController.hpp"
 #include <windows.h>
 #include <string>
@@ -22,6 +24,8 @@ namespace GakuMotion
 		uint64_t lastSequence_{};
 		std::chrono::steady_clock::time_point lastMatch_{};
 		GbbConfig config_{};
+		GakuSwingPhysicsServiceV1 swingPhysicsService_{};
+		bool hasSwingPhysicsService_{};
 
 		static HMODULE LoadGuarded(const wchar_t* path)
 		{
@@ -42,6 +46,12 @@ namespace GakuMotion
 		static int ConfigureGuarded(const GbbApi& api, const GbbConfig* config)
 		{
 			__try { return api.configure(config); }
+			__except (EXCEPTION_EXECUTE_HANDLER) { return GBB_E_FAULT; }
+		}
+
+		static int SetSwingPhysicsGuarded(GbbSetSwingPhysicsServiceFn fn, const void* service)
+		{
+			__try { return fn(service); }
 			__except (EXCEPTION_EXECUTE_HANDLER) { return GBB_E_FAULT; }
 		}
 
@@ -140,7 +150,23 @@ namespace GakuMotion
 			return false;
 		}
 
-		void Configure(const wchar_t* pluginsRoot, GbbLogFn log, void* context)
+		void SetSwingPhysicsService(const GakuSwingPhysicsServiceV1* swingPhysics)
+		{
+			hasSwingPhysicsService_ = false;
+			swingPhysicsService_ = {};
+			if (swingPhysics &&
+				swingPhysics->abiVersion == GAKU_SWING_PHYSICS_VERSION &&
+				swingPhysics->structSize >= sizeof(GakuSwingPhysicsServiceV1) &&
+				swingPhysics->acquireTarget && swingPhysics->releaseTarget &&
+				swingPhysics->registerPoseInjector && swingPhysics->unregisterPoseInjector)
+			{
+				swingPhysicsService_ = *swingPhysics;
+				hasSwingPhysicsService_ = true;
+			}
+		}
+
+		void Configure(const wchar_t* pluginsRoot, GbbLogFn log, void* context,
+		               const GakuSwingPhysicsServiceV1* swingPhysics = nullptr)
 		{
 			if (pluginsRoot && *pluginsRoot) path_ = std::wstring(pluginsRoot) + L"\\GakuBurstBridge.dll";
 			config_ = {};
@@ -148,6 +174,7 @@ namespace GakuMotion
 			config_.version = GBB_API_VERSION;
 			config_.log = log;
 			config_.log_context = context;
+			SetSwingPhysicsService(swingPhysics);
 		}
 
 		bool Ensure()
@@ -198,6 +225,14 @@ namespace GakuMotion
 				reason = "client_pin_failed";
 				return false;
 			}
+			if (hasSwingPhysicsService_)
+			{
+				if (auto setSwing = reinterpret_cast<GbbSetSwingPhysicsServiceFn>(
+						GetProcAddress(module_, "GakuBurstBridge_SetSwingPhysicsService")))
+				{
+					SetSwingPhysicsGuarded(setSwing, &swingPhysicsService_);
+				}
+			}
 			if (ConfigureGuarded(next, &config_) != GBB_OK)
 			{
 				reason = "companion_configure_failed";
@@ -219,8 +254,11 @@ namespace GakuMotion
 				// Actor/Animator resolution can trail the first Play command by a
 				// frame. Pending binding is not a native fault; cancel any old
 				// packet and retry when the normal body binding becomes ready.
-				if (api_.clear) ClearGuarded(api_, 0);
-				reason = "body_binding_pending";
+				if (!ClearForCapture()) {
+                    reason = "body_binding_clear_unconfirmed";
+                    return false;
+                }
+                reason = "body_binding_pending";
 				status = {};
 				perf = {};
 				return false;
@@ -260,6 +298,7 @@ namespace GakuMotion
 				return Fail("companion_observer_fault");
 			if (result != GBB_OK && result != GBB_PENDING) return Fail("companion_publish_rejected");
 			if (status.injection_fault || status.state == GBB_STATE_FAULTED) return Fail("companion_faulted");
+			if (result==GBB_OK && nativeGraphInput) nativeGraphInput(packet,status);
 			if (status.state == GBB_STATE_INJECTING && status.injected && status.writes && status.actor == b.actor)
 			{
 				const auto now = std::chrono::steady_clock::now();

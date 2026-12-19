@@ -21,6 +21,7 @@
 #include "GkMotionData.hpp"
 #include "GkJsonLite.hpp"
 #include "GkBoneOverride.hpp"
+#include "GkActorGraphPolicy.hpp"
 #include "GkRuntimeConfig.hpp"
 #include "GkIdolController.hpp"
 #include "GkMotionPlayer.hpp"
@@ -2431,10 +2432,16 @@ static void TestSecondaryPhysicsConfig()
 	core.config.Reload();
 	Check(core.config.preserveAnimatorForSecondaryPhysics == 0, "generated template keeps experiment off");
 	Check(core.config.secondaryPhysicsBackend == 2, "native is the default backend");
-	Check(core.config.beforeQuartzExperiment && !core.config.sleeveMuscleDiagnostics,
-	      "generated template internalizes BeforeQuartz on native while keeping reader diagnostics off");
+	Check(core.config.beforeQuartzExperiment && core.config.independentActorGraph && !core.config.sleeveMuscleDiagnostics,
+	      "generated template internalizes BeforeQuartz and enables independentActorGraph on native while keeping reader diagnostics off");
 	Check(RuntimeConfig::DefaultTemplate().find("before_quartz_experiment") == std::string::npos,
 	      "generated template omits obsolete before_quartz_experiment toggle");
+	WriteTextFile(file, R"({"secondary_physics":{"independent_actor_graph":false}})");
+	core.config.Reload();
+	Check(!core.config.independentActorGraph, "explicit independent_actor_graph false disables graph isolation");
+	WriteTextFile(file, R"({"secondary_physics":{"independent_actor_graph":"false"}})");
+	core.config.Reload();
+	Check(core.config.independentActorGraph, "invalid independent_actor_graph type falls back to default on");
 	WriteTextFile(file, R"({"secondary_physics":{"before_quartz_experiment":false,"sleeve_muscle_diagnostics":true},"command":{"seq":1,"burst_trace":true}})");
 	core.config.Reload();
 	Check(core.config.beforeQuartzExperiment && core.config.sleeveMuscleDiagnostics,
@@ -3498,6 +3505,16 @@ int main(int argc, char** argv)
  StageInteropHarness::Test();
  TestEnsembleRuntime(repoRoot);
 #ifdef _WIN32
+ {
+    using namespace GakuMotion::live_physics_clock;
+    BeginTest("independent graph ownership");
+    Check(ValidEmptyTrack(1,true,true,1.f) && !ValidEmptyTrack(1,true,false,1.f) && !ValidEmptyTrack(1,true,true,0.f),"empty mixer requires a verified connection");
+    int state=1; bool destroyed=false;
+    Check(!StopBeforeDestroy([&]{return state;},[]{return false;},[&]{return destroyed=true;}) && !destroyed,"never destroy a running graph");
+    Check(StopBeforeDestroy([&]{return state;},[&]{state=0;return true;},[&]{return destroyed=true;}),"stop then destroy");
+    int mode=3; unsigned char running=0;
+    Check(RestoreRunningGraph([&](int& m,unsigned char& p){m=mode;p=running;return true;},[&]{mode=1;return true;},[&]{running=1;return true;}),"restore borrowed clock");
+ }
  TestBurstBridgeMultiClient();
  EnsemblePhysicsRuntimeFixture::TestSwappingNativeSlots();
  EnsemblePhysicsRuntimeFixture::TestSoloToEnsembleClearsLegacyBridge();

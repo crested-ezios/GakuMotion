@@ -27,6 +27,7 @@ namespace GakuMotion
 		const int prevPreserveAnimator = preserveAnimatorForSecondaryPhysics;
 		const int prevPhysicsBackend = secondaryPhysicsBackend;
 		const bool prevBeforeQuartz = beforeQuartzExperiment;
+		const bool prevIndependentActorGraph = independentActorGraph;
 		const bool prevSleeveDiagnostics = sleeveMuscleDiagnostics;
 		const int prevRest = useRestRotations;
 		const int prevOverrides = overridesEnabled;
@@ -270,6 +271,9 @@ namespace GakuMotion
 		}
 		// Pre-Quartz sync is internalized as always-on whenever native backend is active.
 		beforeQuartzExperiment = (secondaryPhysicsBackend == 2);
+		independentActorGraph = true;
+		if (const auto* v = root.FindPath("secondary_physics.independent_actor_graph"); v && v->IsBool())
+			independentActorGraph = v->boolValue;
 		sleeveMuscleDiagnostics = false;
 		if (const auto* v = root.FindPath("secondary_physics.sleeve_muscle_diagnostics"); v && v->IsBool())
 			sleeveMuscleDiagnostics = v->boolValue;
@@ -441,6 +445,8 @@ namespace GakuMotion
 		             preserveAnimatorForSecondaryPhysics);
 		AppendChange(log, "secondary_physics.backend", prevPhysicsBackend, secondaryPhysicsBackend);
 		AppendChange(log, "secondary_physics.before_quartz_experiment", prevBeforeQuartz, beforeQuartzExperiment);
+		AppendChange(log, "secondary_physics.independent_actor_graph", prevIndependentActorGraph,
+		             independentActorGraph);
 		AppendChange(log, "secondary_physics.sleeve_muscle_diagnostics", prevSleeveDiagnostics, sleeveMuscleDiagnostics);
 		AppendChange(log, "use_rest_rotations", prevRest, useRestRotations);
 		AppendChange(log, "aux.mode", prevAuxMode, auxMode);

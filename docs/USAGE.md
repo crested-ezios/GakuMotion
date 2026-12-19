@@ -131,3 +131,7 @@ MMD 表演期间（加载预览、暂停与播放中）默认自动静音游戏 
 
 ---
 [常见问题与故障排查](TROUBLESHOOTING.md) · [插件安装指引](INSTALLATION.md) · [返回文档首页](../README.md)
+
+### 独立原生角色图
+
+使用原生物理时默认启用 `secondary_physics.independent_actor_graph`（如需回退可在 `control.json` 中显式设为 `false`）。仅在已获准的场景中使用原生后端。接收到当前姿态后核实角色图归属，建立零动作混合器并请求 ResetDynamicSkin。停止或交接时销毁借用骨架的新图，恢复原先运行的图。绑定或持续写入检查失败时退回现有路径。

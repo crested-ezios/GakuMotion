@@ -3,6 +3,7 @@
 #include "GakuCamera.h"
 #include "GakuCameraAuthority.h"
 #include "GakuShadowPass.h"
+#include "GakuSwingPhysics.h"
 #include "GakuFileDrop.h"
 #include "GakuLanguage.h"
 #include "GakuPaths.hpp"
@@ -35,6 +36,7 @@ inline GakuPathsV1 paths{};
 inline GakuCameraServiceV1 camera{};
 inline GakuCameraAuthorityServiceV1 cameraAuthority{};
 inline GakuShadowPassServiceV2 shadowPass{};
+inline GakuSwingPhysicsServiceV1 swingPhysics{};
 inline bool active = false;
 inline std::atomic_bool motionPlaying{false};
 using PlaybackService = GakuMotionPlaybackService;
@@ -127,6 +129,18 @@ inline GakuStatus Connect(const GakuHostApi* host) {
             candidate.structSize >= sizeof(GakuShadowPassServiceV2) &&
             candidate.registerObserver && candidate.unregisterObserver) {
             shadowPass = candidate;
+        }
+    }
+    swingPhysics = {};
+    {
+        GakuSwingPhysicsServiceV1 candidate{};
+        if (api.queryService(api.hostContext, GAKU_SERVICE_SWING_PHYSICS, GAKU_SWING_PHYSICS_VERSION,
+                sizeof(candidate), &candidate) == GAKU_OK &&
+            candidate.abiVersion == GAKU_SWING_PHYSICS_VERSION &&
+            candidate.structSize >= sizeof(GakuSwingPhysicsServiceV1) &&
+            candidate.acquireTarget && candidate.releaseTarget &&
+            candidate.registerPoseInjector && candidate.unregisterPoseInjector) {
+            swingPhysics = candidate;
         }
     }
     // Published facial fit data is optional and never blocks activation: an

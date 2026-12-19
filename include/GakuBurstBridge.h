@@ -129,6 +129,8 @@ typedef struct GbbApiV3 {
 typedef int32_t (GBB_CALL *GbbGetApiV3Fn)(uint32_t requested_version, GbbApiV3* api);
 GBB_EXPORT int32_t GBB_CALL GakuBurstBridge_GetApi(uint32_t requested_version, void* api);
 GBB_EXPORT uint32_t GBB_CALL GakuBurstBridge_SupportsSceneForceFilter(void);
+typedef int32_t (GBB_CALL *GbbSetSwingPhysicsServiceFn)(const void* service);
+GBB_EXPORT int32_t GBB_CALL GakuBurstBridge_SetSwingPhysicsService(const void* service);
 
 #ifdef __cplusplus
 }

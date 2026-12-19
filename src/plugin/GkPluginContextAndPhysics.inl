@@ -126,9 +126,11 @@
 		for (const auto& slot : g_ensemblePhysics) if (slot.fallback.HasCaptureWrites()) return true;
 		return false;
 	}
+	bool (*g_releaseGraph)(void*){};
 	bool ClearEnsemblePhysicsSlot(size_t index, bool abandoned = false)
 	{
 		auto& slot = g_ensemblePhysics[index];
+		if (slot.actor && g_releaseGraph && !g_releaseGraph(slot.actor)) return false;
 		if (!abandoned && (slot.fallback.HasCaptureWrites() || g_multiBurstBridge.State(index).outstanding))
 			g_capturePhysicsUnconfirmed = true;
 		if (slot.legacyOwner) g_burstBridge.Clear();
@@ -184,6 +186,7 @@
 	}
 	bool ClearSoloPhysicsForEnsemble(GakuMotion::Core& core)
 	{
+		if (g_physicsActor && g_releaseGraph && !g_releaseGraph(g_physicsActor)) return false;
 		if (!HasSoloPhysics()) return true;
 		const auto* observed = g_physicsActor ? core.sceneActorRegistry.Find(g_physicsActor) : nullptr;
 		const bool live = observed && (!core.player.controller.fnCanDriveActor ||
@@ -220,6 +223,7 @@
 	}
 	bool RestoreSecondaryPhysics()
 	{
+		if (g_releaseGraph && !g_releaseGraph(nullptr)) return false;
 		auto& core = GakuMotion::Core::Instance();
 		bool clean = g_fallbackPhysics.RestoreForCapture(core.player.controller);
 		clean = g_burstBridge.ClearForCapture() && clean;
@@ -241,6 +245,7 @@
 		if (abandonedScene) g_capturePhysicsUnconfirmed = false;
 		else if (HasSecondaryPhysicsWrites())
 			g_capturePhysicsUnconfirmed = true;
+		if (g_releaseGraph && !g_releaseGraph(nullptr)) g_capturePhysicsUnconfirmed=true;
 		g_burstBridge.Clear();
 		g_fallbackPhysics.Clear();
 		for (size_t i = 0; i < g_ensemblePhysics.size(); ++i) ClearEnsemblePhysicsSlot(i, abandonedScene);
@@ -257,6 +262,7 @@
 	}
 	bool ReleaseActorSecondaryPhysics(GakuMotion::Core& core, void* actor, uint64_t token, bool departed)
 	{
+		if (actor && g_releaseGraph && !g_releaseGraph(actor)) return false;
 		bool clean = true;
 		for (size_t i = 0; i < g_ensemblePhysics.size(); ++i)
 		{
@@ -325,7 +331,7 @@
 	bool IsNativePhysicsPending(int requested, const std::string& reason)
 	{
 		return requested == 2 && (reason == "native_pending" || reason == "native_pending_stale" ||
-			reason == "body_binding_pending" || reason == "discovering");
+			reason == "body_binding_pending" || reason == "body_binding_clear_unconfirmed" || reason == "discovering");
 	}
 	int SelectSecondaryPhysicsBackend(int requested, bool native, bool photography)
 	{

@@ -554,6 +554,10 @@ const ZH_CN = {
   // Settings Page
   'settings.title': '设置',
   'settings.physicsSectionTitle': '物理引擎与演出仿真',
+  'settings.slotPhysics': '多人角色物理',
+  'settings.physicsPending': '等待原生物理',
+  'settings.physicsUnavailable': '原生物理不可用',
+  'settings.physicsReleasePending': '尚未确认释放',
   'settings.physicsLabel': '物理引擎',
   'settings.physicsNativeWarn': '原生物理依赖 GakuBurstBridge；摄影模式下不可用时将保持关闭，不会自动回退到无碰撞体的内建物理。',
   'settings.physicsBuiltinHint': '内建弹簧骨不包含官方碰撞模型。',
@@ -1316,6 +1320,10 @@ const ZH_TW: Record<I18nKey, string> = {
 
   'settings.title': '設定',
   'settings.physicsSectionTitle': '物理引擎與演出模擬',
+  'settings.slotPhysics': '多人角色物理',
+  'settings.physicsPending': '等待原生物理',
+  'settings.physicsUnavailable': '原生物理無法使用',
+  'settings.physicsReleasePending': '尚未確認釋放',
   'settings.physicsLabel': '物理引擎',
   'settings.physicsNativeWarn': '原生物理依賴 GakuBurstBridge；攝影模式下不可用時將保持關閉，不會自動回退至無碰撞體的內建物理。',
   'settings.physicsBuiltinHint': '內建彈簧骨不包含官方碰撞模型。',
@@ -2073,6 +2081,10 @@ const EN: Record<I18nKey, string> = {
 
   'settings.title': 'Settings',
   'settings.physicsSectionTitle': 'Physics & simulation',
+  'settings.slotPhysics': 'Ensemble physics',
+  'settings.physicsPending': 'Waiting for native physics',
+  'settings.physicsUnavailable': 'Native physics unavailable',
+  'settings.physicsReleasePending': 'Release unconfirmed',
   'settings.physicsLabel': 'Physics backend',
   'settings.physicsNativeWarn': 'Native physics requires GakuBurstBridge; in Photography it stays off if unavailable instead of falling back to built-in springs.',
   'settings.physicsBuiltinHint': 'Built-in spring bones exclude official colliders.',
@@ -2830,6 +2842,10 @@ const JA: Record<I18nKey, string> = {
 
   'settings.title': '設定',
   'settings.physicsSectionTitle': '物理演算とシミュレーション',
+  'settings.slotPhysics': '複数キャラの物理演算',
+  'settings.physicsPending': 'ネイティブ物理演算の待機中',
+  'settings.physicsUnavailable': 'ネイティブ物理演算を利用できません',
+  'settings.physicsReleasePending': '解放を確認できません',
   'settings.physicsLabel': '物理エンジン',
   'settings.physicsNativeWarn': 'ネイティブ物理には GakuBurstBridge が必要です。撮影モードで利用不可の場合は内蔵物理へフォールバックせずオフのままになります。',
   'settings.physicsBuiltinHint': '内蔵スプリングボーンには公式コリジョンが含まれません。',

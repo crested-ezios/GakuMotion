@@ -123,12 +123,108 @@ static void TestBurstBridgeMultiClient() {
     refuseDestroy=false;
     Check(client.Clear(2) && !Find(c) && client.Publish(2,bindings[2],ctrl,2.f,121),
         "successful destroy retires the token before a new actor context can publish");
+    auto pending=bindings[0];
+    pending.cachedAnimator=nullptr;
+    refuseClear=true;
+    Check(!client.Publish(0,pending,ctrl,2.f,122) && client.State(0).outstanding &&
+        client.State(0).reason=="body_binding_clear_unconfirmed" && Find(a)->status.actor==bindings[0].actor,
+        "missing animator retains ownership until the companion confirms cancellation");
+    refuseClear=false;
+    Check(!client.Publish(0,pending,ctrl,2.f,123) && !client.State(0).outstanding &&
+        !client.State(0).status.actor && !client.State(0).status.writes && !client.State(0).sequence &&
+        client.State(0).reason=="body_binding_pending","confirmed cancellation drops the old pose");
+    const auto clears=Find(a)->clears;
+    Check(!client.Publish(0,pending,ctrl,2.f,124) && Find(a)->clears==clears,
+        "waiting for a binding does not churn the cancellation generation");
+    Check(client.Publish(0,bindings[0],ctrl,2.f,125) && client.State(0).minimumFrame==125,
+        "the next binding establishes a fresh frame floor");
     refuseClear=true;
     Check(!client.ClearForCapture(0) && client.State(0).outstanding,"silent cancellation failure retains capture ownership");
     refuseClear=false;
     Check(client.ClearForCapture() && !client.HasCaptureInput(),"capture checks cancellation generation for every actor");
     Check(client.Shutdown() && shutdowns==1,"one module shutdown covers all contexts");
     Check(!client.Shutdown() && shutdowns==1,"repeated client shutdown never repeats the module call");
+
+    {
+        BeginTest("host Connect queries optional gakuloader.swing-physics v1 and clients validate it");
+        static struct SwingHostMock {
+            GakuSwingPhysicsServiceV1 svc{};
+            bool expose{true};
+        } swingMock;
+        swingMock = {};
+        swingMock.svc.abiVersion = GAKU_SWING_PHYSICS_VERSION;
+        swingMock.svc.structSize = sizeof(GakuSwingPhysicsServiceV1);
+        swingMock.svc.acquireTarget = [](void*, const GakuSwingTargetDescV1*) -> GakuStatus { return GAKU_OK; };
+        swingMock.svc.releaseTarget = [](void*, void*) -> GakuStatus { return GAKU_OK; };
+        swingMock.svc.registerPoseInjector = [](void*, const GakuSwingPoseInjectorV1*, uint64_t*) -> GakuStatus { return GAKU_OK; };
+        swingMock.svc.unregisterPoseInjector = [](void*, uint64_t) -> GakuStatus { return GAKU_OK; };
+
+        GakuHostApi host{};
+        host.abiVersion = GAKU_ABI_VERSION;
+        host.structSize = sizeof(host);
+        host.hostContext = &swingMock;
+        host.registerService = [](void*, const char*, uint32_t, const void*) -> GakuStatus { return GAKU_OK; };
+        host.queryService = [](void* ctx, const char* name, uint32_t version, uint32_t size, void* out) -> GakuStatus {
+            auto* m = static_cast<SwingHostMock*>(ctx);
+            if (std::strcmp(name, GAKU_SERVICE_LOG) == 0) {
+                GakuLogService log{GAKU_SERVICE_VERSION, sizeof(GakuLogService), nullptr, [](void*, GakuLogLevel, const char*) {}};
+                if (size < sizeof(log)) return GAKU_E_SIZE;
+                std::memcpy(out, &log, sizeof(log));
+                return GAKU_OK;
+            }
+            if (std::strcmp(name, GAKU_SERVICE_RUNTIME) == 0) {
+                GakuRuntimeService rt{GAKU_SERVICE_VERSION, sizeof(GakuRuntimeService), L"", L"", L"", []() -> void* { return nullptr; }};
+                if (size < sizeof(rt)) return GAKU_E_SIZE;
+                std::memcpy(out, &rt, sizeof(rt));
+                return GAKU_OK;
+            }
+            if (std::strcmp(name, GAKU_SERVICE_MAIN_THREAD) == 0) {
+                GakuMainThreadService mt{GAKU_SERVICE_VERSION, sizeof(GakuMainThreadService), nullptr,
+                    [](void*, GakuTaskFn, void*) -> GakuStatus { return GAKU_OK; },
+                    [](void*) -> uint32_t { return 1u; }};
+                if (size < sizeof(mt)) return GAKU_E_SIZE;
+                std::memcpy(out, &mt, sizeof(mt));
+                return GAKU_OK;
+            }
+            if (std::strcmp(name, GAKU_SERVICE_HOOKS) == 0) {
+                GakuHookService hk{GAKU_SERVICE_VERSION, sizeof(GakuHookService), nullptr,
+                    [](void*, void*, void*, void**) -> GakuStatus { return GAKU_OK; },
+                    [](void*, void*) -> GakuStatus { return GAKU_OK; },
+                    nullptr};
+                if (size < sizeof(hk)) return GAKU_E_SIZE;
+                std::memcpy(out, &hk, sizeof(hk));
+                return GAKU_OK;
+            }
+            if (std::strcmp(name, GAKU_SERVICE_SWING_PHYSICS) == 0) {
+                if (!m->expose || version != GAKU_SWING_PHYSICS_VERSION) return GAKU_E_UNAVAILABLE;
+                if (size < sizeof(GakuSwingPhysicsServiceV1)) return GAKU_E_SIZE;
+                std::memcpy(out, &m->svc, sizeof(GakuSwingPhysicsServiceV1));
+                return GAKU_OK;
+            }
+            return GAKU_E_UNAVAILABLE;
+        };
+
+        Check(GakuMotion::host::Connect(&host) == GAKU_OK &&
+              GakuMotion::host::swingPhysics.acquireTarget == swingMock.svc.acquireTarget,
+              "Connect populates host::swingPhysics when gakuloader.swing-physics v1 is present");
+
+        swingMock.expose = false;
+        Check(GakuMotion::host::Connect(&host) == GAKU_OK &&
+              GakuMotion::host::swingPhysics.acquireTarget == nullptr,
+              "Connect clears host::swingPhysics when gakuloader.swing-physics is absent");
+
+        BurstBridgeClient single;
+        single.Configure(L"", nullptr, nullptr, &swingMock.svc);
+        GakuSwingPhysicsServiceV1 bad = swingMock.svc;
+        bad.abiVersion = 99u;
+        single.Configure(L"", nullptr, nullptr, &bad);
+        BurstBridgeMultiClient multi;
+        multi.Configure(L"", nullptr, nullptr, &swingMock.svc);
+        multi.Configure(L"", nullptr, nullptr, &bad);
+        GakuMotion::host::api = {};
+        GakuMotion::host::swingPhysics = {};
+        GakuMotion::host::active = false;
+    }
 }
 
 namespace EnsemblePhysicsRuntimeFixture {

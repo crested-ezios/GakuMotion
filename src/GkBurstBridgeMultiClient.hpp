@@ -1,5 +1,7 @@
 #pragma once
 #include "GakuBurstBridge.h"
+#include "GakuSwingPhysics.h"
+#include "GkNativeGraphInput.hpp"
 #include "GkIdolController.hpp"
 #include <deque>
 #include <chrono>
@@ -23,6 +25,8 @@ public:
     };
 private:
     HMODULE module_{}; GbbApiV3 api_{}; GbbConfig config_{};
+    GakuSwingPhysicsServiceV1 swingPhysicsService_{};
+    bool hasSwingPhysicsService_{};
     bool supportsSceneForceFilter_{};
     std::wstring path_; bool attempted_{},stopped_{};
     std::deque<Slot> slots_{};
@@ -36,6 +40,9 @@ private:
     }
     static int ConfigureApi(const GbbApiV3& api,const GbbConfig* config) {
         __try { return api.configure(config); } __except(EXCEPTION_EXECUTE_HANDLER) { return GBB_E_FAULT; }
+    }
+    static int SetSwingPhysicsApi(GbbSetSwingPhysicsServiceFn fn,const void* service) {
+        __try { return fn(service); } __except(EXCEPTION_EXECUTE_HANDLER) { return GBB_E_FAULT; }
     }
     static int Create(const GbbApiV3& api,GbbContext* token) {
         __try { return api.create_context(token); } __except(EXCEPTION_EXECUTE_HANDLER) { return GBB_E_FAULT; }
@@ -75,10 +82,24 @@ public:
         static const Slot empty{};
         return index < slots_.size() ? slots_[index] : empty;
     }
-    void Configure(const wchar_t* root,GbbLogFn log,void* context) {
+    void SetSwingPhysicsService(const GakuSwingPhysicsServiceV1* swingPhysics) {
+        hasSwingPhysicsService_=false;
+        swingPhysicsService_={};
+        if (swingPhysics &&
+            swingPhysics->abiVersion==GAKU_SWING_PHYSICS_VERSION &&
+            swingPhysics->structSize>=sizeof(GakuSwingPhysicsServiceV1) &&
+            swingPhysics->acquireTarget && swingPhysics->releaseTarget &&
+            swingPhysics->registerPoseInjector && swingPhysics->unregisterPoseInjector) {
+            swingPhysicsService_=*swingPhysics;
+            hasSwingPhysicsService_=true;
+        }
+    }
+    void Configure(const wchar_t* root,GbbLogFn log,void* context,
+                   const GakuSwingPhysicsServiceV1* swingPhysics=nullptr) {
         if (root && *root) path_=std::wstring(root)+L"\\GakuBurstBridge.dll";
         config_={}; config_.size=sizeof(config_); config_.version=GBB_API_VERSION;
         config_.log=log; config_.log_context=context;
+        SetSwingPhysicsService(swingPhysics);
     }
     bool Ensure() {
         if (stopped_) { reason="client_shutdown"; return false; }
@@ -100,6 +121,12 @@ public:
         HMODULE pinned{};
         if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_PIN,
             reinterpret_cast<LPCWSTR>(&Load),&pinned)) { reason="client_pin_failed"; return false; }
+        if (hasSwingPhysicsService_) {
+            if (auto setSwing=reinterpret_cast<GbbSetSwingPhysicsServiceFn>(
+                    GetProcAddress(module_,"GakuBurstBridge_SetSwingPhysicsService"))) {
+                SetSwingPhysicsApi(setSwing,&swingPhysicsService_);
+            }
+        }
         if (ConfigureApi(next,&config_)!=GBB_OK) { reason="companion_configure_failed"; return false; }
         api_=next;
         supportsSceneForceFilter_=GetProcAddress(module_,"GakuBurstBridge_SupportsSceneForceFilter")!=nullptr;
@@ -122,7 +149,14 @@ public:
             slot.generation=initial.generation; slot.minimumFrame=frame;
         }
         if (!binding.cachedAnimator || !ctrl.fnGetLocalRotation || !ctrl.fnGetLocalPosition) {
-            ClearApi(api_,slot.token,0); slot.reason="body_binding_pending"; return false;
+            // A successful API return alone does not confirm retirement of the old pose.
+            if (!ClearForCapture(index)) {
+                slot.reason="body_binding_clear_unconfirmed";
+                return false;
+            }
+            slot.perf={};
+            slot.reason="body_binding_pending";
+            return false;
         }
         GbbFrame packet{}; packet.size=sizeof(packet); packet.version=GBB_API_VERSION;
         packet.actor=binding.actor; packet.animator=binding.cachedAnimator;
@@ -137,6 +171,7 @@ public:
             ctrl.fnGetLocalRotation(pose.transform,&pose.local_rotation.x);
             ctrl.fnGetLocalPosition(pose.transform,&pose.local_position.x);
         }
+        if (!slot.outstanding) slot.minimumFrame=frame;
         slot.outstanding=true;
         const auto result=PublishApi(api_,slot.token,&packet);
         slot.status={}; slot.status.size=sizeof(slot.status); slot.status.version=GBB_API_VERSION;
@@ -158,6 +193,7 @@ public:
             slot.generation=slot.status.generation; slot.minimumFrame=frame;
             slot.sequence=0; slot.matched={};
         }
+        if (result==GBB_OK && nativeGraphInput) nativeGraphInput(packet,slot.status);
         if (slot.status.state==GBB_STATE_INJECTING && slot.status.injected && slot.status.writes && slot.status.actor==binding.actor) {
             const auto now=std::chrono::steady_clock::now();
             if (slot.status.sequence<slot.sequence) return Fail(index,"context_sequence_regressed");
