@@ -1977,6 +1977,9 @@ static void TestPerformancePanel()
 	Check(!f.Ok(send("takeover",1)), "commands require a current panel");
 	Check(f.Ok(f.Req("performance.get")), "panel snapshot");
 	Check(!f.Ok(send("seek",101)) && !f.Ok(send("lead",0.4)) && !f.Ok(send("unknown",1)), "reject invalid controls");
+	Check(!f.Ok(send("step",0)) && !f.Ok(send("step",29.5)), "reject invalid frame grid");
+	Check(f.Ok(send("step",-60)) && p.pending=="step", "queue a native frame step");
+	p.pending.clear();
 	Check(!f.Ok(send("seek",1,2)), "reject stale revision");
 	Check(f.Ok(send("seek",32)) && p.pending=="seek" && p.value==32 && !p.dispatch, "queue seek without touching Unity");
 	Check(!f.Ok(send("takeover",1)), "one outstanding command");

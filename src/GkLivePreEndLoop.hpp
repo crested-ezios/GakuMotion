@@ -2,6 +2,16 @@
 #include <cmath>
 #include <cstdint>
 namespace GakuMotion::live_pre_end {
+    // The native game rejects seek(duration). Preserve the sub-frame phase
+    // while advancing on a user-selected grid, not the display refresh rate.
+    inline float StepTarget(float seconds, float duration, int signedRate) noexcept
+    {
+        if (!std::isfinite(seconds) || !std::isfinite(duration) || duration <= 0 ||
+            (signedRate != 30 && signedRate != -30 && signedRate != 60 && signedRate != -60)) return -1;
+        const float target = static_cast<float>(seconds + 1.0 / signedRate);
+        return target < 0 ? 0 : target >= duration ? std::nextafter(duration, 0.f) : target;
+    }
+
     inline bool ValidLead(float value) {return std::isfinite(value)&&value>=0.5f&&value<=3.0f;}
     struct Sample {
         uintptr_t owner{};int scene{};

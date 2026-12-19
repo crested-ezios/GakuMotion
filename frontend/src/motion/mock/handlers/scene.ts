@@ -35,6 +35,10 @@ export function createSceneHandlers(ctx: MockHandlerContext): MockHandlerMap {
         panel.tracks.push({ token: String(key), delay: Number(value), motion: String(motion ?? ''), detached: action === 'detach' })
       }
       if (action === 'seek') panel.time = Number(value)
+      if (action === 'step') {
+        panel.paused = true
+        panel.time = Math.min(panel.duration, Math.max(0, panel.time + 1 / Number(value)))
+      }
       if (action === 'pause') panel.paused = Boolean(value)
       if (action === 'repeat') panel.repeat = Boolean(value)
       if (action === 'wide') panel.wide = Boolean(value)

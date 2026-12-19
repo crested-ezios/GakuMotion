@@ -3591,6 +3591,13 @@ int main(int argc, char** argv)
  TestAutomaticSoleContacts();
  {
  BeginTest("Live pre-end repeat");
+ {
+    using GakuMotion::live_pre_end::StepTarget;
+    Check(Near(StepTarget(1.25f,2.f,60),1.25f+1.f/60.f), "60 fps preserves fractional position");
+    Check(Near(StepTarget(1.f,2.f,-30),1.f-1.f/30.f), "back one frame on 30 Hz grid");
+    Check(StepTarget(0.f,2.f,-60)==0 && StepTarget(2.f,2.f,60)<2.f, "clamp native endpoints");
+    Check(StepTarget(1.f,2.f,0)<0 && StepTarget(1.f,2.f,120)<0, "reject unknown time base");
+ }
  using namespace GakuMotion::live_pre_end;
  Loop loop;
  Sample s{1,2,true,true,false,true,9.5f,10,1,1};

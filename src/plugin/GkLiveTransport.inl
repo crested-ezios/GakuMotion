@@ -123,12 +123,12 @@ namespace LiveTransport
         held=key;
         auto& p = GakuMotion::Core::Instance().performancePanel;
         const bool same = p.owner == sample.owner.presenterIdentity && p.scene == scene;
-        const bool command = same && (p.Is("pause") || p.Is("seek") || p.Is("repeat") || p.Is("lead") || p.Is("wide"));
+        const bool command = same && (p.Is("step") || p.Is("pause") || p.Is("seek") || p.Is("repeat") || p.Is("lead") || p.Is("wide"));
         const auto now = std::chrono::steady_clock::now();
         const bool poll = p.Polling() && now >= p.nextSample;
         if (blocked) p.viewing = false;
         if (!repeat && !wide && !pressed && !poll && !command) return;
-        if (poll) p.nextSample = now + std::chrono::milliseconds(150);
+        if (poll) p.nextSample = now + std::chrono::milliseconds(50);
         p.viewing = false;
         if (!g_liveViewingGate.Allows(g_liveApi,access,presenter)) return;
         if (blocked)
@@ -149,7 +149,17 @@ namespace LiveTransport
             if (p.Is("pause") && bool(p.value)!=state.paused) ok=SetPaused(g_liveApi,access,presenter,bool(p.value));
             if (p.Is("seek")) {
                 loop.Reset();
-                ok=p.value<=state.duration && Seek(g_liveApi,access,presenter,float(p.value));
+                ok=p.value<=state.duration && Seek(g_liveApi,access,presenter,
+                    (std::min)(float(p.value),std::nextafter(state.duration,0.f)));
+            }
+            if (p.Is("step")) {
+                loop.Reset();
+                ok=state.paused || SetPaused(g_liveApi,access,presenter,true);
+                if (ok) {
+                    const auto stopped=Observe(g_liveApi,access,presenter);
+                    ok=stopped.confirmed && stopped.paused && Seek(g_liveApi,access,presenter,
+                        StepTarget(stopped.time,stopped.duration,int(p.value)));
+                }
             }
             if (p.Is("lead")) p.lead=p.value;
             if (p.Is("repeat")) { repeat=bool(p.value); loop.Reset(); }
@@ -169,7 +179,7 @@ namespace LiveTransport
         {
             loop.Reset();
             Seek(g_liveApi,access,presenter,pressed==VK_HOME ? 0.f :
-                std::clamp(state.time+(pressed==VK_LEFT ? -5.f : 5.f),0.f,state.duration));
+                std::clamp(state.time+(pressed==VK_LEFT ? -5.f : 5.f),0.f,std::nextafter(state.duration,0.f)));
             return;
         }
         auto act=loop.Step({owner,scene,repeat,true,state.paused,false,state.time,state.duration,float(p.lead),GetTickCount64()*.001});

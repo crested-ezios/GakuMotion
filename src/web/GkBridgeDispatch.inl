@@ -408,10 +408,10 @@ namespace GakuMotion::webpanel
 				return CmdResult::Err("invalid_params","编队或曲目已变化");
 			const bool actor = binding || action=="actor" || action=="attached" || action=="restoreActors";
 			const bool prop = action=="scan" || action=="prop" || action=="group" || action=="allProps";
-			const bool transport = action=="pause" || action=="seek" || action=="repeat" || action=="wide" || action=="lead";
+			const bool transport = action=="step" || action=="pause" || action=="seek" || action=="repeat" || action=="wide" || action=="lead";
 			if (!actor && !prop && !transport && action!="takeover")
 				return CmdResult::Err("invalid_params","unknown performance command");
-			if (!binding && (action=="seek" ? value<0 || value>p.duration : action=="lead" ? value<0.5 || value>3 : value!=0 && value!=1))
+			if (!binding && (action=="step" ? (std::abs(value)!=30 && std::abs(value)!=60) : action=="seek" ? value<0 || value>p.duration : action=="lead" ? value<0.5 || value>3 : value!=0 && value!=1))
 				return CmdResult::Err("invalid_params","value out of range");
 			if (actor || prop)
 			{

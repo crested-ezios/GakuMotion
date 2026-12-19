@@ -96,3 +96,12 @@ mount status on fresh and cached observations without creating a rewrite receipt
 The independent x64 status layout references only the service ABI of
 [54yq/GakuStage](https://github.com/54yq/GakuStage) caab7a6,
 include/GakuStageApi.h (AGPL-3.0). No Stage implementation or binary is bundled.
+
+## Live player interaction reference
+
+The transport interaction in frontend/src/motion/components/LiveClock.tsx and
+src/plugin/GkLiveTransport.inl was implemented independently using Motion UI
+components, the Motion player clock and the native Live observer. Interaction
+reference only, [54yq/GakuStage](https://github.com/54yq/GakuStage) 1dcb06a
+(AGPL-3.0), frontend/index.html and frontend/stage-console.js. No Stage UI
+source, styles, artwork or binary were incorporated.

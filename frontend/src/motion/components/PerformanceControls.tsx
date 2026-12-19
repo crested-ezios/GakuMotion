@@ -9,7 +9,7 @@ import { t } from '../i18n'
 import type { PerformanceAction, PerformanceState } from '../protocol/rpc'
 import { motionStore, useMotionLanguage, useMotionStore } from '../store'
 import { DragFloat } from './DragFloat'
-import { formatMmSs } from '../time'
+import { LiveClock } from './LiveClock'
 import { CollapsiblePropertySection, PropertySection } from './PropertyGroup'
 
 const row = 'flex flex-wrap items-center gap-2'
@@ -136,7 +136,7 @@ export function PerformanceControls({ transportOnly = false, fallback = null }: 
   const [state, setState] = React.useState<PerformanceState>()
   const [error, setError] = React.useState('')
   const [pending, setPending] = React.useState(false)
-  const [drag, setDrag] = React.useState<number>()
+  const fast = React.useRef(false)
   const [lead, setLead] = React.useState<number>()
   const sequence = React.useRef(0)
   const writing = React.useRef(false)
@@ -146,7 +146,10 @@ export function PerformanceControls({ transportOnly = false, fallback = null }: 
     const id = ++sequence.current
     try {
       const next = await bridge.request('performance.get', {})
-      if (id === sequence.current) setState(next)
+      if (id === sequence.current) {
+        fast.current = next.viewing && !next.paused
+        setState(next)
+      }
     } catch (err) {
       if (id === sequence.current) { setState(undefined); setError(String(err)) }
     }
@@ -156,12 +159,12 @@ export function PerformanceControls({ transportOnly = false, fallback = null }: 
     let timer: ReturnType<typeof setTimeout>
     const tick = async () => {
       if (!document.hidden) await poll()
-      if (!cancelled) timer = setTimeout(tick, 350)
+      if (!cancelled) timer = setTimeout(tick, fast.current ? 80 : 250)
     }
     void tick()
     return () => { cancelled = true; clearTimeout(timer); sequence.current++ }
   }, [poll])
-  React.useEffect(() => { setDrag(undefined); setLead(undefined) }, [state?.revision, state?.active])
+  React.useEffect(() => { setLead(undefined) }, [state?.revision, state?.active])
   const send = async (action: PerformanceAction, value = 0, key = '', motion = '') => {
     const bridge = getMotionBridge()
     if (!bridge || !state || writing.current || state.busy) return
@@ -198,18 +201,9 @@ export function PerformanceControls({ transportOnly = false, fallback = null }: 
           {t(lang, state.active ? 'performance.return' : 'performance.take')}
         </Button>}>
         {!state.active && !native && <p className={hint}>{t(lang, 'performance.waiting')}</p>}
+        {(native || state.active) && <LiveClock panel={state} busy={busy} send={send} />}
         {native && (
           <>
-            <div className={row}>
-              <Button size="sm" variant="outline" disabled={busy} onClick={() => void send('pause', Number(!state.paused))}>
-                {t(lang, state.paused ? 'performance.play' : 'performance.pause')}
-              </Button>
-              <Button size="sm" variant="ghost" disabled={busy} onClick={() => void send('seek')}>{t(lang, 'performance.start')}</Button>
-              <span className="ml-auto text-xs tabular-nums">{formatMmSs(drag ?? state.time)} / {formatMmSs(state.duration)}</span>
-            </div>
-            <Slider aria-label={t(lang, 'performance.seek')} min={0} max={Math.max(state.duration, 0.1)} step={0.1}
-              disabled={busy || !state.duration} value={[drag ?? state.time]} onValueChange={([v]) => setDrag(v)}
-              onValueCommit={([v]) => { setDrag(undefined); void send('seek', v) }} />
             <div className={row}>
               <Label className="flex items-center gap-2"><Checkbox disabled={busy} checked={state.repeat} onCheckedChange={v => void send('repeat', Number(v))} />
                 {t(lang, 'performance.loop')}</Label>

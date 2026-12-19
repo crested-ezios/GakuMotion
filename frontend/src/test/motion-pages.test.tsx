@@ -6,6 +6,7 @@ import { DeveloperPage } from '@/motion/pages/DeveloperPage'
 import { StagePage } from '@/motion/pages/StagePage'
 import { SettingsPage } from '@/motion/pages/SettingsPage'
 import { PermissionGate } from '@/motion/components/PermissionGate'
+import { liveReading } from '@/motion/components/LiveClock'
 import { siblingTrack } from '@/motion/components/PerformanceControls'
 import { MotionPage } from '@/motion/pages/MotionPage'
 import { ImportProgressModal } from '@/motion/components/ImportProgressModal'
@@ -250,6 +251,31 @@ describe('SettingsPage', () => {
 })
 
 describe('MotionPage', () => {
+  it('shows elapsed microseconds and snaps float noise at the zero-based frame boundary', () => {
+    expect(liveReading(0, 60, 300).frame).toBe(0)
+    expect(liveReading(Math.fround(31 / 60), 60, 300).frame).toBe(31)
+    expect(liveReading(12.345678, 30, 900)).toEqual({ frame: 370, us: 12345678, clock: '00:12.345678' })
+    expect(liveReading(59.9999998, 60, 3600)).toEqual({ frame: 3599, us: 60000000, clock: '01:00.000000' })
+  })
+
+  it('pauses when stepping native Live, changes the time grid and validates microsecond jumps', async () => {
+    const user = userEvent.setup()
+    render(<MotionPage />)
+    await user.click(await screen.findByRole('button', { name: '下一帧' }))
+    await screen.findByRole('button', { name: '继续' })
+    await screen.findByText('12016667 µs')
+    await user.click(screen.getByRole('button', { name: '30 fps' }))
+    await user.click(screen.getByRole('button', { name: '上一帧' }))
+    await user.click(await screen.findByText('11983333 µs'))
+    const input = screen.getByRole('textbox', { name: '精确定位' })
+    fireEvent.change(input, { target: { value: '999999999' } })
+    const go = screen.getByRole('button', { name: '定位' })
+    expect(go).toBeDisabled()
+    fireEvent.change(input, { target: { value: '1531250' } })
+    await user.click(go)
+    expect(await screen.findByText('1531250 µs')).toBeInTheDocument()
+  })
+
   it('offers only verified Live transport before injection permission', async () => {
     act(() => bridge.setPermission(false, '摄影控制未启用'))
     render(<PermissionGate />)

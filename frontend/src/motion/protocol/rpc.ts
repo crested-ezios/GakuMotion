@@ -65,7 +65,7 @@ export type PerformanceState = Record<'live' | 'viewing' | 'active' | 'paused' |
   props: PerformanceRow[]
   notice: string
 }
-export type PerformanceAction = 'bind' | 'detach' | 'takeover' | 'pause' | 'seek' | 'wide' | 'repeat' | 'lead' |
+export type PerformanceAction = 'step' | 'bind' | 'detach' | 'takeover' | 'pause' | 'seek' | 'wide' | 'repeat' | 'lead' |
   'actor' | 'attached' | 'restoreActors' | 'scan' | 'prop' | 'group' | 'allProps'
 
 export interface MotionMethods {

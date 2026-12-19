@@ -54,6 +54,9 @@ namespace LiveRuntime
         if (!g_liveViewingGate.Allows(g_liveApi,access,scene)) return Context::Unknown;
         auto observed = Observe(g_liveApi,access,scene);
         if (!observed.confirmed) return Context::Unknown;
+        panel.time=observed.time;
+        panel.duration=observed.duration;
+        panel.paused=observed.paused;
         if (!token)
         {
             if (!observed.paused && !SetPaused(g_liveApi,access,scene,true)) return Context::Unknown;
