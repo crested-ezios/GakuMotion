@@ -3124,6 +3124,40 @@ static void TestGroupSongLibrary()
 		      "placement update persists cleanly without altering source_vmd_sha256");
 	}
 
+	// Reassign only the secondary actor while the master timeline stays paused.
+	if (grpIdx>=0 && soloIdx>=0)
+	{
+		auto instance=std::make_unique<Core>();
+		auto& c=*instance;
+		int a{}, b{};
+		c.PublishSceneActors({{&a,1,"hski","A"},{&b,2,"ttmr","B"}});
+		c.motions=scan.motions;
+		c.currentMotionIndex=grpIdx;
+		c.loadedMotionKey="group_song";
+		c.player.controller.SetTargetActor(&a);
+		c.player.currentTime=0.1f;
+		c.player.state=PlaybackState::Paused;
+		const auto token=c.sceneActorRegistry.Find(&b)->token;
+		Check(c.formation.active && c.BindPanelTrack(token,{"solo_song",0.25f,false}),
+			"panel attaches a different library motion");
+		auto* secondary=c.PlayerForActor(&b);
+		Check(secondary && secondary->currentMotionDir==scan.motions[soloIdx].dir &&
+			Near(secondary->timing.motion.offsetSeconds,0.25f) &&
+			Near(secondary->timing.facial.offsetSeconds,0.25f), "per-actor body and facial delay");
+		Check(!c.BindPanelTrack(token,{"missing",0,false}) && c.PlayerForActor(&b)==secondary,
+			"unknown motion does not replace the current track");
+		const auto primary=c.sceneActorRegistry.Find(&a)->token;
+		Check(c.BindPanelTrack(primary,{}), "restore master slot");
+		Check(!c.BindPanelTrack(primary,{"",0,true}), "cannot release the clock owner");
+		Check(c.BindPanelTrack(token,{"",0,true}) && !c.PlayerForActor(&b), "detach secondary actor");
+		Check(c.BindPanelTrack(token,{"",-0.1f,false}) && c.PlayerForActor(&b) &&
+			Near(c.player.currentTime,0.1f) && c.player.state==PlaybackState::Paused,
+			"rejoin without changing master transport");
+		c.loadedMotionKey="solo_song";
+		c.CheckTrackSession();
+		Check(c.trackChoices.empty(), "song change clears panel assignments");
+	}
+
 	// Concurrent UpdateTrackInfoJsonPositionPlacement stress (4 threads x 25 iterations = 100 updates)
 	{
 		std::atomic<int> failures{0};

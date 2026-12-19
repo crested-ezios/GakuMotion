@@ -1962,6 +1962,41 @@ static void TestCoverEditingScreenshotAndDuplicateTitleImport(ImportAttributionC
 	fs::remove_all(root, ec);
 }
 
+static void TestPerformancePanel()
+{
+	BeginTest("performance panel mailbox");
+	Fixture f;
+	auto& p = f.core.performancePanel;
+	p.epoch = f.core.sceneActorRegistry.Epoch();
+	p.live = p.viewing = true;
+	p.duration = 100;
+	const auto send = [&](std::string action, double value, int revision=1) {
+		return f.Req("performance.control", "{\"action\":\"" + action +
+			"\",\"value\":" + std::to_string(value) + ",\"key\":\"17\",\"revision\":" + std::to_string(revision) + "}");
+	};
+	Check(!f.Ok(send("takeover",1)), "commands require a current panel");
+	Check(f.Ok(f.Req("performance.get")), "panel snapshot");
+	Check(!f.Ok(send("seek",101)) && !f.Ok(send("lead",0.4)) && !f.Ok(send("unknown",1)), "reject invalid controls");
+	Check(!f.Ok(send("seek",1,2)), "reject stale revision");
+	Check(f.Ok(send("seek",32)) && p.pending=="seek" && p.value==32 && !p.dispatch, "queue seek without touching Unity");
+	Check(!f.Ok(send("takeover",1)), "one outstanding command");
+	p.pending.clear();
+	Check(f.Ok(send("takeover",1)), "explicit session takeover");
+	p.pending.clear();
+	p.active=p.writable=true;
+	Check(!f.Ok(send("pause",1)), "no native pause during takeover");
+	Check(!f.Ok(send("actor",1)), "reject missing token");
+	p.actors.push_back({"17","actor","actor",false,true});
+	Check(f.Ok(send("actor",1)), "validated actor mask");
+	p.pending.clear();
+	p.props.push_back({"17","light","light",false,false});
+	Check(!f.Ok(send("prop",1)), "light cannot be hidden");
+	GakuMotion::VisualHandoff::Request(1);
+	Check(!f.Ok(send("actor",1)) && !f.Ok(send("scan",1)), "Actors handoff blocks visual operations");
+	GakuMotion::VisualHandoff::Request(0);
+	Check(f.Ok(send("scan",0)) && p.pending=="scan", "scan is independent of hiding");
+}
+
 static void TestM4PortraitsAndFormation()
 {
 	BeginTest("m4_portraits_and_formation");
@@ -2539,6 +2574,7 @@ int main()
 	TestCoverEditingScreenshotAndDuplicateTitleImport(ImportAttributionCase::LegacySingleTrack);
 	TestCoverEditingScreenshotAndDuplicateTitleImport(ImportAttributionCase::CommittedWithConcurrentTrack);
 	TestCoverEditingScreenshotAndDuplicateTitleImport(ImportAttributionCase::LegacyAmbiguous);
+	TestPerformancePanel();
 	TestM4PortraitsAndFormation();
 	TestAsyncTrackCoverCache();
 	TestPerSlotTimingAndRootOriginProbe();

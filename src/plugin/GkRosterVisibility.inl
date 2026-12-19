@@ -3,6 +3,7 @@ namespace RosterVisibility
     using Mask = std::vector<ModelRendererMask::Entry>;
     inline std::unordered_map<uint64_t,Mask> masks;
     inline uint64_t epoch{};
+    inline std::unordered_set<uint64_t> attachedOnly;
     inline bool Restore()
     {
         for (auto i=masks.begin(); i!=masks.end(); )
@@ -17,6 +18,7 @@ namespace RosterVisibility
     {
         for (auto& pair:masks) ModelRendererMask::Release(pair.second);
         masks.clear();
+        attachedOnly.clear();
     }
     inline bool AttachedProp(void* renderer, void* root)
     {
@@ -34,7 +36,7 @@ namespace RosterVisibility
         }
         return false;
     }
-    inline void Tick(GakuMotion::Core& core)
+    inline void Tick(GakuMotion::Core& core, bool panelCommand=false)
     {
         if (GakuMotion::VisualHandoff::Requested() || !ProtectionOnUnityThread() || !core.InjectionAllowed() || !g_sceneOwner.Valid()) return;
         auto& registry=core.sceneActorRegistry;
@@ -46,16 +48,23 @@ namespace RosterVisibility
         if (pid==GetCurrentProcessId() && (GetAsyncKeyState(VK_CONTROL)&0x8000) && (GetAsyncKeyState(VK_MENU)&0x8000))
             for (int k='0';k<='9';++k) if (GetAsyncKeyState(k)&0x8000) key=k;
         static int held{};
-        if (key==held) return;
-        held=key;
-        if (!key) return;
+        auto& panel=core.performancePanel;
+        if (!panelCommand) {
+            if (key==held) return;
+            held=key;
+            if (!key) return;
+        }
         // A manual snapshot must never record the temporary photography mask.
         if (!PhotographyMask::RestoreAll()) return;
-        if (key=='0') { Restore(); return; }
-        const size_t index=key-'1';
+        if (panelCommand ? panel.Is("restoreActors") : key=='0') { Restore(); return; }
+        size_t index=0;
+        if (panelCommand) {
+            while (index<registry.Entries().size() && std::to_string(registry.Entries()[index].token)!=panel.key) ++index;
+        } else index=key-'1';
         if (index>=registry.Entries().size()) return;
         const auto& entry=registry.Entries()[index];
         auto old=masks.find(entry.token);
+        if (panelCommand && bool(panel.value)==(old!=masks.end())) return;
         if (old!=masks.end())
         {
             if (ModelRendererMask::Apply(old->second,false))
@@ -70,7 +79,8 @@ namespace RosterVisibility
         void* go=StageLoader::Invoke(StageLoader::componentGo,actor);
         if (!go || StageLoader::SceneOfFreshGo(go)!=g_sceneOwner.sceneHandle) return;
         void* root=HelperGetComponentTransform(actor);
-        const bool props=(GetAsyncKeyState(VK_SHIFT)&0x8000)!=0;
+        const bool props=panelCommand ? panel.Is("attached") : (GetAsyncKeyState(VK_SHIFT)&0x8000)!=0;
+        if (props) attachedOnly.insert(entry.token); else attachedOnly.erase(entry.token);
         Mask mask;
         if (!ModelRendererMask::Capture(actor,mask,[&](void* renderer){
             return !props || AttachedProp(renderer,root);

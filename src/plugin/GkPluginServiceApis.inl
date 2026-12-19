@@ -914,7 +914,29 @@ void MotionTick(void*, float)
 			StageInterop::SyncCameraHandoff(core);
 			const bool requested = StageInterop::OwnsPhotographyBackground();
 			const bool ownershipChanged = requested != core.stageManager.ExternalBackgroundOwned();
-			RefreshProtectedContext(ownershipChanged && requested);
+			auto& panel=core.performancePanel;
+			panel.dispatch=!panel.pending.empty() && panel.Fresh() &&
+				panel.epoch==core.sceneActorRegistry.Epoch();
+			RefreshProtectedContext((ownershipChanged && requested) || panel.dispatch);
+			const bool sameOwner=g_sceneOwner.Valid() && panel.owner==g_sceneOwner.presenterIdentity &&
+				panel.scene==g_sceneOwner.sceneHandle;
+			if (!sameOwner) {
+				panel.dispatch=false;
+				panel.sessionEnabled=false;
+				panel.viewing=panel.repeat=panel.wide=false;
+				panel.time=panel.duration=0;
+				panel.notice.clear();
+				LiveTimelineProps::selection={};
+			}
+			const bool live=g_sceneOwner.Valid() && g_activeSceneVerified &&
+				g_sceneOwner.role==GakuMotion::injection::OwnerRole::Live;
+			panel.live=live;
+			panel.active=live && LiveRuntime::active;
+			panel.enabled=core.config.liveEnableTakeover || panel.sessionEnabled;
+			if (panel.Is("takeover") && panel.active!=bool(panel.value)) {
+				panel.notice="接管状态未确认，请检查鉴赏模式与拍照保护";
+				if (!panel.active) panel.sessionEnabled=false;
+			}
 			if (ownershipChanged || GakuMotion::VisualHandoff::Requested())
 				StageInterop::SyncBackgroundOwnership(core, requested);
 			core.RefreshStagePlacementAnchor();
@@ -922,6 +944,40 @@ void MotionTick(void*, float)
 			TickPhotographyEnsemble(core, g_faceUnityFrame ? g_faceUnityFrame() : -1);
 			phase = "refresh-actors";
 			RefreshSceneActors(core);
+			const auto& registry=core.sceneActorRegistry;
+			if (panel.epoch!=registry.Epoch() || panel.scene!=g_sceneOwner.sceneHandle ||
+				panel.owner!=g_sceneOwner.presenterIdentity) {
+				++panel.revision;
+				panel.epoch=registry.Epoch();
+				panel.owner=g_sceneOwner.presenterIdentity;
+				panel.scene=g_sceneOwner.sceneHandle;
+				panel.dispatch=false;
+			}
+			panel.writable=g_activeSceneVerified && g_sceneOwner.Valid() && core.InjectionAllowed() &&
+				!core.captureSuspended && !core.injectionPolicy.Read().captureDepth &&
+				!GakuMotion::VisualHandoff::Requested() && (panel.active || StudioRuntime::Current().allowed);
+			core.CheckTrackSession();
+			if (panel.writable && (panel.Is("bind") || panel.Is("detach"))) {
+				bool ok=false;
+				if (panel.song==core.loadedMotionKey && panel.formationRevision==core.formation.revision)
+					for (const auto& entry:registry.Entries())
+						if (std::to_string(entry.token)==panel.key)
+							ok=core.BindPanelTrack(entry.token,{panel.motion,float(panel.value),panel.Is("detach")});
+				if (!ok) panel.notice="绑定未完成。请检查动作文件、角色及主角色绑定";
+			}
+			if (panel.song!=core.loadedMotionKey || panel.formationRevision!=core.formation.revision) {
+				panel.song=core.loadedMotionKey;
+				panel.formationRevision=core.formation.revision;
+				++panel.revision;
+			}
+			if (panel.writable && (panel.Is("actor") || panel.Is("attached") || panel.Is("restoreActors"))) {
+				RosterVisibility::Tick(core,true);
+				if (panel.Is("restoreActors") && !RosterVisibility::masks.empty()) panel.notice="部分角色尚未恢复";
+				for (const auto& actor:registry.Entries())
+					if (panel.key==std::to_string(actor.token) && RosterVisibility::masks.contains(actor.token)!=bool(panel.value))
+						panel.notice="未找到可控制的网格，或显隐未确认";
+			}
+			if (!panel.writable) panel.dispatch=false;
 			PhotographyMask::Update(core, RosterVisibility::masks);
 			phase = "reconcile-physics";
 			g_releaseGraph=ActorGraphRuntime::Release;
@@ -930,6 +986,24 @@ void MotionTick(void*, float)
 			ActorGraphRuntime::Tick(core);
 			phase = "tick-studio";
 			TickStudio(core);
+			panel.dispatch=false;
+			panel.pending.clear();
+			if (!panel.active) LiveTimelineProps::selection={};
+			if (panel.Polling()) {
+				panel.actors.clear();
+				panel.props.clear();
+				for (const auto& actor:registry.Entries()) {
+					const bool hidden=RosterVisibility::masks.contains(actor.token);
+					panel.actors.push_back({std::to_string(actor.token), GakuMotion::ResolveSceneActorDisplayName(actor),
+						hidden && RosterVisibility::attachedOnly.contains(actor.token) ? "attached" : "actor",
+						hidden, panel.writable});
+				}
+				for (const auto& prop:LiveTimelineProps::selection.actorProps) {
+					const auto key=GakuMotion::ActorPropKey(prop);
+					panel.props.push_back({key,prop.propName,LiveTimelineProps::Group(prop),
+						LiveTimelineProps::saved.contains(key),prop.controllable});
+				}
+			}
 			phase = "reject-obsolete";
 			core.RejectObsoleteControlCommands();
 		}

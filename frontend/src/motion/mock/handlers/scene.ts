@@ -10,7 +10,50 @@ import { MOCK_COVER_PNG, MOCK_KNOWN_IDOL_CODES, buildMockFormation } from '../se
 
 export function createSceneHandlers(ctx: MockHandlerContext): MockHandlerMap {
   const { state } = ctx
+  const panel: import('../../protocol/rpc').PerformanceState = {
+    revision: 1, live: true, viewing: true, active: false, enabled: false, paused: false,
+    repeat: false, wide: false, time: 12, duration: 143, lead: 1, busy: false, writable: false, notice: '',
+    actors: state.formation.slots.filter(s => s.occupied).map(s => ({
+      key: String(s.actorToken), label: s.displayName, group: 'actor', hidden: false, writable: true,
+    })),
+    tracks: [], props: [],
+  }
   return {
+    'performance.get': () => structuredClone(panel),
+    'performance.control': ({ action, value, key, revision, motion }) => {
+      if (revision !== panel.revision) throw new BridgeError('stale_token', 'Scene changed')
+      if (action === 'takeover') {
+        panel.active = panel.writable = Boolean(value)
+        panel.viewing = !panel.active
+        if (!panel.active) {
+          panel.props = []
+          panel.actors.forEach(row => { row.hidden = false })
+        }
+      }
+      if (action === 'bind' || action === 'detach') {
+        panel.tracks = panel.tracks.filter(track => track.token !== key)
+        panel.tracks.push({ token: String(key), delay: Number(value), motion: String(motion ?? ''), detached: action === 'detach' })
+      }
+      if (action === 'seek') panel.time = Number(value)
+      if (action === 'pause') panel.paused = Boolean(value)
+      if (action === 'repeat') panel.repeat = Boolean(value)
+      if (action === 'wide') panel.wide = Boolean(value)
+      if (action === 'lead') panel.lead = Number(value)
+      if (action === 'scan' && panel.active && !panel.props.length)
+        panel.props = ['A', 'B'].map(id => ({ key: id, label: 'Penlight ' + id, group: 'Penlight', hidden: false, writable: true }))
+      for (const row of panel.actors) {
+        if (action === 'restoreActors') row.hidden = false
+        if ((action === 'actor' || action === 'attached') && row.key === key) {
+          row.group = action
+          row.hidden = Boolean(value)
+        }
+      }
+      for (const row of panel.props) {
+        if (action === 'allProps' || (action === 'group' && row.group === key) || (action === 'prop' && row.key === key))
+          row.hidden = Boolean(value)
+      }
+      return {}
+    },
     'actors.selectTarget': (p) => {
       ctx.requireAllowed()
       if (Number(p.epoch) !== state.actors.epoch) throw new BridgeError('stale_token', '角色名单已变化')

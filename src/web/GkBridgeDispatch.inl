@@ -6,7 +6,7 @@ namespace GakuMotion::webpanel
 		// must not trigger a full slow-domain refresh on every RPC.
 		if (method == "bridge.hello" || method == "bridge.ping" || method == "motion.hello" ||
 			method == "state.get" || method == "telemetry.get" || method == "appearance.get" ||
-			method == "fork.get" ||
+			method == "performance.get" || method == "fork.get" ||
 			method == "dialog.pickFile" || method == "dialog.poll" ||
 			method == "drop.setTarget" || method == "drop.poll" || method == "drop.peek" ||
 			method == "shell.setTextInputActive" ||
@@ -352,6 +352,84 @@ namespace GakuMotion::webpanel
 		}
 		if (method == "stage.toggleNode") return StageToggleNode(params);
 		if (method == "stage.setLoadReplacement") return StageSetLoadReplacement(params);
+		if (method == "performance.get" || method == "performance.control")
+		{
+			std::lock_guard<std::recursive_mutex> lock(core_.stateMutex);
+			auto& p = core_.performancePanel;
+			const auto now = std::chrono::steady_clock::now();
+			if (method == "performance.get")
+			{
+				p.poll = now + std::chrono::seconds(2);
+				auto rows = [](const auto& list) {
+					std::string json = "[";
+					for (const auto& row : list)
+					{
+						if (json.size() > 1) json += ",";
+						json += "{\"key\":" + JString(row.key) + ",\"label\":" + JString(row.label) +
+							",\"group\":" + JString(row.group) + ",\"hidden\":" + JBool(row.hidden) +
+							",\"writable\":" + JBool(row.writable) + "}";
+					}
+					return json + "]";
+				};
+				std::string tracks="[";
+				for (const auto& [token,choice] : core_.trackChoices) {
+					if (tracks.size()>1) tracks+=",";
+					tracks+="{\"token\":"+JString(std::to_string(token))+",\"motion\":"+JString(choice.motion)+
+						",\"delay\":"+JNum(choice.delay)+",\"detached\":"+JBool(choice.detached)+"}";
+				}
+				tracks+="]";
+				return CmdResult::Ok("{\"tracks\":"+tracks+",\"revision\":" + JNum(double(p.revision)) +
+					",\"live\":" + JBool(p.live) + ",\"viewing\":" + JBool(p.viewing) +
+					",\"active\":" + JBool(p.active) + ",\"enabled\":" + JBool(p.enabled) +
+					",\"paused\":" + JBool(p.paused) + ",\"repeat\":" + JBool(p.repeat) +
+					",\"wide\":" + JBool(p.wide) + ",\"time\":" + JNum(p.time) +
+					",\"duration\":" + JNum(p.duration) + ",\"lead\":" + JNum(p.lead) +
+					",\"busy\":" + JBool(!p.pending.empty() && p.Fresh()) +
+					",\"writable\":" + JBool(p.writable && !VisualHandoff::Requested()) +
+					",\"actors\":" + rows(p.actors) + ",\"props\":" + rows(p.props) +
+					",\"notice\":" + JString(p.notice) + "}");
+			}
+			std::string action, key;
+			int64_t revision{};
+			double value{};
+			if (!StringParam(params,"action",action) || !IntParam(params,"revision",revision) ||
+				!StringParam(params,"key",key) || !NumberParam(params,"value",value) || !std::isfinite(value))
+				return CmdResult::Err("invalid_params","invalid performance command");
+			if (!p.Polling() || revision != int64_t(p.revision) || p.epoch != core_.sceneActorRegistry.Epoch())
+				return CmdResult::Err("stale","场景或名单已变化");
+			if (!p.pending.empty() && p.Fresh()) return CmdResult::Err("busy","上一条操作尚未完成");
+			const bool binding=action=="bind" || action=="detach";
+			std::string motion;
+			if (binding && (!StringParam(params,"motion",motion) || std::abs(value)>60 ||
+				p.song!=core_.loadedMotionKey || p.formationRevision!=core_.formation.revision || !core_.formation.active ||
+				(!motion.empty() && std::none_of(core_.motions.begin(),core_.motions.end(),
+					[&](const auto& m){return m.name==motion;}))))
+				return CmdResult::Err("invalid_params","编队或曲目已变化");
+			const bool actor = binding || action=="actor" || action=="attached" || action=="restoreActors";
+			const bool prop = action=="scan" || action=="prop" || action=="group" || action=="allProps";
+			const bool transport = action=="pause" || action=="seek" || action=="repeat" || action=="wide" || action=="lead";
+			if (!actor && !prop && !transport && action!="takeover")
+				return CmdResult::Err("invalid_params","unknown performance command");
+			if (!binding && (action=="seek" ? value<0 || value>p.duration : action=="lead" ? value<0.5 || value>3 : value!=0 && value!=1))
+				return CmdResult::Err("invalid_params","value out of range");
+			if (actor || prop)
+			{
+				if (!p.writable || VisualHandoff::Requested() || (prop && !p.active))
+					return CmdResult::Err("not_ready","当前无法控制显隐");
+				if (const auto guard = MutationGuardLocked(); !guard.ok) return guard;
+				const auto& list = actor ? p.actors : p.props;
+				if (action!="scan" && action!="restoreActors" && action!="allProps" &&
+					std::none_of(list.begin(),list.end(),[&](const auto& r){
+						return r.writable && (action=="group" ? r.group : r.key)==key;
+					})) return CmdResult::Err("stale","项目已失效");
+			}
+			else if (!p.live || (transport && (!p.viewing || p.active)) ||
+				(action=="takeover" && (!p.active && !p.viewing)))
+				return CmdResult::Err("not_ready","当前无法操作原生 Live");
+			p.motion=motion; p.pending=action; p.key=key; p.value=value; p.notice.clear();
+			p.deadline=now + std::chrono::seconds(1);
+			return CmdResult::Ok();
+		}
 		if (method == "fork.get")
 		{
 			std::lock_guard<std::recursive_mutex> lock(core_.stateMutex);

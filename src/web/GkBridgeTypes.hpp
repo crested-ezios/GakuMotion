@@ -164,7 +164,7 @@ namespace GakuMotion::webpanel
 		"facial.setWeights", "facial.save",
 		"position.set", "position.save",
 		"camera.set", "camera.save",
-		"stage.set", "stage.scan", "stage.toggleNode", "stage.setLoadReplacement", "fork.get",
+		"stage.set", "stage.scan", "stage.toggleNode", "stage.setLoadReplacement", "fork.get", "performance.get", "performance.control",
 		"settings.setPhysics",
 		"shell.setTextInputActive",
 		"appearance.get",

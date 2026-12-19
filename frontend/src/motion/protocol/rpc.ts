@@ -48,7 +48,32 @@ import type {
   VmdProbe,
 } from './phase2Types'
 
+export interface PerformanceRow {
+  key: string
+  label: string
+  group: string
+  hidden: boolean
+  writable: boolean
+}
+export type PerformanceState = Record<'live' | 'viewing' | 'active' | 'paused' | 'repeat' | 'wide' | 'busy' | 'writable' | 'enabled', boolean> & {
+  revision: number
+  time: number
+  duration: number
+  lead: number
+  tracks: { token: string; motion: string; delay: number; detached: boolean }[]
+  actors: PerformanceRow[]
+  props: PerformanceRow[]
+  notice: string
+}
+export type PerformanceAction = 'bind' | 'detach' | 'takeover' | 'pause' | 'seek' | 'wide' | 'repeat' | 'lead' |
+  'actor' | 'attached' | 'restoreActors' | 'scan' | 'prop' | 'group' | 'allProps'
+
 export interface MotionMethods {
+  'performance.get': { params: Record<string, never>; result: PerformanceState }
+  'performance.control': {
+    params: { revision: number; action: PerformanceAction; key: string; value: number; motion?: string }
+    result: Record<string, never>
+  }
   'bridge.hello': { params: void; result: { protocol: number; sessionId: number } }
   'bridge.ping': { params: void; result: { pong: boolean } }
   'motion.hello': { params: void; result: MotionHello }

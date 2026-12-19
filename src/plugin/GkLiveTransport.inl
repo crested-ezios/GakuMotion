@@ -121,17 +121,46 @@ namespace LiveTransport
                 if (GetAsyncKeyState(k)&0x8000) key=k;
         const int pressed=held==key ? 0 : key;
         held=key;
-        if (!repeat && !wide && !pressed) return;
+        auto& p = GakuMotion::Core::Instance().performancePanel;
+        const bool same = p.owner == sample.owner.presenterIdentity && p.scene == scene;
+        const bool command = same && (p.Is("pause") || p.Is("seek") || p.Is("repeat") || p.Is("lead") || p.Is("wide"));
+        const auto now = std::chrono::steady_clock::now();
+        const bool poll = p.Polling() && now >= p.nextSample;
+        if (blocked) p.viewing = false;
+        if (!repeat && !wide && !pressed && !poll && !command) return;
+        if (poll) p.nextSample = now + std::chrono::milliseconds(150);
+        p.viewing = false;
         if (!g_liveViewingGate.Allows(g_liveApi,access,presenter)) return;
         if (blocked)
         {
             repeat=false;
+            p.repeat=false;
             loop.Reset();
             if (wide && SetWide(presenter,scene,false)) wide=false;
             return;
         }
         const auto state=Observe(g_liveApi,access,presenter);
-        if (!state.confirmed) return;
+        if (!state.confirmed || !std::isfinite(state.time) || !std::isfinite(state.duration)) return;
+        p.viewing=true; p.time=state.time; p.duration=state.duration; p.paused=state.paused;
+        if (command)
+        {
+            bool ok = true;
+            if (p.Is("pause") && bool(p.value)!=state.paused) ok=SetPaused(g_liveApi,access,presenter,bool(p.value));
+            if (p.Is("seek")) {
+                loop.Reset();
+                ok=p.value<=state.duration && Seek(g_liveApi,access,presenter,float(p.value));
+            }
+            if (p.Is("lead")) p.lead=p.value;
+            if (p.Is("repeat")) { repeat=bool(p.value); loop.Reset(); }
+            if (p.Is("wide") && wide!=bool(p.value)) {
+                ok=SetWide(presenter,scene,bool(p.value));
+                if (ok) wide=bool(p.value);
+            }
+            if (!ok) p.notice="Live 操作未确认，请检查当前播放状态";
+            p.nextSample={};
+            p.repeat=repeat; p.wide=wide;
+            return;
+        }
         if (pressed==VK_F8 && SetWide(presenter,scene,!wide)) wide=!wide;
         if (pressed==VK_F7) repeat=!repeat;
         if (pressed==VK_F6) { SetPaused(g_liveApi,access,presenter,!state.paused); return; }
@@ -142,7 +171,8 @@ namespace LiveTransport
                 std::clamp(state.time+(pressed==VK_LEFT ? -5.f : 5.f),0.f,state.duration));
             return;
         }
-        auto act=loop.Step({owner,scene,repeat,true,state.paused,false,state.time,state.duration,1.f,GetTickCount64()*.001});
+        auto act=loop.Step({owner,scene,repeat,true,state.paused,false,state.time,state.duration,float(p.lead),GetTickCount64()*.001});
         if (act==Action::Failed || (act==Action::SeekStart && !Seek(g_liveApi,access,presenter,0.f))) repeat=false;
+        p.repeat=repeat; p.wide=wide;
     }
 }

@@ -74,6 +74,34 @@ namespace GakuMotion
 
 		MotionPlayer player;
 		StageFormation formation;
+		// stateMutex protects this mailbox. Only the Unity thread touches renderers.
+		struct TrackChoice
+		{
+			std::string motion;
+			float delay{};
+			bool detached{};
+		};
+		std::unordered_map<uint64_t, TrackChoice> trackChoices;
+		uint64_t choiceEpoch{};
+		std::string choiceSong;
+
+		struct PerformancePanel
+		{
+			struct Item { std::string key, label, group; bool hidden, writable; };
+			std::vector<Item> actors, props;
+			uint64_t revision{1}, epoch{}, owner{};
+			int scene{};
+			bool live{}, viewing{}, active{}, paused{}, repeat{}, wide{}, writable{}, enabled{};
+			double time{}, duration{}, lead{1}, value{};
+			std::string pending, key, notice, song, motion;
+			uint64_t formationRevision{};
+			bool dispatch{}, sessionEnabled{};
+			std::chrono::steady_clock::time_point nextSample{};
+			bool Is(const char* name) const { return dispatch && pending == name; }
+			std::chrono::steady_clock::time_point poll{}, deadline{};
+			bool Polling() const { return std::chrono::steady_clock::now() < poll; }
+			bool Fresh() const { return std::chrono::steady_clock::now() < deadline; }
+		} performancePanel;
 		bool hideUnboundPhotographyActors = true;
 		bool (*restorePhotographyMasks)() = nullptr;
 

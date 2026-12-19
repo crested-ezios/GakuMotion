@@ -25,7 +25,10 @@ namespace LiveRuntime
         GetWindowThreadProcessId(GetForegroundWindow(), &pid);
         const bool down = pid == GetCurrentProcessId() && (GetAsyncKeyState(VK_CONTROL)&0x8000)
             && (GetAsyncKeyState(VK_MENU)&0x8000) && (GetAsyncKeyState(VK_F9)&0x8000);
-        const bool toggle = down && !held;
+        auto& panel = core.performancePanel;
+        const bool same = owner.Valid() && panel.owner == owner.presenterIdentity && panel.scene == owner.sceneHandle;
+        const bool request = same && panel.Is("takeover") && (panel.value != 0) != bool(token);
+        const bool toggle = (down && !held) || request;
         held = down;
         if (token && (owner.ReplacedBy({true,token,handle,true,OwnerRole::Live,false}) ||
             (!owner.Valid() && SceneOwnerRuntime::ConfirmedUnloaded(handle))))
@@ -37,11 +40,12 @@ namespace LiveRuntime
             !sample.livePresenter || (name != "Live" && name.rfind("env_3d_live_",0)!=0))
             return sample.context;
         const auto policy = core.injectionPolicy.Read();
+        if (request && !token && panel.viewing && !shutdown) panel.sessionEnabled = true;
 #if __has_include("GkLiveTransport.inl")
         LiveTransport::Tick(sample,LiveRuntimeAccess(),shutdown || toggle || token || !policy.captureHooksReady ||
             policy.captureDepth || !GakuMotion::capture::LiveAutoPhotoIdle());
 #endif
-        if (!token && (!toggle || shutdown || !core.config.liveEnableTakeover)) return Context::Unknown;
+        if (!token && (!toggle || shutdown || !(core.config.liveEnableTakeover || panel.sessionEnabled))) return Context::Unknown;
         if (!policy.captureHooksReady || policy.captureDepth || !GakuMotion::capture::LiveAutoPhotoIdle())
             return Context::Unknown;
         auto access = LiveRuntimeAccess();
@@ -57,7 +61,7 @@ namespace LiveRuntime
             handle = owner.sceneHandle;
             active = true;
         }
-        else if (toggle || shutdown || !core.config.liveEnableTakeover || !observed.paused) releasing = true;
+        else if (toggle || shutdown || !(core.config.liveEnableTakeover || panel.sessionEnabled) || !observed.paused) releasing = true;
         if (releasing)
         {
             RevokeProtectedInjection();
@@ -65,6 +69,7 @@ namespace LiveRuntime
                 !SetPaused(g_liveApi,access,scene,false))) return Context::Unknown;
             active = ownsPause = releasing = false;
             token = 0;
+            panel.sessionEnabled = false;
             return Context::Unknown;
         }
         return LiveTakeoverContext(owner,token,handle,true,true,true,true);

@@ -245,12 +245,80 @@
 			}
 		}
 
+		// Choices are scoped to the verified roster and the current master song.
+		void CheckTrackSession()
+		{
+			if (choiceEpoch == sceneActorRegistry.Epoch() && choiceSong == loadedMotionKey) return;
+			trackChoices.clear();
+			choiceEpoch = sceneActorRegistry.Epoch();
+			choiceSong = loadedMotionKey;
+		}
+
+		bool BindPanelTrack(uint64_t token, TrackChoice next)
+		{
+			CheckTrackSession();
+			const int index = formation.FindSlotIndexByToken(token);
+			if (!formation.active || !HasSlot(index) || !formation.slots[index].occupied ||
+				!sceneActorRegistry.Resolve(token, formation.actorEpoch) || loadedMotionKey.empty() ||
+				!std::isfinite(next.delay) || std::abs(next.delay)>60) return false;
+			const auto& slot = formation.slots[index];
+			if (next.detached)
+			{
+				auto it = formationTracks.find(token);
+				if (it == formationTracks.end() || formationTracks.size()<2 ||
+					sceneActorRegistry.Resolve(token, formation.actorEpoch)==player.controller.targetActor) return false;
+				if (it->second)
+				{
+					auto& ctrl = it->second->controller;
+					if (!ctrl.bindings.empty())
+					{
+						const auto result=ctrl.RestoreForCapture();
+						if (!result.bodyConfirmed || !result.faceConfirmed || !result.gazeConfirmed) return false;
+					}
+					it->second->Stop();
+					ctrl.DiscardBindings();
+				}
+				formationTracks.erase(it);
+				trackChoices[token] = next;
+			}
+			else
+			{
+				const auto old = trackChoices.find(token);
+				const bool had = old!=trackChoices.end();
+				const TrackChoice previous = had ? old->second : TrackChoice{};
+				if (!next.motion.empty() && std::none_of(motions.begin(),motions.end(),
+					[&](const auto& entry){ return entry.name==next.motion; })) return false;
+				trackChoices[token]=next;
+				if (!ConfigureFormationTrackForSlot(slot,CurrentMotion(),false))
+				{
+					if (had) trackChoices[token]=previous;
+					else trackChoices.erase(token);
+					if (previous.detached) formationTracks.erase(token);
+					return false;
+				}
+			}
+			UpdateFormationDuration();
+			++formation.revision;
+			return true;
+		}
+
 		bool ConfigureFormationTrackForSlot(const StageSlotState& slot, const MotionEntry* motion, bool forceReloadClip)
 		{
 			if (!formation.active || !slot.occupied || slot.actorToken == 0) return false;
 			void* actor = sceneActorRegistry.Resolve(slot.actorToken, formation.actorEpoch);
 			if (!actor) return false;
 
+			CheckTrackSession();
+			auto choice = trackChoices.find(slot.actorToken);
+			if (choice!=trackChoices.end() && choice->second.detached) return false;
+			bool alternate=false;
+			if (choice!=trackChoices.end() && !choice->second.motion.empty())
+			{
+				const auto entry=std::find_if(motions.begin(),motions.end(),
+					[&](const auto& m){return m.name==choice->second.motion;});
+				if (entry==motions.end()) { trackChoices.erase(choice); choice=trackChoices.end(); }
+				else { motion=&*entry; alternate=true; }
+			}
 			auto& trackPtr = formationTracks[slot.actorToken];
 			const bool newlyCreated = !trackPtr;
 			if (!trackPtr)
@@ -272,7 +340,7 @@
 			track->fnObserveAudioWithTime = nullptr;
 
 			const std::string trackDir = motion ? motion->dir : player.currentMotionDir;
-			const int targetSlot1Based = slot.sourceSlotIndex + 1;
+			const int targetSlot1Based = alternate ? 1 : slot.sourceSlotIndex + 1;
 			bool loadedSlotClip = false;
 			if (!trackDir.empty() &&
 				(forceReloadClip || newlyCreated || track->currentMotionDir != trackDir ||
@@ -286,6 +354,7 @@
 				{
 					loadedSlotClip = track->LoadMotionSlot(trackDir, 1);
 				}
+				if (!loadedSlotClip && choice!=trackChoices.end()) return false;
 				track->audioSourceDuration = 0.0f;
 				track->cameraSourceDuration = 0.0f;
 				if (const auto auxPath = track->SlotAuxReplayPath(); !auxPath.empty())
@@ -297,7 +366,11 @@
 			}
 			if (motion)
 			{
-				track->timing = ResolveSlotPerformanceTiming(motion, targetSlot1Based, player.timing);
+				track->timing = ResolveSlotPerformanceTiming(motion, targetSlot1Based, alternate ? motion->timing : player.timing);
+				if (choice!=trackChoices.end()) {
+					track->timing.motion.offsetSeconds += choice->second.delay;
+					track->timing.facial.offsetSeconds += choice->second.delay;
+				}
 			}
 			else if (!loadedSlotClip && track->currentMotionDir.empty())
 			{

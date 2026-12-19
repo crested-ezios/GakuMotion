@@ -248,6 +248,24 @@ describe('SettingsPage', () => {
 })
 
 describe('MotionPage', () => {
+  it('controls native playback, takes over, scans without hiding, toggles a group and releases', async () => {
+    render(<MotionPage />)
+    const user = userEvent.setup()
+    const click = async (name: string) => user.click(await screen.findByRole('button', { name }))
+    await click('暂停')
+    await screen.findByRole('button', { name: '继续' })
+    await click('接管动作')
+    await screen.findByRole('button', { name: '归还原 Live' })
+    await user.click(screen.getByText('场景道具'))
+    await click('扫描道具')
+    expect(await screen.findByText('Penlight A')).toBeInTheDocument()
+    await click('隐藏整组')
+    await click('恢复整组')
+    await click('归还原 Live')
+    await screen.findByRole('button', { name: '接管动作' })
+    expect(screen.queryByText('Penlight A')).not.toBeInTheDocument()
+  })
+
   it('keeps visibility preference while Actors takes and returns control', () => {
     render(<MotionPage />)
     const base = motionStore.getState().formation

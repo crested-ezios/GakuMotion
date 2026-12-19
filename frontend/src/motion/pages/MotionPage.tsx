@@ -18,6 +18,7 @@ import { t } from '../i18n'
 import type { FacialWeights, StageSlotOffset } from '../protocol'
 import { motionStore, useMotionLanguage, useMotionStore } from '../store'
 import { formatMmSs } from '../time'
+import { PerformanceControls } from '../components/PerformanceControls'
 import { ActorSlotStrip } from '../components/ActorSlotStrip'
 import { BoneSection } from '../components/BoneSection'
 import { DragFloat } from '../components/DragFloat'
@@ -90,6 +91,7 @@ export function MotionPage() {
     <div className="mx-auto max-w-5xl space-y-4" data-testid="motion-page">
       <h1 className="text-title font-semibold tracking-tight text-foreground">{t(lang, 'motion.title')}</h1>
 
+      {supports('performance.get') && supports('performance.control') && <PerformanceControls />}
       {/* Top: Interactive Actor & Stage Slot Strip */}
       <PropertySection
         title={t(lang, 'motion.formationTitle')}

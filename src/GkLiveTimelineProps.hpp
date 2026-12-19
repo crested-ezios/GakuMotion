@@ -12,6 +12,10 @@ namespace LiveTimelineProps
         std::string ensembleNotice;
     };
     inline Selection selection;
+    inline std::string Group(const GakuMotion::GuiActorProp& prop) {
+        if (!prop.modelName.empty()) return prop.modelName;
+        return prop.actorLabel.empty() ? "Timeline" : prop.actorLabel;
+    }
     inline bool ReadActive(void* go, bool& active) {
         if(!go || !StageLoader::activeSelf || !g_faceRuntime.invoke || !g_safeBones.unbox) return false;
         void* ex=nullptr; void* boxed=g_faceRuntime.invoke(StageLoader::activeSelf,go,nullptr,&ex);
@@ -689,7 +693,14 @@ inline void* ReadField(const GakuMotion::live_takeover::RuntimeAccess& r,void* o
             prop.modelName = modelName;
             prop.timelineLight = light;
             if (light) prop.controllable = false;
-            else if (canWrite) Hide(core, prop, object, transform, scene);
+            else if (canWrite)
+            {
+                auto& panel=GakuMotion::Core::Instance().performancePanel;
+                const auto key=GakuMotion::ActorPropKey(prop);
+                if (!panel.Is("scan") && (!panel.Is("prop") || panel.key==key) &&
+                    (!panel.Is("group") || panel.key==Group(prop)))
+                    Hide(core, prop, object, transform, scene);
+            }
             if (!light) modelRoots.push_back(transform);
             core.actorProps.push_back(std::move(prop));
         };
@@ -741,8 +752,26 @@ inline void* ReadField(const GakuMotion::live_takeover::RuntimeAccess& r,void* o
             (GetAsyncKeyState(VK_MENU)&0x8000) && (GetAsyncKeyState('P')&0x8000);
         const bool pressed=down && !held;
         held=down;
-        if (!pressed) return;
-        if (HasSaved()) { Abandon(); return; }
+        auto& panel=core.performancePanel;
+        const bool ui=panel.Is("scan") || panel.Is("prop") || panel.Is("allProps") || panel.Is("group");
+        if (!pressed && !ui) return;
+        if (ui && !panel.Is("scan") && !panel.value)
+        {
+            if (panel.Is("allProps")) {
+                if (!RestoreAll()) panel.notice="部分道具尚未恢复";
+                return;
+            }
+            for (const auto& prop:selection.actorProps) {
+                const auto key=GakuMotion::ActorPropKey(prop);
+                if ((panel.Is("prop") ? key : Group(prop)) != panel.key) continue;
+                const auto it=saved.find(key);
+                if (it==saved.end()) continue;
+                if (Restore(it->second)) saved.erase(it);
+                else panel.notice="道具恢复未确认";
+            }
+            return;
+        }
+        if (!ui && HasSaved()) { Abandon(); return; }
         const auto fresh=SceneOwnerRuntime::Scan(g_verifiedOwnerSceneName);
         if (!fresh.livePresenter || !fresh.owner.SameOwner(g_sceneOwner)) return;
         std::vector<void*> roots;
@@ -757,6 +786,12 @@ inline void* ReadField(const GakuMotion::live_takeover::RuntimeAccess& r,void* o
         selection={};
         selection.timelinePropDiscoveryRequested=true;
         Scan(selection,roots,true,fresh.livePresenter);
+        if (ui) {
+            ++panel.revision;
+            if (!selection.ensembleNotice.empty()) panel.notice=selection.ensembleNotice;
+            else if (selection.actorProps.empty()) panel.notice="未找到可识别的时间轴道具";
+            else if (panel.Is("prop") && !saved.contains(panel.key)) panel.notice="道具已变化，请重新扫描";
+        }
         if (!HasSaved()) ClearKnownObjects();
     }
 }
