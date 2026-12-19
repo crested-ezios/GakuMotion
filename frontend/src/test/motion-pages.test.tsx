@@ -5,6 +5,8 @@ import { CameraPage } from '@/motion/pages/CameraPage'
 import { DeveloperPage } from '@/motion/pages/DeveloperPage'
 import { StagePage } from '@/motion/pages/StagePage'
 import { SettingsPage } from '@/motion/pages/SettingsPage'
+import { PermissionGate } from '@/motion/components/PermissionGate'
+import { siblingTrack } from '@/motion/components/PerformanceControls'
 import { MotionPage } from '@/motion/pages/MotionPage'
 import { ImportProgressModal } from '@/motion/components/ImportProgressModal'
 import { setMotionBridge } from '@/motion/bridge'
@@ -248,6 +250,24 @@ describe('SettingsPage', () => {
 })
 
 describe('MotionPage', () => {
+  it('offers only verified Live transport before injection permission', async () => {
+    act(() => bridge.setPermission(false, '摄影控制未启用'))
+    render(<PermissionGate />)
+    const take = await screen.findByRole('button', { name: '接管动作' })
+    expect(take).toBeEnabled()
+    expect(screen.queryByText('控制已禁用')).not.toBeInTheDocument()
+    expect(screen.queryByText('角色显隐')).not.toBeInTheDocument()
+    expect(screen.queryByText('场景道具')).not.toBeInTheDocument()
+    await userEvent.setup().click(take)
+    expect(await screen.findByRole('button', { name: '归还原 Live' })).toBeEnabled()
+  })
+  it('matches numbered and lettered siblings without guessing unrelated titles', () => {
+    expect(siblingTrack('曲名_01', 2)).toBe('曲名_03')
+    expect(siblingTrack('曲名-A', 1)).toBe('曲名-B')
+    expect(siblingTrack('曲名', 1)).toBeNull()
+    expect(siblingTrack('曲名-Z', 1)).toBeNull()
+  })
+
   it('controls native playback, takes over, scans without hiding, toggles a group and releases', async () => {
     render(<MotionPage />)
     const user = userEvent.setup()

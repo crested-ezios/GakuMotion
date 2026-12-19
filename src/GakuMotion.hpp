@@ -95,7 +95,7 @@ namespace GakuMotion
 			double time{}, duration{}, lead{1}, value{};
 			std::string pending, key, notice, song, motion;
 			uint64_t formationRevision{};
-			bool dispatch{}, sessionEnabled{};
+			bool dispatch{}, sessionEnabled{}, snapshotRequested{};
 			std::chrono::steady_clock::time_point nextSample{};
 			bool Is(const char* name) const { return dispatch && pending == name; }
 			std::chrono::steady_clock::time_point poll{}, deadline{};

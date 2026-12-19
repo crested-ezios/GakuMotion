@@ -129,7 +129,7 @@ function TrackAssignments({ state, send, locked }: { state: PerformanceState; se
   )
 }
 
-export function PerformanceControls() {
+export function PerformanceControls({ transportOnly = false, fallback = null }: { transportOnly?: boolean; fallback?: React.ReactNode }) {
   const lang = useMotionLanguage()
   const songKey = useMotionStore(s => s.loaded.motionKey)
   const epoch = useMotionStore(s => s.formation.actorEpoch)
@@ -148,7 +148,7 @@ export function PerformanceControls() {
       const next = await bridge.request('performance.get', {})
       if (id === sequence.current) setState(next)
     } catch (err) {
-      if (id === sequence.current) setError(String(err))
+      if (id === sequence.current) { setState(undefined); setError(String(err)) }
     }
   }, [])
   React.useEffect(() => {
@@ -179,10 +179,11 @@ export function PerformanceControls() {
       await poll()
     }
   }
-  if (!state) return error ? <p role="alert" className={hint}>{error}</p> : null
+  if (!state) return transportOnly ? fallback : error ? <p role="alert" className={hint}>{error}</p> : null
   const busy = pending || state.busy
   const locked = busy || !state.writable
   const native = state.viewing && !state.active
+  if (transportOnly && (!state.live || (!native && !state.active))) return fallback
   const groups = new Map<string, PerformanceState['props']>()
   for (const prop of state.props) {
     if (!groups.has(prop.group)) groups.set(prop.group, [])
@@ -190,7 +191,7 @@ export function PerformanceControls() {
   }
   return (
     <>
-      <PropertySection title={t(lang, 'performance.live')} bodyClassName={body} divided={false}
+      {state.live && <PropertySection title={t(lang, 'performance.live')} bodyClassName={body} divided={false}
         actions={<Button size="sm" variant={state.active ? 'outline' : 'default'}
           disabled={busy || (!native && !state.active)}
           onClick={() => void send('takeover', Number(!state.active))}>
@@ -210,20 +211,21 @@ export function PerformanceControls() {
               disabled={busy || !state.duration} value={[drag ?? state.time]} onValueChange={([v]) => setDrag(v)}
               onValueCommit={([v]) => { setDrag(undefined); void send('seek', v) }} />
             <div className={row}>
-              <Label><Checkbox disabled={busy} checked={state.repeat} onCheckedChange={v => void send('repeat', Number(v))} />
+              <Label className="flex items-center gap-2"><Checkbox disabled={busy} checked={state.repeat} onCheckedChange={v => void send('repeat', Number(v))} />
                 {t(lang, 'performance.loop')}</Label>
               <Slider aria-label={t(lang, 'performance.loop')} className="w-24" min={0.5} max={3} step={0.1}
                 disabled={busy} value={[lead ?? state.lead]} onValueChange={([v]) => setLead(v)}
                 onValueCommit={([v]) => { setLead(undefined); void send('lead', v) }} />
               <span className={hint}>{(lead ?? state.lead).toFixed(1)} s</span>
-              <Label className="ml-auto"><Checkbox disabled={busy} checked={state.wide}
+              <Label className="ml-auto flex items-center gap-2"><Checkbox disabled={busy} checked={state.wide}
                 onCheckedChange={v => void send('wide', Number(v))} />{t(lang, 'performance.wide')}</Label>
             </div>
           </>
         )}
-        {(state.active || native) && !state.enabled && <p className={hint}>{t(lang, 'performance.session')}</p>}
-        {(error || state.notice) && <p role="status" className={hint}>{error || state.notice}</p>}
-      </PropertySection>
+        {(state.active || native) && <p className={hint}>{t(lang, 'performance.session')}</p>}
+      </PropertySection>}
+      {(error || state.notice) && <p role="status" className={hint}>{error || state.notice}</p>}
+      {!transportOnly && <>
       <TrackAssignments key={songKey + ':' + epoch} state={state} send={send} locked={locked} />
       <CollapsiblePropertySection title={t(lang, 'performance.actors')} summary={String(state.actors.length)} bodyClassName={body}>
         {!state.writable && <p className={hint}>{t(lang, 'performance.actorHint')}</p>}
@@ -269,6 +271,7 @@ export function PerformanceControls() {
           </div>
         })}
       </CollapsiblePropertySection>
+      </>}
     </>
   )
 }

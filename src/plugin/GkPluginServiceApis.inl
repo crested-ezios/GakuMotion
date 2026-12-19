@@ -915,6 +915,11 @@ void MotionTick(void*, float)
 			const bool requested = StageInterop::OwnsPhotographyBackground();
 			const bool ownershipChanged = requested != core.stageManager.ExternalBackgroundOwned();
 			auto& panel=core.performancePanel;
+			// Never replay a partially executed command if a Unity callback throws.
+			struct FinishPanelCommand {
+				GakuMotion::Core::PerformancePanel& p;
+				~FinishPanelCommand() { p.dispatch=false; p.pending.clear(); }
+			} finishPanelCommand{panel};
 			panel.dispatch=!panel.pending.empty() && panel.Fresh() &&
 				panel.epoch==core.sceneActorRegistry.Epoch();
 			RefreshProtectedContext((ownershipChanged && requested) || panel.dispatch);
@@ -922,6 +927,8 @@ void MotionTick(void*, float)
 				panel.scene==g_sceneOwner.sceneHandle;
 			if (!sameOwner) {
 				panel.dispatch=false;
+				panel.actors.clear();
+				panel.props.clear();
 				panel.sessionEnabled=false;
 				panel.viewing=panel.repeat=panel.wide=false;
 				panel.time=panel.duration=0;
@@ -948,6 +955,7 @@ void MotionTick(void*, float)
 			if (panel.epoch!=registry.Epoch() || panel.scene!=g_sceneOwner.sceneHandle ||
 				panel.owner!=g_sceneOwner.presenterIdentity) {
 				++panel.revision;
+				panel.snapshotRequested=true;
 				panel.epoch=registry.Epoch();
 				panel.owner=g_sceneOwner.presenterIdentity;
 				panel.scene=g_sceneOwner.sceneHandle;
@@ -978,6 +986,8 @@ void MotionTick(void*, float)
 						panel.notice="未找到可控制的网格，或显隐未确认";
 			}
 			if (!panel.writable) panel.dispatch=false;
+			if (!panel.dispatch && !panel.pending.empty() && panel.notice.empty() &&
+				!panel.live && !panel.writable) panel.notice="场景已变化，请重新选择";
 			PhotographyMask::Update(core, RosterVisibility::masks);
 			phase = "reconcile-physics";
 			g_releaseGraph=ActorGraphRuntime::Release;
@@ -986,10 +996,9 @@ void MotionTick(void*, float)
 			ActorGraphRuntime::Tick(core);
 			phase = "tick-studio";
 			TickStudio(core);
-			panel.dispatch=false;
-			panel.pending.clear();
-			if (!panel.active) LiveTimelineProps::selection={};
-			if (panel.Polling()) {
+			if (!panel.active && !LiveTimelineProps::selection.actorProps.empty()) LiveTimelineProps::selection={};
+			if (panel.snapshotRequested || !panel.pending.empty()) {
+				panel.snapshotRequested=false;
 				panel.actors.clear();
 				panel.props.clear();
 				for (const auto& actor:registry.Entries()) {

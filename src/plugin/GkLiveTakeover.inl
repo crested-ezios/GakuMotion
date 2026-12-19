@@ -41,11 +41,12 @@ namespace LiveRuntime
             return sample.context;
         const auto policy = core.injectionPolicy.Read();
         if (request && !token && panel.viewing && !shutdown) panel.sessionEnabled = true;
+        const bool panelSession = same && panel.sessionEnabled;
 #if __has_include("GkLiveTransport.inl")
         LiveTransport::Tick(sample,LiveRuntimeAccess(),shutdown || toggle || token || !policy.captureHooksReady ||
             policy.captureDepth || !GakuMotion::capture::LiveAutoPhotoIdle());
 #endif
-        if (!token && (!toggle || shutdown || !(core.config.liveEnableTakeover || panel.sessionEnabled))) return Context::Unknown;
+        if (!token && (!toggle || shutdown || !(core.config.liveEnableTakeover || panelSession))) return Context::Unknown;
         if (!policy.captureHooksReady || policy.captureDepth || !GakuMotion::capture::LiveAutoPhotoIdle())
             return Context::Unknown;
         auto access = LiveRuntimeAccess();
@@ -61,7 +62,7 @@ namespace LiveRuntime
             handle = owner.sceneHandle;
             active = true;
         }
-        else if (toggle || shutdown || !(core.config.liveEnableTakeover || panel.sessionEnabled) || !observed.paused) releasing = true;
+        else if (toggle || shutdown || !(core.config.liveEnableTakeover || panelSession) || !observed.paused) releasing = true;
         if (releasing)
         {
             RevokeProtectedInjection();

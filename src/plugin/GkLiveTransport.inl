@@ -137,6 +137,7 @@ namespace LiveTransport
             p.repeat=false;
             loop.Reset();
             if (wide && SetWide(presenter,scene,false)) wide=false;
+            p.wide=wide;
             return;
         }
         const auto state=Observe(g_liveApi,access,presenter);

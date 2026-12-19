@@ -4,6 +4,7 @@ import { Switch } from '@/components/ui/switch'
 import { t } from '../i18n'
 import { motionStore, useMotionLanguage, useMotionStore } from '../store'
 import { StageReplacementTab, StudioTab } from '../pages/DeveloperPage'
+import { PerformanceControls } from './PerformanceControls'
 import { MotionStatusBar } from './MotionStatusBar'
 import { CollapsiblePropertySection, PropertyRow, PropertySection } from './PropertyGroup'
 import { UnsupportedPanel } from './Unsupported'
@@ -19,18 +20,23 @@ export function PermissionGate() {
   const replacementSupported = capabilities.includes('stage.setLoadReplacement')
   const studioSupported = capabilities.includes('studio.set')
 
+  const blockedNotice = (
+    <Alert variant="destructive" className="rounded-lg p-4">
+      <RiShieldKeyholeFill className="size-4" />
+      <AlertTitle className="text-md font-semibold">{t(lang, 'perm.title')}</AlertTitle>
+      <AlertDescription className="mt-1 text-sm leading-relaxed">
+        {permission.notice || t(lang, 'perm.defaultNotice')}
+      </AlertDescription>
+    </Alert>
+  )
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-background" data-testid="permission-gate">
       <MotionStatusBar />
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
         <div className="mx-auto max-w-3xl space-y-4">
-          <Alert variant="destructive" className="rounded-lg p-4">
-            <RiShieldKeyholeFill className="size-4" />
-            <AlertTitle className="text-md font-semibold">{t(lang, 'perm.title')}</AlertTitle>
-            <AlertDescription className="mt-1 text-sm leading-relaxed">
-              {permission.notice || t(lang, 'perm.defaultNotice')}
-            </AlertDescription>
-          </Alert>
+          {capabilities.includes('performance.get') && capabilities.includes('performance.control')
+            ? <PerformanceControls transportOnly fallback={blockedNotice} />
+            : blockedNotice}
 
           {stage.settings.loadReplacementKey !== '' && (
             <div className="rounded-lg border border-warning/40 bg-warning/5 px-3.5 py-2.5 text-xs text-muted-foreground">

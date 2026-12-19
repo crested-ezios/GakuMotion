@@ -360,6 +360,7 @@ namespace GakuMotion::webpanel
 			if (method == "performance.get")
 			{
 				p.poll = now + std::chrono::seconds(2);
+				p.snapshotRequested = true;
 				auto rows = [](const auto& list) {
 					std::string json = "[";
 					for (const auto& row : list)
