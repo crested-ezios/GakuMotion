@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Renderer-only mask: no GameObject activation, transform, Animator or Light writes.
-namespace ModelRendererMask {
+namespace PhotographyMask {
     struct Entry { StageLoader::Handle handle{}; int id{}; bool forceOff{}; };
     inline const char* lastFailure="not_started";
     inline void Release(std::vector<Entry>& entries) { for(auto& e:entries) if(e.handle && StageLoader::freeHandle) StageLoader::freeHandle(e.handle); entries.clear(); }

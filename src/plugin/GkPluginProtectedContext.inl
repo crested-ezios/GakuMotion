@@ -142,7 +142,7 @@ namespace LiveTimelineProps
 		const bool physicsClean = RestoreSecondaryPhysics();
 		g_capturePhysicsUnconfirmed |= !physicsClean;
 		ClearSecondaryPhysics();
-		ModelRendererMask::RestoreAll();
+		PhotographyMask::RestoreAll();
 		RosterVisibility::Restore();
 		RevokeStudio();
 		LiveTimelineProps::Abandon();
@@ -184,7 +184,7 @@ namespace LiveTimelineProps
 			g_voiceLease.GetSnapshot().ownsMutation || g_voiceLease.GetSnapshot().recoveryPending ||
 			g_seLease.GetSnapshot().ownsMutation || g_seLease.GetSnapshot().recoveryPending;
 		const bool studioModified = StudioLighting::HasObjects() || StudioVideo::HasObjects();
-		const bool masksClean = ModelRendererMask::RestoreAll();
+		const bool masksClean = PhotographyMask::RestoreAll();
 		const bool studioClean = RevokeStudio() && masksClean;
 		core.SuspendForCapture();
 		auto& report = core.captureRestoreReport;
@@ -245,7 +245,7 @@ namespace LiveTimelineProps
 		}
 		const bool stageDisabled = core.stageManager.SetInjectionEnabled(false);
 		const bool orphanStagesClean = StageLoader::EnsureNoOrphanedStages();
-		const bool masksClean = ModelRendererMask::RestoreAll();
+		const bool masksClean = PhotographyMask::RestoreAll();
 		const bool studioClean = RevokeStudio() && masksClean;
 		if (!stageDisabled || !orphanStagesClean || !studioClean)
 			core.captureRestoreReport.stage = GakuMotion::capture::RestoreState::Unconfirmed;
