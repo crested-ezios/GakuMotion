@@ -83,6 +83,23 @@ namespace GakuMotion
 		return name + " · " + std::to_string(oneBasedIndex);
 	}
 
+	struct GuiActorProp
+	{
+		uint64_t actorToken{};
+		std::string rootName, propName, actorLabel;
+		int instanceId{};
+		bool active{}, controllable{}, hidden{};
+		bool timeline{};
+		int modelId{};
+		std::string modelName;
+		bool timelineLight{};
+	};
+	inline std::string ActorPropKey(const GuiActorProp& prop)
+	{
+		return std::to_string(prop.actorToken) + "|" + std::to_string(prop.instanceId) +
+			"|" + prop.rootName + "/" + prop.propName;
+	}
+
 	class SceneActorRegistry
 	{
 		std::vector<SceneActorEntry> entries_;

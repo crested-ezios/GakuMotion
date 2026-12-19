@@ -1,4 +1,15 @@
 
+#if (__has_include("GkLiveTakeover.inl") && __has_include("../GkModelRendererMask.hpp"))
+#include "../GkLiveTimelineProps.hpp"
+#else
+namespace LiveTimelineProps
+{
+    inline void Tick(GakuMotion::Core&) {}
+    inline void Abandon() {}
+    inline bool HasSaved() { return false; }
+    inline bool RestoreAll() { return true; }
+}
+#endif
 	bool RevokeStudio()
 	{
 		auto& core = GakuMotion::Core::Instance();
@@ -13,6 +24,7 @@
 		FixedActorLighting::Tick(core);
 		if (FixedActorLighting::volumeObject.handle) core.customWasActivated = true;
 		const bool hadObjects = StudioLighting::HasObjects() || StudioVideo::HasObjects();
+		LiveTimelineProps::Tick(core);
 		const auto context = StudioRuntime::Current();
 		StudioLighting::Tick(core.studioSettings.lighting, context, core.studioLightingNotice);
 		StudioVideo::Tick(core.studioSettings.video, context, core.studioVideoNotice);
@@ -101,6 +113,7 @@
 
 	bool CustomCaptureActive()
 	{
+		if (LiveTimelineProps::HasSaved()) return true;
 		auto& core = GakuMotion::Core::Instance();
 		std::lock_guard<std::recursive_mutex> lock(core.stateMutex);
 		return !RosterVisibility::masks.empty() ||
@@ -132,6 +145,7 @@
 		ModelRendererMask::RestoreAll();
 		RosterVisibility::Restore();
 		RevokeStudio();
+		LiveTimelineProps::Abandon();
 		core.RevokeInjection();
 		NativeAudio::Release(GakuMotion::bgm::ReleaseReason::PolicyInactive);
 		g_restoringNative = false;
@@ -211,6 +225,7 @@
 			}
 		}
 		g_restoringNative = false;
+		if (!LiveTimelineProps::RestoreAll()) report.stage = RestoreState::Unconfirmed;
 		ApplyCaptureFailureInjection(report);
 		LogCaptureRestore("restore", report.FailureReason(), report.AllConfirmed());
 		return report.AllConfirmed();
@@ -386,6 +401,7 @@
 			FixedActorLighting::Release();
 			// The old Scene may already have destroyed its actors. Never Rebind or
 			// restore cached Unity instances here; orphan stages have a fresh scan.
+			LiveTimelineProps::Abandon();
 			ClearSecondaryPhysics(true);
 			RosterVisibility::Abandon();
 			core.AbandonScene();
