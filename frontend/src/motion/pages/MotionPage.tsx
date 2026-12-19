@@ -38,6 +38,26 @@ const FACIAL_KNOBS: Array<{
   { key: 'mouth', labelKey: 'motion.knob.mouth' },
 ]
 
+const reloadKey = 'gakumotion.reload.motionPanel'
+
+export function pendingMotionPanel() {
+  try {
+    const panel = window.sessionStorage.getItem(reloadKey)
+    return panel === 'tools' || panel === 'edit' ? panel : null
+  } catch {
+    return null
+  }
+}
+
+function reloadInterface(panel: string) {
+  try {
+    window.sessionStorage.setItem(reloadKey, panel)
+  } catch {
+    // Some WebView hosts disable storage. Reload still works without tab restoration.
+  }
+  window.location.reload()
+}
+
 export function MotionPage() {
   const lang = useMotionLanguage()
   const formation = useMotionStore((state) => state.formation)
@@ -89,14 +109,24 @@ export function MotionPage() {
   }
 
   const hasTools = supports('performance.get') && supports('performance.control')
-  const [panel, setPanel] = React.useState('edit')
+  const [panel, setPanel] = React.useState<string>(() => pendingMotionPanel() ?? 'edit')
+  React.useEffect(() => {
+    if (pendingMotionPanel()) window.sessionStorage.removeItem(reloadKey)
+  }, [])
   const toolsOpen = hasTools && panel === 'tools'
 
   return (
     <Tabs className="mx-auto max-w-5xl" data-testid="motion-page"
       value={toolsOpen ? 'tools' : 'edit'} onValueChange={value => setPanel(String(value))}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-title font-semibold tracking-tight text-foreground">{t(lang, 'motion.title')}</h1>
+        <div className="flex items-center gap-2">
+          <h1 className="text-title font-semibold tracking-tight text-foreground">{t(lang, 'motion.title')}</h1>
+          <Button type="button" variant="ghost" size="icon" className="size-8 text-muted-foreground"
+            title={t(lang, 'motion.refreshUi')} aria-label={t(lang, 'motion.refreshUi')}
+            onClick={() => reloadInterface(toolsOpen ? 'tools' : 'edit')}>
+            <RiRefreshFill className="size-4" aria-hidden="true" />
+          </Button>
+        </div>
         {hasTools && (
           <TabsList>
             <TabsTrigger value="edit">{t(lang, 'motion.editTab')}</TabsTrigger>

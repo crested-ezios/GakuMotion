@@ -30,7 +30,7 @@ import { MotionStatusBar } from './MotionStatusBar'
 import { PermissionGate } from './PermissionGate'
 import { TransportBar } from './TransportBar'
 import { LibraryPage } from '../pages/LibraryPage'
-import { MotionPage } from '../pages/MotionPage'
+import { MotionPage, pendingMotionPanel } from '../pages/MotionPage'
 import { CameraPage } from '../pages/CameraPage'
 import { StagePage } from '../pages/StagePage'
 import { SettingsPage } from '../pages/SettingsPage'
@@ -477,6 +477,7 @@ export default function MotionApp() {
   const mainScrollRef = React.useRef<HTMLDivElement>(null)
 
   React.useEffect(() => {
+    if (pendingMotionPanel()) motionStore.setPage('motion')
     void motionStore.start()
   }, [])
 

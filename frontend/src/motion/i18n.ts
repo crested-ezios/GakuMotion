@@ -405,6 +405,7 @@ const ZH_CN = {
 
   // Motion Page
   'motion.title': '动作设置',
+  'motion.refreshUi': '刷新界面',
   'motion.editTab': '角色与站位',
   'motion.toolsTab': 'Live 与编队',
   'motion.formationTitle': '舞台站位与角色编排',
@@ -1221,6 +1222,7 @@ const ZH_TW: Record<I18nKey, string> = {
   'cover.previewRow': '列表圖示',
 
   'motion.title': '動作設定',
+  'motion.refreshUi': '重新整理介面',
   'motion.editTab': '角色與站位',
   'motion.toolsTab': 'Live 與編隊',
   'motion.formationTitle': '舞台站位與角色編排',
@@ -2028,6 +2030,7 @@ const EN: Record<I18nKey, string> = {
   'cover.previewRow': 'Row icon',
 
   'motion.title': 'Motion settings',
+  'motion.refreshUi': 'Refresh UI',
   'motion.editTab': 'Actors & positions',
   'motion.toolsTab': 'Live & formation',
   'motion.formationTitle': 'Stage formation',
@@ -2835,6 +2838,7 @@ const JA: Record<I18nKey, string> = {
   'cover.previewRow': 'アイコン',
 
   'motion.title': 'モーション設定',
+  'motion.refreshUi': '画面を再読み込み',
   'motion.editTab': 'キャラと位置',
   'motion.toolsTab': 'Live と編成',
   'motion.formationTitle': 'フォーメーション',
