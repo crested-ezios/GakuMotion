@@ -24,6 +24,7 @@
 #include "GkBoneOverride.hpp"
 #include "GkActorGraphPolicy.hpp"
 #include "GkRuntimeConfig.hpp"
+#include "GkLiveActorPropPolicy.hpp"
 #include "GkIdolController.hpp"
 #include "GkLivePreEndLoop.hpp"
 #include "GkMotionPlayer.hpp"
@@ -3567,6 +3568,13 @@ int main(int argc, char** argv)
  Check(loop.Step(s)==Action::Confirmed,"readback");
  }
  TestExperimentalSoleIkTarget();
+ {
+ BeginTest("Attached prop visibility");
+ using namespace GakuMotion::live_actor_props;
+ Check(IsSupportedPair("Root_Microphone","Prop_Microphone(Clone)"),"matched prop");
+ Check(!IsSupportedPair("Root_Hair","Prop_Hair"),"protected mesh");
+ Check(!IsSupportedPair("Root_A","Prop_B"),"unrelated");
+ }
  TestClipSwitchKeepsActorRest();
  {
  BeginTest("Wrist twist transfer");

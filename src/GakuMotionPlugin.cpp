@@ -40,6 +40,8 @@
 #include "GkLivePreEndLoop.hpp"
 #include <mmsystem.h>
 #include <commdlg.h>
+#include <functional>
+#include "GkLiveActorPropPolicy.hpp"
 #include <fstream>
 #include <algorithm>
 #include <string>
@@ -121,6 +123,8 @@ namespace
 #ifdef GKMOTION_ENABLE_SLEEVE_VOLUME_TRIAL
 	namespace SleeveVolumeTrial { inline bool ReleaseAll(); }
 #endif
+#include "GkModelRendererMask.hpp"
+#include "plugin/GkRosterVisibility.inl"
 #include "plugin/GkPluginProtectedContext.inl"
 #include "plugin/GkPluginHostAndPortraits.inl"
 #ifdef GKMOTION_ENABLE_WRIST_MESH_PROBE

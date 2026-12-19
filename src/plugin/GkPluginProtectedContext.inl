@@ -100,7 +100,8 @@
 	{
 		auto& core = GakuMotion::Core::Instance();
 		std::lock_guard<std::recursive_mutex> lock(core.stateMutex);
-		return core.player.state != GakuMotion::PlaybackState::Stopped ||
+		return !RosterVisibility::masks.empty() ||
+			core.player.state != GakuMotion::PlaybackState::Stopped ||
 			core.camera.owned || core.stageManager.injectionEnabled ||
 			StudioLighting::HasObjects() || StudioVideo::HasObjects() || StageInterop::OwnsPhotographyBackground();
 	}
@@ -126,6 +127,7 @@
 		g_capturePhysicsUnconfirmed |= !physicsClean;
 		ClearSecondaryPhysics();
 		ModelRendererMask::RestoreAll();
+		RosterVisibility::Restore();
 		RevokeStudio();
 		core.RevokeInjection();
 		NativeAudio::Release(GakuMotion::bgm::ReleaseReason::PolicyInactive);
@@ -172,6 +174,7 @@
 		using GakuMotion::capture::RestoreState;
 		report.physics = g_capturePhysicsUnconfirmed ? RestoreState::Unconfirmed :
 			physicsModified ? RestoreState::Confirmed : RestoreState::NotModified;
+		if (!RosterVisibility::Restore()) report.body = RestoreState::Unconfirmed;
 		if (!orphansClean) report.stage = RestoreState::Unconfirmed;
 		if (!studioClean) report.stage = RestoreState::Unconfirmed;
 		else if (studioModified && report.stage == RestoreState::NotModified) report.stage = RestoreState::Confirmed;
@@ -379,6 +382,7 @@
 			// The old Scene may already have destroyed its actors. Never Rebind or
 			// restore cached Unity instances here; orphan stages have a fresh scan.
 			ClearSecondaryPhysics(true);
+			RosterVisibility::Abandon();
 			core.AbandonScene();
 			HelperClearActorAnimatorCache();
 			NativeAudio::Release(GakuMotion::bgm::ReleaseReason::SceneLost);
