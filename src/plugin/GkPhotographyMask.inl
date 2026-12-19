@@ -59,7 +59,7 @@ namespace PhotographyMask {
         auto& actors = core.sceneActorRegistry;
         if (masks.empty() && (!core.hideUnboundPhotographyActors || core.KnownActorCount() < 2)) return;
         if (epoch != actors.Epoch() && !RestoreAll()) return;
-        if (!core.ShouldMaskPhotographyActors(StudioRuntime::Current().allowed))
+        if (!core.ShouldMaskPhotographyActors(core.performancePanel.active || StudioRuntime::Current().allowed))
         {
             RestoreAll();
             return;

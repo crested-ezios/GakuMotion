@@ -249,7 +249,10 @@
 		void CheckTrackSession()
 		{
 			if (choiceEpoch == sceneActorRegistry.Epoch() && choiceSong == loadedMotionKey) return;
-			trackChoices.clear();
+			if (choiceSong != loadedMotionKey) trackChoices.clear();
+			else std::erase_if(trackChoices, [&](const auto& pair) {
+				return !sceneActorRegistry.Resolve(pair.first, sceneActorRegistry.Epoch());
+			});
 			choiceEpoch = sceneActorRegistry.Epoch();
 			choiceSong = loadedMotionKey;
 		}
@@ -265,8 +268,7 @@
 			if (next.detached)
 			{
 				auto it = formationTracks.find(token);
-				if (it == formationTracks.end() || formationTracks.size()<2 ||
-					sceneActorRegistry.Resolve(token, formation.actorEpoch)==player.controller.targetActor) return false;
+				if (it == formationTracks.end() || formationTracks.size()<2 || index==0) return false;
 				if (it->second)
 				{
 					auto& ctrl = it->second->controller;
@@ -286,8 +288,15 @@
 				const auto old = trackChoices.find(token);
 				const bool had = old!=trackChoices.end();
 				const TrackChoice previous = had ? old->second : TrackChoice{};
-				if (!next.motion.empty() && std::none_of(motions.begin(),motions.end(),
-					[&](const auto& entry){ return entry.name==next.motion; })) return false;
+				if (index > 0 && !next.motion.empty() && next.motion == loadedMotionKey) return false;
+				if (!next.motion.empty()) {
+					const auto entry = std::find_if(motions.begin(), motions.end(),
+						[&](const auto& value){ return value.name == next.motion; });
+					if (entry == motions.end()) return false;
+					if (!entry->isGroup && std::any_of(trackChoices.begin(), trackChoices.end(),
+						[&](const auto& pair){ return pair.first != token && !pair.second.detached &&
+							pair.second.motion == next.motion; })) return false;
+				}
 				trackChoices[token]=next;
 				if (!ConfigureFormationTrackForSlot(slot,CurrentMotion(),false))
 				{
@@ -310,7 +319,18 @@
 
 			CheckTrackSession();
 			auto choice = trackChoices.find(slot.actorToken);
-			if (choice!=trackChoices.end() && choice->second.detached) return false;
+			auto release = [&]() {
+				auto it = formationTracks.find(slot.actorToken);
+				if (it != formationTracks.end()) {
+					if (it->second) {
+						it->second->Stop();
+						it->second->controller.DiscardBindings();
+					}
+					formationTracks.erase(it);
+				}
+				return false;
+			};
+			if (choice!=trackChoices.end() && choice->second.detached) return release();
 			bool alternate=false;
 			if (choice!=trackChoices.end() && !choice->second.motion.empty())
 			{
@@ -319,6 +339,11 @@
 				if (entry==motions.end()) { trackChoices.erase(choice); choice=trackChoices.end(); }
 				else { motion=&*entry; alternate=true; }
 			}
+			// Roster discovery never opts a secondary position into playback.
+			if (slot.slotIndex > 0 && choice == trackChoices.end()) return release();
+			const int targetSlot1Based = alternate && !motion->isGroup ? 1 : slot.slotIndex + 1;
+			if (targetSlot1Based > 1 && (!motion || !motion->isGroup ||
+				targetSlot1Based > motion->positionCount)) return forceReloadClip ? release() : false;
 			auto& trackPtr = formationTracks[slot.actorToken];
 			const bool newlyCreated = !trackPtr;
 			if (!trackPtr)
@@ -340,7 +365,6 @@
 			track->fnObserveAudioWithTime = nullptr;
 
 			const std::string trackDir = motion ? motion->dir : player.currentMotionDir;
-			const int targetSlot1Based = alternate ? 1 : slot.sourceSlotIndex + 1;
 			bool loadedSlotClip = false;
 			if (!trackDir.empty() &&
 				(forceReloadClip || newlyCreated || track->currentMotionDir != trackDir ||
@@ -350,11 +374,11 @@
 				{
 					loadedSlotClip = true;
 				}
-				else if (targetSlot1Based != 1)
+				else
 				{
-					loadedSlotClip = track->LoadMotionSlot(trackDir, 1);
+					if (newlyCreated || forceReloadClip) return release();
+					return false;
 				}
-				if (!loadedSlotClip && choice!=trackChoices.end()) return false;
 				track->audioSourceDuration = 0.0f;
 				track->cameraSourceDuration = 0.0f;
 				if (const auto auxPath = track->SlotAuxReplayPath(); !auxPath.empty())
@@ -687,7 +711,7 @@
 				auto& dst = nextSlots[static_cast<size_t>(i)];
 				dst.slotIndex = i;
 				dst.isOverflow = formation.isGroupSong ? (i >= formation.trackPositionCount) : false;
-				dst.sourceSlotIndex = (formation.isGroupSong && i < formation.trackPositionCount) ? i : 0;
+				dst.sourceSlotIndex = i;
 				dst.offset = ComputeDefaultSlotOffset(motion, i, savedSlot0InitialOffset, nextSlots);
 				dst.yawDegrees = ComputeDefaultSlotYaw(motion, i);
 				dst.placementDirty = false;
@@ -1004,7 +1028,7 @@
 					StageSlotState next;
 					next.slotIndex = i;
 					next.isOverflow = formation.isGroupSong ? (i >= formation.trackPositionCount) : false;
-					next.sourceSlotIndex = (formation.isGroupSong && i < formation.trackPositionCount) ? i : 0;
+					next.sourceSlotIndex = i;
 					next.offset = ComputeDefaultSlotOffset(motion, i, savedSlot0InitialOffset, formation.slots);
 					next.yawDegrees = ComputeDefaultSlotYaw(motion, i);
 					next.placementDirty = false;
@@ -1176,6 +1200,13 @@
 			auto& a = formation.slots[static_cast<size_t>(fromSlot)];
 			auto& b = formation.slots[static_cast<size_t>(toSlot)];
 
+			// Manual assignments stay at their stage positions when actors swap.
+			CheckTrackSession();
+			auto left = trackChoices.extract(a.actorToken);
+			auto right = trackChoices.extract(b.actorToken);
+			if (left && b.occupied) { left.key() = b.actorToken; trackChoices.insert(std::move(left)); }
+			if (right && a.occupied) { right.key() = a.actorToken; trackChoices.insert(std::move(right)); }
+
 			// Swap ONLY actor entity state; offset, yawDegrees, sourceSlotIndex,
 			// isOverflow, placementDirty stay bound to the slot position.
 			std::swap(a.occupied, b.occupied);
@@ -1343,7 +1374,7 @@
 		{
 			if (!HasSlot(slotIndex)) return false;
 			const int maxSource = (std::max)(1, formation.trackPositionCount);
-			if (sourceSlotIndex < 0 || sourceSlotIndex >= maxSource) return false;
+			if (sourceSlotIndex != slotIndex || sourceSlotIndex >= maxSource) return false;
 			auto& slot = formation.slots[static_cast<size_t>(slotIndex)];
 			slot.sourceSlotIndex = sourceSlotIndex;
 			const MotionEntry* motion = CurrentMotion();
@@ -1357,8 +1388,7 @@
 				// Single actor in overflow slot on group song: reload slot clip on player if needed.
 				const float savedTime = player.currentTime;
 				const PlaybackState savedState = player.state;
-				if (player.LoadMotionSlot(motion->dir, sourceSlotIndex + 1) ||
-					(sourceSlotIndex != 0 && player.LoadMotionSlot(motion->dir, 1)))
+				if (player.LoadMotionSlot(motion->dir, sourceSlotIndex + 1))
 				{
 					player.timing = ResolveSlotPerformanceTiming(motion, sourceSlotIndex + 1, player.timing);
 					player.SyncClockState(savedTime);

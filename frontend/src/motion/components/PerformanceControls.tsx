@@ -38,8 +38,6 @@ function TrackAssignments({ state, send, locked }: { state: PerformanceState; se
   const [offset, setOffset] = React.useState<Record<string, number>>({})
   const slots = formation.slots.filter(s => s.occupied)
   const song = library.find(m => m.id === key)
-  const tracks = Array.from({ length: Math.max(1, formation.trackPositionCount) }, (_, i) => t(lang, 'import.slotName', { slot: i + 1 }))
-  const items = Object.fromEntries(tracks.map((name, i) => [String(i), name]))
   const options = React.useMemo(() => Object.fromEntries([
     ['', t(lang, 'performance.follow')],
     ...library.filter(m => m.hasMotion && m.id !== key).map(m => [m.id, m.title || m.id]),
@@ -48,7 +46,8 @@ function TrackAssignments({ state, send, locked }: { state: PerformanceState; se
   const matches: Record<string, string> = {}
   if (song) {
     const parent = (path: string) => path.replaceAll('\\', '/').split('/').slice(0, -1).join('/')
-    slots.forEach((slot, i) => {
+    slots.forEach(slot => {
+      const i = slot.slotIndex
       if (!i) return
       const name = siblingTrack(song.title, i)
       if (!name) return
@@ -78,9 +77,6 @@ function TrackAssignments({ state, send, locked }: { state: PerformanceState; se
   return (
     <CollapsiblePropertySection title={t(lang, 'performance.track')} summary={String(slots.length)} bodyClassName={body}>
       <div className={row}>
-        <Button size="sm" variant="outline" disabled={disabled || tracks.length < 2} onClick={() => {
-          for (const slot of slots) void motionStore.setFormationSlotSource(slot.slotIndex, slot.slotIndex < tracks.length ? slot.slotIndex : 0)
-        }}>{t(lang, 'performance.reset')}</Button>
         <Button size="sm" variant="outline" disabled={disabled || !Object.keys(matches).length}
           onClick={() => setDraft(matches)}>{t(lang, 'performance.auto')}</Button>
         <Button size="sm" variant="outline" disabled={disabled || !song || song.positions.length < 2 ||
@@ -92,6 +88,7 @@ function TrackAssignments({ state, send, locked }: { state: PerformanceState; se
       {slots.map(slot => {
         const token = String(slot.actorToken)
         const binding = state.tracks.find(track => track.token === token)
+        const unbound = binding?.detached ?? (slot.slotIndex !== 0)
         const motion = draft[token] ?? binding?.motion ?? ''
         const delay = offset[token] ?? binding?.delay ?? 0
         const name = slot.displayName || slot.character || token
@@ -101,12 +98,7 @@ function TrackAssignments({ state, send, locked }: { state: PerformanceState; se
               onClick={() => void motionStore.selectFormationSlot(slot.slotIndex)}>
               {slot.slotIndex + 1} · {name}
             </Button>
-            {binding?.detached && <span className={hint}>{t(lang, 'performance.none')}</span>}
-            <Select items={items} value={String(slot.sourceSlotIndex)} disabled={disabled || !!motion || !!binding?.detached}
-              onValueChange={v => { if (v !== null) void motionStore.setFormationSlotSource(slot.slotIndex, Number(v)) }}>
-              <SelectTrigger aria-label={name + ' ' + t(lang, 'performance.track')} className="ml-auto h-8 w-36 text-xs"><SelectValue /></SelectTrigger>
-              <SelectContent>{tracks.map((label, i) => <SelectItem value={String(i)} key={i}>{label}</SelectItem>)}</SelectContent>
-            </Select>
+            {unbound && <span className={hint}>{t(lang, 'performance.none')}</span>}
           </div>
           <div className={row}>
             <Select items={options} value={motion} disabled={disabled}
@@ -117,10 +109,10 @@ function TrackAssignments({ state, send, locked }: { state: PerformanceState; se
             <DragFloat ariaLabel={name + ' ' + t(lang, 'performance.delay')} label={t(lang, 'performance.delay')} unit="s"
               value={delay} min={-60} max={60} disabled={disabled} step={0.01} decimals={2}
               onCommit={v => setOffset(prev => ({ ...prev, [token]: v }))} />
-            <Button size="sm" variant="outline" disabled={disabled} onClick={() => void send('bind', delay, token, motion)}>
+            <Button size="sm" variant="outline" disabled={disabled || (!motion && slot.slotIndex >= formation.trackPositionCount)} onClick={() => void send('bind', delay, token, motion)}>
               {t(lang, 'performance.bind')}
             </Button>
-            <Button size="sm" variant="ghost" disabled={disabled || !!binding?.detached || slot.slotIndex === 0}
+            <Button size="sm" variant="ghost" disabled={disabled || unbound || slot.slotIndex === 0}
               onClick={() => void send('detach', 0, token)}>{t(lang, 'performance.detach')}</Button>
           </div>
         </div>

@@ -477,7 +477,13 @@ export default function MotionApp() {
   const mainScrollRef = React.useRef<HTMLDivElement>(null)
 
   React.useEffect(() => {
-    if (pendingMotionPanel()) motionStore.setPage('motion')
+    try {
+      const last = sessionStorage.getItem('gakumotion.reload.page')
+      sessionStorage.removeItem('gakumotion.reload.page')
+      if (last === 'library' || last === 'motion' || last === 'camera' ||
+          last === 'stage' || last === 'settings' || last === 'developer') motionStore.setPage(last)
+      else if (pendingMotionPanel()) motionStore.setPage('motion')
+    } catch { /* Storage may be unavailable in WebView. */ }
     void motionStore.start()
   }, [])
 

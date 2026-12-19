@@ -28,6 +28,7 @@ describe('MotionApp shell', () => {
     render(<MotionApp />)
     expect(screen.getByTestId('mock-banner')).toBeInTheDocument()
     expect(screen.getByTestId('motion-sidebar')).toBeInTheDocument()
+    expect(screen.getByTestId('motion-sidebar').querySelector('img[alt="GakuMotion"] + button')).toBeTruthy()
     expect(screen.getByTestId('motion-status-bar')).toBeInTheDocument()
     expect(screen.getByTestId('transport-bar')).toBeInTheDocument()
     for (const label of ['曲库', '动作', '镜头', '舞台', '设置']) {

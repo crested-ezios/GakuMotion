@@ -13,7 +13,6 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
 import { t } from '../i18n'
 import type { FacialWeights, StageSlotOffset } from '../protocol'
@@ -24,7 +23,7 @@ import { ActorSlotStrip } from '../components/ActorSlotStrip'
 import { BoneSection } from '../components/BoneSection'
 import { DragFloat } from '../components/DragFloat'
 import { Vector3Field } from '../components/NumberField'
-import { CollapsiblePropertySection, PropertyRow, PropertySection } from '../components/PropertyGroup'
+import { CollapsiblePropertySection, PropertySection } from '../components/PropertyGroup'
 import { RotaryKnobCard } from '../components/RotaryKnobCard'
 import { PendingBadge } from '../components/Unsupported'
 
@@ -47,15 +46,6 @@ export function pendingMotionPanel() {
   } catch {
     return null
   }
-}
-
-function reloadInterface(panel: string) {
-  try {
-    window.sessionStorage.setItem(reloadKey, panel)
-  } catch {
-    // Some WebView hosts disable storage. Reload still works without tab restoration.
-  }
-  window.location.reload()
 }
 
 export function MotionPage() {
@@ -117,15 +107,10 @@ export function MotionPage() {
 
   return (
     <Tabs className="mx-auto max-w-5xl" data-testid="motion-page"
-      value={toolsOpen ? 'tools' : 'edit'} onValueChange={value => setPanel(String(value))}>
+      data-motion-panel={toolsOpen ? 'tools' : 'edit'} value={toolsOpen ? 'tools' : 'edit'} onValueChange={value => setPanel(String(value))}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <h1 className="text-title font-semibold tracking-tight text-foreground">{t(lang, 'motion.title')}</h1>
-          <Button type="button" variant="ghost" size="icon" className="size-8 text-muted-foreground"
-            title={t(lang, 'motion.refreshUi')} aria-label={t(lang, 'motion.refreshUi')}
-            onClick={() => reloadInterface(toolsOpen ? 'tools' : 'edit')}>
-            <RiRefreshFill className="size-4" aria-hidden="true" />
-          </Button>
         </div>
         {hasTools && (
           <TabsList>
@@ -176,41 +161,33 @@ export function MotionPage() {
         ) : (
           <>
             <div className="grid items-start gap-4 lg:grid-cols-2">
-              {/* Selected Slot Position Offset & Overflow Source Reuse */}
+              {/* Selected Slot Position Offset */}
               <PropertySection
                 title={t(lang, 'motion.offsetTitle')}
                 badge={!supports('formation.setSlotOffset') ? <PendingBadge /> : undefined}
               >
-                {formation.isGroupSong && selectedSlot.isOverflow && (
-                  <PropertyRow label={t(lang, 'motion.sourceReuse')}>
-                    <Select
-                      items={Object.fromEntries(
-                        Array.from({ length: Math.max(1, formation.trackPositionCount) }, (_, idx) => [
-                          String(idx),
-                          t(lang, 'import.slotName', { slot: idx + 1 }),
-                        ]),
-                      )}
-                      value={String(selectedSlot.sourceSlotIndex)}
-                      disabled={!supports('formation.setSlotSource')}
-                      onValueChange={(value) => void motionStore.setFormationSlotSource(selectedSlot.slotIndex, Number(value))}
-                    >
-                      <SelectTrigger className="h-8 w-[140px] text-xs" aria-label={t(lang, 'motion.sourceReuseAria')}>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {Array.from({ length: Math.max(1, formation.trackPositionCount) }, (_, idx) => (
-                          <SelectItem key={idx} value={String(idx)}>
-                            {t(lang, 'import.slotName', { slot: idx + 1 })}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </PropertyRow>
-                )}
-
                 <div className="space-y-2.5 px-3.5 py-3">
-                  <div className="text-xs text-muted-foreground">{t(lang, 'motion.worldOffset')}</div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-xs text-muted-foreground">{t(lang, 'motion.worldOffset')}</div>
 
+                    <div className="flex items-center gap-2 whitespace-nowrap">
+                      <Label className="text-xs text-muted-foreground">{t(lang, 'motion.yawLabel')}</Label>
+                      <DragFloat
+                        ariaLabel={t(lang, 'motion.yawAria')}
+                        className="w-24"
+                        inputClassName="h-8 w-full text-xs"
+                        value={activeOffset.yawDegrees}
+                        min={-360}
+                        max={360}
+                        step={1}
+                        decimals={1}
+                        unit="°"
+                        disabled={!supports('formation.setSlotOffset')}
+                        onChange={(yawDegrees) => updateOffset({ ...activeOffset, yawDegrees })}
+                        onCommit={(yawDegrees) => updateOffset({ ...activeOffset, yawDegrees })}
+                      />
+                    </div>
+                  </div>
                   <Vector3Field
                     labelPrefix={t(lang, 'motion.initialPosPrefix')}
                     value={{ x: activeOffset.x, y: activeOffset.y, z: activeOffset.z }}
@@ -221,24 +198,6 @@ export function MotionPage() {
                     onChange={(pos) => updateOffset({ ...activeOffset, ...pos })}
                     onCommit={(pos) => updateOffset({ ...activeOffset, ...pos })}
                   />
-
-                  <div className="space-y-1 pt-0.5">
-                    <Label className="text-xs text-muted-foreground">{t(lang, 'motion.yawLabel')}</Label>
-                    <DragFloat
-                      ariaLabel={t(lang, 'motion.yawAria')}
-                      className="w-full"
-                      inputClassName="h-8 w-full text-xs"
-                      value={activeOffset.yawDegrees}
-                      min={-360}
-                      max={360}
-                      step={1}
-                      decimals={1}
-                      unit="°"
-                      disabled={!supports('formation.setSlotOffset')}
-                      onChange={(yawDegrees) => updateOffset({ ...activeOffset, yawDegrees })}
-                      onCommit={(yawDegrees) => updateOffset({ ...activeOffset, yawDegrees })}
-                    />
-                  </div>
 
                   <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                     <Button

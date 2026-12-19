@@ -173,7 +173,14 @@ namespace EnsembleRuntimeTest
             core.AbandonScene();
             std::error_code ignored; std::filesystem::remove_all(root, ignored);
         }
-        bool SelectGroup(bool autoPlay = false) { return core.SelectMotionByIndex(0, autoPlay, !autoPlay); }
+        bool SelectGroup(bool autoPlay = false, int positions = 4) {
+            if (!core.SelectMotionByIndex(0, autoPlay, !autoPlay)) return false;
+            Check(core.formationTracks.size()==1 && core.TrackForSlot(0), "group starts with primary only");
+            for (const auto& slot : core.formation.slots)
+                if (slot.occupied && slot.slotIndex &&
+                    core.BindPanelTrack(slot.actorToken,{}) != (slot.slotIndex < positions)) return false;
+            return true;
+        }
         void Frame(uint64_t frame, float elapsed, const std::array<size_t, 4>& order = {3, 2, 0, 1})
         {
             for (size_t call = 0; call < order.size(); ++call)
@@ -339,7 +346,7 @@ static void TestEnsembleRuntime(const std::string& repoRoot)
         // Slot 2 has 240 frames @ 60fps = 4.0s clip; with speed=0.5, offset=2.0 -> 10.0s timeline duration!
         // Slot 1 has explicit slot-level override (speed=2.0 motion, 0.5 facial) while top-level audio/camera stay global.
         // Slot 3 omits slot track_timing and falls back to top-level motion/facial (1.0, 0.0).
-        // Remove slot 4's clip file so setting sourceSlotIndex=0/3 exercises no-reload / fallback clip timing!
+        // Missing slot 4 must stay unbound.
         {
             std::ofstream info(groupDir / "info.json", std::ios::binary | std::ios::trunc);
             info << R"({
@@ -364,7 +371,7 @@ static void TestEnsembleRuntime(const std::string& repoRoot)
         std::error_code ignoredEc;
         std::filesystem::remove(groupDir / "positions/slot_4/motion.gkclip", ignoredEc);
         core.RefreshMotionLibrary();
-        Check(fixture.SelectGroup(false) && core.formation.active, "group song with per-slot timing loads");
+        Check(fixture.SelectGroup(false,3) && core.formation.active, "group song with per-slot timing loads");
 
         // Slot 1 AdoptLoadedMotionSlot + LoadMotionByIndex both resolve slot 1 timing while preserving global camera/audio
         Check(EnsembleNear(core.player.timing.motion.speed, 2.0f) &&
@@ -399,17 +406,11 @@ static void TestEnsembleRuntime(const std::string& repoRoot)
             "slot 1 track uses slot 2 timing");
         Check(t2 && EnsembleNear(t2->timing.motion.speed, 1.0f) && EnsembleNear(t2->timing.facial.speed, 1.0f),
             "slot 2 track falls back to track-global timing");
-        Check(t3 && EnsembleNear(t3->timing.motion.speed, 0.25f) && EnsembleNear(t3->timing.motion.offsetSeconds, 1.0f),
-            "slot 3 track resolves slot 4 timing even when clip falls back to slot 1");
+        Check(!t3, "missing fourth clip cannot inherit the primary");
         Check(EnsembleNear(core.player.TimelineDuration(), 10.0f),
             "UpdateFormationDuration reflects mixed per-slot timing (4s / 0.5 + 2s = 10s)");
 
-        // SetSlotSource on slot 3 from sourceSlotIndex=3 (slot 4 fallback->clip 1) to sourceSlotIndex=0 (slot 1->clip 1):
-        // Clip path/slot=1 doesn't reload, yet timing MUST update from 0.25x to 2.0x!
-        Check(core.SetSlotSource(3, 0), "SetSlotSource onto same underlying fallback clip succeeds");
-        Check(EnsembleNear(core.TrackForSlot(3)->timing.motion.speed, 2.0f) &&
-            EnsembleNear(core.TrackForSlot(3)->timing.facial.speed, 0.5f),
-            "SetSlotSource updates track timing even when clip does not reload");
+        Check(!core.SetSlotSource(3,0) && !core.TrackForSlot(3), "explicit reuse of master rejected");
 
         // SwapSlots swaps actor ownership across positions; slot 0 stays on slot 1 timing and slot 1 stays on slot 2 timing
         auto* actor0 = &fixture.actors[0];
@@ -475,6 +476,7 @@ static void TestEnsembleRuntime(const std::string& repoRoot)
         }();
         Check(groupIdx >= 0 && soloIdx >= 0, "found group-5 and solo-1 fixtures");
         Check(core.SelectMotionByIndex(groupIdx, false, true) && core.formation.active, "4-actor formation active");
+        Check(core.BindPanelTrack(token3,{}),"explicit fourth slot");
         for (int i = 0; i < 4; ++i)
             core.OnLateUpdate(&actors5[static_cast<size_t>(i)], &actors5[static_cast<size_t>(i)].animator, nullptr, 0.0f, i == 0, 0.0f, 1);
         auto* origTrack3 = core.TrackForSlot(3);
@@ -508,6 +510,7 @@ static void TestEnsembleRuntime(const std::string& repoRoot)
         for (int i = 0; i < 5; ++i)
             core.OnLateUpdate(&actors5[static_cast<size_t>(i)], &actors5[static_cast<size_t>(i)].animator, nullptr, 0.0f, i == 0, 0.0f, 3);
         Check(core.SelectMotionByIndex(groupIdx, false, false), "switch back to group track");
+        Check(core.BindPanelTrack(token3,{}),"rebind fourth slot after song change");
         for (int i = 0; i < 5; ++i)
             core.OnLateUpdate(&actors5[static_cast<size_t>(i)], &actors5[static_cast<size_t>(i)].animator, nullptr, 0.0f, i == 0, 0.0f, 4);
         Check(EnsembleNear(Position(&actors5[3].hips), {-2.269f, 1.0f, 1.231f}),

@@ -272,7 +272,13 @@ namespace EnsemblePhysicsRuntimeFixture {
         core.player.state = PlaybackState::Paused;
         for (size_t i = 0; i < actors.size(); ++i) {
             const auto& slot = core.formation.slots[i];
-            core.ConfigureFormationTrackForSlot(slot, nullptr, false);
+            // Synthetic physics tracks explicitly opt in; no motion files are loaded.
+            core.CheckTrackSession();
+            core.trackChoices[slot.actorToken] = {};
+            MotionEntry group{};
+            group.isGroup = true;
+            group.positionCount = static_cast<int>(actors.size());
+            core.ConfigureFormationTrackForSlot(slot, &group, false);
             auto& binding = core.TrackForSlot(static_cast<int>(i))->controller.bindings[&actors[i]];
             binding.actor = &actors[i];
             binding.cachedAnimator = &animators[i];
@@ -458,7 +464,13 @@ namespace EnsemblePhysicsRuntimeFixture {
         core.player.currentTime = 12.5f;
         for (size_t i = 0; i < actors.size(); ++i) {
             const auto& slot = core.formation.slots[i];
-            core.ConfigureFormationTrackForSlot(slot, nullptr, false);
+            // Synthetic physics tracks explicitly opt in; no motion files are loaded.
+            core.CheckTrackSession();
+            core.trackChoices[slot.actorToken] = {};
+            MotionEntry group{};
+            group.isGroup = true;
+            group.positionCount = static_cast<int>(actors.size());
+            core.ConfigureFormationTrackForSlot(slot, &group, false);
             auto& binding = core.TrackForSlot(static_cast<int>(i))->controller.bindings[&actors[i]];
             binding.actor = &actors[i];
             binding.cachedAnimator = &animators[i];

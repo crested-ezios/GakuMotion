@@ -936,7 +936,10 @@ static void TestAutoToolsAdapter()
 		      loadRes.BoolPath("formationActive", false) &&
 		      core.player.state == PlaybackState::Preview,
 		      "motion.load switches ensemble track under formation.active=true in Preview mode");
-		Check(core.formationTracks.size() == 3, "all 3 formation tracks created after motion.load");
+		Check(core.formationTracks.size()==1 && core.TrackForSlot(0), "motion.load only drives primary");
+		Check(core.BindPanelTrack(core.formation.slots[1].actorToken,{}) &&
+		      core.BindPanelTrack(core.formation.slots[2].actorToken,{}) && core.formationTracks.size()==3,
+		      "explicit assignment enables remaining diagnostic tracks");
 
 		// 4. motion.formation status / select_slot / swap_slots
 		const auto fmStatus = reg.CallWithSizeRetry("motion.formation");

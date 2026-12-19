@@ -114,7 +114,7 @@ namespace GakuMotion
 			if (formation.actorEpoch != sceneActorRegistry.Epoch()) return false;
 			const auto track = formationTracks.find(token);
 			return track != formationTracks.end() && track->second &&
-				(track->second->clip.total_frames || player.clip.total_frames) &&
+				track->second->clip.total_frames &&
 				std::any_of(formation.slots.begin(), formation.slots.end(),
 					[token](const auto& slot) { return slot.occupied && slot.actorToken == token; });
 		}

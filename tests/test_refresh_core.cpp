@@ -3138,6 +3138,10 @@ static void TestGroupSongLibrary()
 		c.player.currentTime=0.1f;
 		c.player.state=PlaybackState::Paused;
 		const auto token=c.sceneActorRegistry.Find(&b)->token;
+		c.RebuildFormationForTrack(&c.motions[grpIdx]);
+		Check(c.formationTracks.size()==1 && c.PlayerForActor(&a) && !c.PlayerForActor(&b),
+			"only slot one is bound by default even for group tracks");
+		Check(!c.SetSlotSource(1,0), "cannot reuse primary for secondary");
 		Check(c.formation.active && c.BindPanelTrack(token,{"solo_song",0.25f,false}),
 			"panel attaches a different library motion");
 		auto* secondary=c.PlayerForActor(&b);
@@ -3147,13 +3151,19 @@ static void TestGroupSongLibrary()
 		Check(!c.BindPanelTrack(token,{"missing",0,false}) && c.PlayerForActor(&b)==secondary,
 			"unknown motion does not replace the current track");
 		const auto primary=c.sceneActorRegistry.Find(&a)->token;
+		Check(!c.BindPanelTrack(primary,{"solo_song",0,false}),"a solo motion cannot be repeated across actors");
 		Check(c.BindPanelTrack(primary,{}), "restore master slot");
 		Check(!c.BindPanelTrack(primary,{"",0,true}), "cannot release the clock owner");
 		Check(c.BindPanelTrack(token,{"",0,true}) && !c.PlayerForActor(&b), "detach secondary actor");
 		Check(c.BindPanelTrack(token,{"",-0.1f,false}) && c.PlayerForActor(&b) &&
 			Near(c.player.currentTime,0.1f) && c.player.state==PlaybackState::Paused,
 			"rejoin without changing master transport");
+		Check(c.PlayerForActor(&b)->currentMotionSlot==2,"manual group binding loads position two");
 		c.loadedMotionKey="solo_song";
+		c.currentMotionIndex=soloIdx;
+		c.RebuildFormationForTrack(&c.motions[soloIdx]);
+		Check(!c.PlayerForActor(&b) && !c.BindPanelTrack(token,{}) && !c.PlayerForActor(&b),
+			"switching to solo clears secondary and never duplicates master");
 		c.CheckTrackSession();
 		Check(c.trackChoices.empty(), "song change clears panel assignments");
 	}

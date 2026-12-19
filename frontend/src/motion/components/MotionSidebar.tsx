@@ -1,5 +1,6 @@
 import {
   RiCameraFill,
+  RiRefreshFill,
   RiFlaskFill,
   RiMusic2Fill,
   RiPlayList2Fill,
@@ -79,9 +80,23 @@ export function MotionSidebar() {
         <img
           src={isLightTheme ? wordmarkLight : wordmarkDark}
           alt="GakuMotion"
-          className="h-11 w-auto select-none object-contain"
+          className="h-11 min-w-0 max-w-[132px] select-none object-contain"
           draggable={false}
         />
+        <Button variant="ghost" size="icon" className="ml-auto size-8 shrink-0 text-muted-foreground"
+          title={t(lang, 'motion.refreshUi')} aria-label={t(lang, 'motion.refreshUi')}
+          onClick={() => {
+            try {
+              sessionStorage.setItem('gakumotion.reload.page', activePage)
+              if (activePage === 'motion') {
+                const tab = document.querySelector('[data-motion-panel]')?.getAttribute('data-motion-panel')
+                sessionStorage.setItem('gakumotion.reload.motionPanel', tab ?? 'edit')
+              }
+            } catch { /* Refresh is still available without storage. */ }
+            window.location.reload()
+          }}>
+          <RiRefreshFill className="size-4" aria-hidden="true" />
+        </Button>
       </div>
 
       {/* Music & Stage workspace */}
