@@ -159,11 +159,20 @@ namespace PhotographyEnsembleProbe
         sample.rootPose = ReadPose(root);
         return policy::Finite(sample.rootPose);
     }
+    // dev builds without the optional Live admission module cannot grant Live access.
+    template<class Role> inline auto IsLive(Role role, int) -> decltype(role == Role::Live)
+    { return role == Role::Live; }
+    template<class Role> inline bool IsLive(Role, long) { return false; }
+    inline bool LiveRoster()
+    {
+        return policy::AdmittedLiveRoster(GakuMotion::Core::Instance().InjectionAllowed(), g_sceneOwner.Valid(),
+            IsLive(g_sceneOwner.role, 0), g_sceneOwner.sceneHandle, g_sceneOwner.presenterIdentity);
+    }
     inline bool Eligible()
     {
         return requested.load(std::memory_order_acquire) && ProtectionOnUnityThread() && g_activeSceneVerified &&
-            g_sceneOwner.Valid() && g_sceneOwner.role == GakuMotion::injection::OwnerRole::Photography &&
-            g_verifiedOwnerSceneName == "Photography";
+            (LiveRoster() || (g_sceneOwner.Valid() && g_sceneOwner.role == GakuMotion::injection::OwnerRole::Photography &&
+            g_verifiedOwnerSceneName == "Photography"));
     }
     inline bool Capture(uint64_t number)
     {
@@ -283,7 +292,21 @@ namespace PhotographyEnsembleProbe
             readyForInjection.store(false); active = true; activeGeneration = generation;
         }
         if (!number) return;
-        if (frame.number != number)
+        if (LiveRoster())
+        {
+            if (frame.owner != g_sceneOwner.presenterIdentity || frame.scene != g_sceneOwner.sceneHandle)
+            {
+                extraActors.Reset();
+                extraRosterEpoch = 0;
+            }
+            frame = {};
+            frame.number = number;
+            frame.owner = g_sceneOwner.presenterIdentity;
+            frame.scene = g_sceneOwner.sceneHandle;
+            frame.available = Resolve();
+            readyForInjection.store(false);
+        }
+        else if (frame.number != number)
         {
             Publish();
             Capture(number);
@@ -318,6 +341,17 @@ namespace PhotographyEnsembleProbe
     }
     inline bool ReadyForInjection()
     {
+        if (LiveRoster())
+        {
+            unsigned stable = 0;
+            for (const auto& entry : GakuMotion::Core::Instance().sceneActorRegistry.Entries())
+            {
+                policy::ExtraActorSample current;
+                if (SampleExtraActor(entry.actor,frame.number,current) && extraActors.Eligible(current) && ++stable >= 2)
+                    return true;
+            }
+            return false;
+        }
         return Eligible() && readyForInjection.load(std::memory_order_acquire) && frame.available &&
             g_faceUnityFrame && frame.number == static_cast<uint64_t>(g_faceUnityFrame());
     }

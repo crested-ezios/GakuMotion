@@ -32,6 +32,10 @@ namespace GakuMotion::photography_ensemble_probe
     // Extra actors do not have an official PhotographyActor wrapper. Their
     // callback identity is evidence only within the same verified scene and
     // roster epoch; a changed rig, owner, or reused address starts over.
+    inline bool AdmittedLiveRoster(bool allowed, bool valid, bool live, int scene, uintptr_t owner)
+    {
+        return allowed && valid && live && scene != 0 && owner != 0;
+    }
     struct ExtraActorSample
     {
         uintptr_t actor{}, root{}, hips{}, rootParent{}, hipsParent{}, owner{};
