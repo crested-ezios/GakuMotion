@@ -94,17 +94,20 @@ For detailed feature descriptions and advanced settings, see the [Usage Guide](d
 
 An optional `chara-adapter` v1 service can provide character identity, display name, and facial fit tables for the actually loaded face. GakuMotion also remains compatible with existing `rinha.facial-fit` v1 providers. Eye and brow fitting evaluates the entire curve to determine actually used keys, so zero-weight unverified curves will not block verified ones. Other plugins can read the currently selected character's identity and face snapshot via `gakumotion.actor/v1` ([GakuMotionActor.h](include/GakuMotionActor.h)), or orchestrate performances and collect diagnostics via `gakumotion.control/v1` and `GakuAutoTools` (see [Control API v1](docs/CONTROL_API_V1.md) and [MCP Tools Manual](docs/MCP_TOOLS.md)).
 
-## Troubleshooting and FAQ
+## FAQ
 
 GakuMotion is still under active development. See [Known Issues](docs/KNOWN_ISSUES.en.md) for documented limitations.
 
-1. **Pressing Ctrl+M does not open the panel**:
+1. **Where can I get VMD motion assets?**
+   - GakuMotion does not provide or distribute MMD motion assets. You can find publicly shared motions from MMD creators on platforms such as Bilibili, Niconico, and BowlRoll.
+   - Before downloading or using a motion, read the creator's distribution terms and pay attention to rules on modification, redistribution, commercial use, and credits.
+   - GakuMotion lets you manually enter author information for each track to keep track of motion sources. Because the VMD format does not contain standardized author or license metadata, you need to fill in those details yourself.
+   - When publishing works, credit the relevant contributors according to each asset's distribution terms.
+2. **Pressing Ctrl+M does not open the panel**:
    - GakuMotion is only enabled on Idol Photography and designated Dressing Room screens. The home screen, regular Lives, Producing mode, and unsupported pages block takeover by default and ignore the hotkey.
    - Check `GakuLoader/Logs/gakuloader.log` to verify that `GakuMotion.dll` loaded successfully.
-2. **The in-game shutter button stops responding during takeover**:
+3. **The in-game shutter button stops responding during takeover**:
    - While GakuMotion overrides character bones, the mod automatically blocks the game's manual shutter entry to prevent camera and pose conflicts. Stop playback (**F10**) or release takeover to restore it. See [Scene Access and Shutter Guard](docs/USAGE.en.md#1-opening-the-control-panel).
-3. **Camera control does not work in VR mode**:
-   - When used alongside [GakuVRify](https://github.com/crested-ezios/gakumas-VRify), Motion camera choreography still has known compatibility issues and cannot be assumed to yield automatically. If a camera conflict occurs, switch to **Game** mode first to release Motion camera control, and mention your VR setup in any bug report. See VR limitations in the [Usage Guide](docs/USAGE.en.md).
 4. **No audio when playback speed is not 1.0x**:
    - When `GakuAudio` (`gakuaudio.core/v1`) is loaded by the host, variable-speed audio playback is supported across `0.05x–4.0x` effective speed. When falling back to the legacy Windows MCI backend, audio cannot be time-stretched and mutes whenever the effective speed (`global playback speed × music file speed`) is not `1.0`, resuming from the current position once restored to `1.0`. For example, under MCI mode, 0.5x global speed with 2.0x music file speed still plays audio; simply resetting global speed to 1.0 may not restore audio on its own. See [Playback Timing](docs/PLAYBACK_TIMING.md).
 5. **More troubleshooting**:
