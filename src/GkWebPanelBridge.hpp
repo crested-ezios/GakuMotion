@@ -355,6 +355,7 @@ namespace GakuMotion::webpanel
 
 		StageFormation lastFormationState_;
 		bool lastFormationHasLoadedMotion_{false};
+		bool lastHideUnbound_{true};
 
 		CameraController::Snapshot lastCameraSnapshot_;
 		std::string lastCameraNotice_;

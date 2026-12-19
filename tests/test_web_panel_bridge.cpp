@@ -2024,6 +2024,16 @@ static void TestM4PortraitsAndFormation()
 		if (ev.Find("name") && ev.Find("name")->stringValue == "formation.changed") sawFormationEvent = true;
 	}
 	Check(sawFormationEvent, "formation.changed emitted on tick");
+	f.events.clear();
+	Check(f.ErrorCode(f.Req("formation.hideUnbound", R"({"value":1})")) == "invalid_params",
+		"visibility requires a boolean");
+	Check(f.Ok(f.Req("formation.hideUnbound", R"({"value":false})")) && !f.core.hideUnboundPhotographyActors,
+		"visibility preference updates without editing slots");
+	f.bridge->OnUiTick();
+	Check(std::any_of(f.events.begin(), f.events.end(), [](const auto& event) {
+		return event.find("formation.changed") != std::string::npos &&
+			event.find("\"hideUnboundPhotographyActors\":false") != std::string::npos;
+	}), "visibility-only change reaches other panels");
 	Check(!f.Ok(f.Req("formation.swapSlots", "{\"fromSlotIndex\":0,\"toSlotIndex\":99}")),
 		"formation.swapSlots rejects out-of-range index");
 }
