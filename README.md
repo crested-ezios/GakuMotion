@@ -94,17 +94,20 @@ GakuMotion 目前处于 Developer Preview 阶段。
 
 可选的 `chara-adapter` v1 服务可为实际载入的脸部提供角色身份、显示名与表情拟合表。GakuMotion 也兼容现有的 `rinha.facial-fit` v1。眼眉拟合依据整段曲线判断实际使用的键，零权重的未验收曲线不会阻止已验收曲线。其他插件可通过 `gakumotion.actor/v1` 读取当前选中角色的身份与脸部快照（[GakuMotionActor.h](include/GakuMotionActor.h)），或通过 `gakumotion.control/v1` 与 `GakuAutoTools` 自动化接口编排演出与采集诊断（详见 [Control API v1](docs/CONTROL_API_V1.md) 与 [MCP 工具手册](docs/MCP_TOOLS.md)）。需要多人名单的插件可读取只读的 `gakumotion.actor-roster/v1`（[GakuMotionActorRoster.h](include/GakuMotionActorRoster.h)、[说明](docs/ACTOR_ROSTER_API_V1.md)）。
 
-## 常见问题与排查
+## 常见问题
 
 GakuMotion 当前仍在积极开发中。已知问题目录请参考 [已知问题](docs/KNOWN_ISSUES.md)。
 
-1. **按 Ctrl+M 无法打开面板**：
+1. **如何获取 VMD 动作资源？**
+   - GakuMotion 本身不提供或分发 MMD 动作资源。你可以通过 Bilibili、Niconico、BowlRoll 等平台寻找 MMD 创作者公开配布的动作。
+   - 下载和使用动作前，请阅读原作者的配布说明，留意改编、转载、商业使用及借物表等相关要求。
+   - GakuMotion 支持为曲目手动填写作者信息，方便管理动作来源。由于 VMD 格式本身不包含标准化的作者及授权信息，相关信息需要由用户自行填写。
+   - 发布演出作品时，请按照所使用资源的配布规则注明相关贡献者。
+2. **按 Ctrl+M 无法打开面板**：
    - GakuMotion 仅在偶像摄影及指定更衣室页面开放。游戏主界面、Live 演出、养成培育和未适配页面默认不开放接管，按键不会响应。
    - 检查 `GakuLoader/Logs/gakuloader.log`，确认 `GakuMotion.dll` 是否已成功被加载。
-2. **接管期间官方拍照按钮无法点击**：
+3. **接管期间官方拍照按钮无法点击**：
    - 在 GakuMotion 接管角色骨骼期间，为了避免相机和姿态产生冲突，模组会自动屏蔽游戏官方的手动拍照入口。停止播放（按 **F10**）或收起接管后即可恢复。详情见 [页面准入与拍照边界](docs/USAGE.md#打开面板)。
-3. **VR 模式下镜头控制不生效**：
-   - 与 [GakuVRify](https://github.com/crested-ezios/gakumas-VRify) 同时使用时，Motion 运镜仍有已知兼容问题，不能假定镜头会自动让位。遇到镜头冲突时，先选择“游戏”释放 Motion 镜头接管，并在反馈中注明 VR 状态。VR 限制见 [使用指南](docs/USAGE.md)。
 4. **播放倍速不为 1.0 时没有声音**：
    - 若宿主已加载 `GakuAudio`（`gakuaudio.core/v1`），支持有效速度 `0.05x–4.0x` 变速播放；若回退至旧版 Windows MCI 后端，当前无法拉伸音频，音乐的有效速度（`全局播放倍速 × 音乐文件速度`）不为 `1.0` 时静音，恢复为 `1.0` 后从当前位置起播。例如 MCI 模式下全局 0.5 倍、音乐文件 2 倍时仍可有声播放；只把全局倍速调回 1.0 不一定能恢复音乐。详见 [播放时序](docs/PLAYBACK_TIMING.md)。
 5. **更多排错指南**：
