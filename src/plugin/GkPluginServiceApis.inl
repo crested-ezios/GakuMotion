@@ -910,7 +910,7 @@ void MotionTick(void*, float)
 			phase = "refresh-context";
 			auto& core = GakuMotion::Core::Instance();
 			std::lock_guard<std::recursive_mutex> lock(core.stateMutex);
-			core.restorePhotographyMasks = PhotographyMask::RestoreAll;
+			core.restorePhotographyMasks = RestoreVisualWriters;
 			StageInterop::SyncCameraHandoff(core);
 			const bool requested = StageInterop::OwnsPhotographyBackground();
 			const bool ownershipChanged = requested != core.stageManager.ExternalBackgroundOwned();
@@ -922,7 +922,7 @@ void MotionTick(void*, float)
 			TickPhotographyEnsemble(core, g_faceUnityFrame ? g_faceUnityFrame() : -1);
 			phase = "refresh-actors";
 			RefreshSceneActors(core);
-			PhotographyMask::Update(core);
+			PhotographyMask::Update(core, RosterVisibility::masks);
 			phase = "reconcile-physics";
 			g_releaseGraph=ActorGraphRuntime::Release;
 			GakuMotion::nativeGraphInput=ActorGraphRuntime::Published;

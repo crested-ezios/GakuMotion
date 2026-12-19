@@ -10,6 +10,15 @@ namespace LiveTimelineProps
     inline bool RestoreAll() { return true; }
 }
 #endif
+	// Release every writer even when one needs another Unity frame.
+	bool RestoreVisualWriters()
+	{
+		const bool photo = PhotographyMask::RestoreAll();
+		const bool roster = RosterVisibility::Restore();
+		const bool props = LiveTimelineProps::RestoreAll();
+		return photo && roster && props;
+	}
+
 	bool RevokeStudio()
 	{
 		auto& core = GakuMotion::Core::Instance();
@@ -24,7 +33,7 @@ namespace LiveTimelineProps
 		FixedActorLighting::Tick(core);
 		if (FixedActorLighting::volumeObject.handle) core.customWasActivated = true;
 		const bool hadObjects = StudioLighting::HasObjects() || StudioVideo::HasObjects();
-		LiveTimelineProps::Tick(core);
+		if (!GakuMotion::VisualHandoff::Requested()) LiveTimelineProps::Tick(core);
 		const auto context = StudioRuntime::Current();
 		StudioLighting::Tick(core.studioSettings.lighting, context, core.studioLightingNotice);
 		StudioVideo::Tick(core.studioSettings.video, context, core.studioVideoNotice);
@@ -116,7 +125,7 @@ namespace LiveTimelineProps
 		if (LiveTimelineProps::HasSaved()) return true;
 		auto& core = GakuMotion::Core::Instance();
 		std::lock_guard<std::recursive_mutex> lock(core.stateMutex);
-		return !RosterVisibility::masks.empty() ||
+		return !PhotographyMask::masks.empty() || !RosterVisibility::masks.empty() ||
 			core.player.state != GakuMotion::PlaybackState::Stopped ||
 			core.camera.owned || core.stageManager.injectionEnabled ||
 			StudioLighting::HasObjects() || FixedActorLighting::volumeObject.handle || StudioVideo::HasObjects() || StageInterop::OwnsPhotographyBackground();
@@ -244,10 +253,10 @@ namespace LiveTimelineProps
 			return false;
 		}
 		const bool stageDisabled = core.stageManager.SetInjectionEnabled(false);
+		const bool writersClean = RestoreVisualWriters();
 		const bool orphanStagesClean = StageLoader::EnsureNoOrphanedStages();
-		const bool masksClean = PhotographyMask::RestoreAll();
-		const bool studioClean = RevokeStudio() && masksClean;
-		if (!stageDisabled || !orphanStagesClean || !studioClean)
+		const bool studioClean = RevokeStudio();
+		if (!writersClean || !stageDisabled || !orphanStagesClean || !studioClean)
 			core.captureRestoreReport.stage = GakuMotion::capture::RestoreState::Unconfirmed;
 		ApplyCaptureFailureInjection(core.captureRestoreReport);
 		const bool clean = core.captureRestoreReport.AllConfirmed();
@@ -403,6 +412,7 @@ namespace LiveTimelineProps
 			// restore cached Unity instances here; orphan stages have a fresh scan.
 			LiveTimelineProps::Abandon();
 			ClearSecondaryPhysics(true);
+			PhotographyMask::Abandon();
 			RosterVisibility::Abandon();
 			core.AbandonScene();
 			HelperClearActorAnimatorCache();

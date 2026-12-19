@@ -112,7 +112,9 @@ namespace
 #include "GkSceneOwnerRuntime.hpp"
 #include "GkPhotographyEnsembleProbeRuntime.inl"
 #include "GkStudioRuntime.hpp"
+#include "GkModelRendererMask.hpp"
 #include "plugin/GkPhotographyMask.inl"
+#include "plugin/GkRosterVisibility.inl"
 #include "GkFixedActorLighting.hpp"
 #include "plugin/GkPluginStageInterop.inl"
 #include "GkStageLoadOverride.hpp"
@@ -124,8 +126,6 @@ namespace
 #ifdef GKMOTION_ENABLE_SLEEVE_VOLUME_TRIAL
 	namespace SleeveVolumeTrial { inline bool ReleaseAll(); }
 #endif
-#include "GkModelRendererMask.hpp"
-#include "plugin/GkRosterVisibility.inl"
 #include "plugin/GkPluginProtectedContext.inl"
 #include "plugin/GkPluginHostAndPortraits.inl"
 #ifdef GKMOTION_ENABLE_WRIST_MESH_PROBE

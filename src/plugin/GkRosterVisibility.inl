@@ -36,7 +36,7 @@ namespace RosterVisibility
     }
     inline void Tick(GakuMotion::Core& core)
     {
-        if (!ProtectionOnUnityThread() || !core.InjectionAllowed() || !g_sceneOwner.Valid()) return;
+        if (GakuMotion::VisualHandoff::Requested() || !ProtectionOnUnityThread() || !core.InjectionAllowed() || !g_sceneOwner.Valid()) return;
         auto& registry=core.sceneActorRegistry;
         if (epoch!=registry.Epoch() && !Restore()) return;
         epoch=registry.Epoch();
@@ -49,6 +49,8 @@ namespace RosterVisibility
         if (key==held) return;
         held=key;
         if (!key) return;
+        // A manual snapshot must never record the temporary photography mask.
+        if (!PhotographyMask::RestoreAll()) return;
         if (key=='0') { Restore(); return; }
         const size_t index=key-'1';
         if (index>=registry.Entries().size()) return;
