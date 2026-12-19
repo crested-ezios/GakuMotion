@@ -85,6 +85,9 @@ describe('TransportBar', () => {
     await userEvent.setup().click(screen.getByRole('button', { name: '预览第一帧' }))
     await waitFor(() => expect(motionStore.getState().player).toMatchObject({ state: 'paused', time: 0 }))
     expect(spy.mock.calls).toEqual([['player.seekFrame', { frame: 0 }]])
+    await userEvent.setup().click(screen.getByRole('button', { name: '卸载动作' }))
+    await waitFor(() => expect(motionStore.getState().player.state).toBe('stopped'))
+    expect(spy.mock.calls.at(-1)?.[0]).toBe('player.stop')
     expect(motionStore.getState().loaded.motionKey).toBe('hikari-no-saki')
   })
 

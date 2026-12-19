@@ -2310,26 +2310,12 @@ namespace GakuMotion::autotools
 				const auto& s = slots[i];
 				if (i) slotsJson += ",";
 				const bool occupied = (s.occupied != 0);
-				const bool hasTrack = occupied && motionLoaded;
-				const bool bound = hasTrack && (s.actorToken != 0 || s.actorInstanceId != 0);
-				const bool built = hasTrack || bound;
-				std::string sourceMode = "empty";
-				if (occupied)
-				{
-					if (hasTrack)
-					{
-						const int posCount = (std::max)(1, fm.trackPositionCount);
-						if (s.sourceSlotIndex < posCount)
-							sourceMode = "slot_" + std::to_string(s.sourceSlotIndex + 1);
-						else
-							sourceMode = "fallback_slot_" + std::to_string(posCount);
-					}
-					else
-					{
-						sourceMode = "unloaded";
-					}
-				}
-				slotsJson += "{\"index\":" + JNum(s.slotIndex) +
+				const bool hasTrack = occupied && s.reserved!=0;
+                const bool bound = hasTrack && s.actorToken!=0;
+                const bool built = hasTrack;
+                const std::string sourceMode = !occupied ? "empty" : hasTrack ?
+                    "slot_"+std::to_string(s.reserved) : motionLoaded ? "unbound" : "unloaded";
+                slotsJson += "{\"index\":" + JNum(s.slotIndex) +
 					",\"slotIndex\":" + JNum(s.slotIndex) +
 					",\"occupied\":" + JBool(occupied) +
 					",\"actorToken\":" + JUInt(s.actorToken) +

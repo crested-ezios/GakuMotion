@@ -3165,10 +3165,17 @@ static void TestGroupSongLibrary()
 		c.RebuildFormationForTrack(&c.motions[grpIdx]);
 		Check(c.formationTracks.size()==1 && c.PlayerForActor(&a) && !c.PlayerForActor(&b),
 			"only slot one is bound by default even for group tracks");
-		Check(!c.SetSlotSource(1,0), "cannot reuse primary for secondary");
+		auto cameraFrame = [&](void* actor, bool first, uint64_t frame) {
+            c.OnLateUpdate(actor,nullptr,nullptr,0.f,first,0.f,frame);
+            return c.formationCameraTicked;
+        };
+        Check(cameraFrame(&a,true,41),"solo camera does not wait for an unbound second actor");
+        Check(!c.SetSlotSource(1,0), "cannot reuse primary for secondary");
 		Check(c.formation.active && c.BindPanelTrack(token,{"solo_song",0.25f,false}),
 			"panel attaches a different library motion");
-		auto* secondary=c.PlayerForActor(&b);
+		Check(!cameraFrame(&a,true,42) && cameraFrame(&b,false,42),
+            "camera waits for both explicitly bound actors");
+        auto* secondary=c.PlayerForActor(&b);
 		Check(secondary && secondary->currentMotionDir==scan.motions[soloIdx].dir &&
 			Near(secondary->timing.motion.offsetSeconds,0.25f) &&
 			Near(secondary->timing.facial.offsetSeconds,0.25f), "per-actor body and facial delay");
@@ -3179,7 +3186,8 @@ static void TestGroupSongLibrary()
 		Check(c.BindPanelTrack(primary,{}), "restore master slot");
 		Check(!c.BindPanelTrack(primary,{"",0,true}), "cannot release the clock owner");
 		Check(c.BindPanelTrack(token,{"",0,true}) && !c.PlayerForActor(&b), "detach secondary actor");
-		Check(c.BindPanelTrack(token,{"",-0.1f,false}) && c.PlayerForActor(&b) &&
+		Check(cameraFrame(&a,true,43),"camera resumes immediately after secondary detach");
+        Check(c.BindPanelTrack(token,{"",-0.1f,false}) && c.PlayerForActor(&b) &&
 			Near(c.player.currentTime,0.1f) && c.player.state==PlaybackState::Paused,
 			"rejoin without changing master transport");
 		Check(c.PlayerForActor(&b)->currentMotionSlot==2,"manual group binding loads position two");

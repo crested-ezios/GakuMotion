@@ -138,7 +138,8 @@ namespace GakuMotion
 				allActiveActors.reserve(formation.slots.size());
 				for (const auto& s : formation.slots)
 				{
-					if (!s.occupied || s.actorToken == 0) continue;
+					// Only loaded tracks can contribute a pose to this frame.
+                    if (!s.occupied || !HasMotionBinding(s.actorToken)) continue;
 					void* resolved = sceneActorRegistry.Resolve(s.actorToken, formation.actorEpoch);
 					if (resolved &&
 						(!player.controller.fnCanDriveActor || player.controller.fnCanDriveActor(resolved)) &&
@@ -148,7 +149,8 @@ namespace GakuMotion
 					}
 				}
 				if (!formationCameraTicked && !allActiveActors.empty() &&
-					formationFrameWrittenActors.size() >= allActiveActors.size())
+					std::all_of(allActiveActors.begin(), allActiveActors.end(),
+                        [&](void* target) { return formationFrameWrittenActors.contains(target); }))
 				{
 					formationCameraTicked = true;
 					std::vector<void*> camTargets;
@@ -167,7 +169,8 @@ namespace GakuMotion
 								specific = sceneActorRegistry.Resolve(targetSlot.actorToken, formation.actorEpoch);
 							}
 						}
-						if (specific && (!camera.fnAlive || camera.fnAlive(specific)))
+						if (specific && std::find(allActiveActors.begin(), allActiveActors.end(), specific) != allActiveActors.end() &&
+                            (!camera.fnAlive || camera.fnAlive(specific)))
 						{
 							camTargets.push_back(specific);
 						}

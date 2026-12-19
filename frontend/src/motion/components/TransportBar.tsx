@@ -8,6 +8,7 @@ import {
   RiRewindFill,
   RiShuffleFill,
   RiSpeedFill,
+  RiSkipBackFill,
   RiStopFill,
 } from '@remixicon/react'
 import { Button } from '@/components/ui/button'
@@ -259,6 +260,19 @@ export function TransportBar() {
                 aria-label={t(lang, 'transport.previewFirstFrame')}
                 disabled={!hasClip || !supports('player.seekFrame') || scrubActive}
                 onClick={() => void motionStore.seekFrame('0')}
+              >
+                <RiSkipBackFill className="size-[18px]" />
+              </Button>
+            </IconTooltip>
+            <IconTooltip label={t(lang, 'transport.stopTooltip')}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="size-9 rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                aria-label={t(lang, 'transport.unload')}
+                disabled={!hasClip || !supports('player.stop') || scrubActive}
+                onClick={() => void motionStore.stop()}
               >
                 <RiStopFill className="size-[18px]" />
               </Button>

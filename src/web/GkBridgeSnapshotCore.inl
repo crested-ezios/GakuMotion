@@ -198,7 +198,7 @@ namespace GakuMotion::webpanel
 		{
 			const auto& s = fm.slots[i];
 			if (i) slotsJson += ",";
-			const bool hasTrackMotion = !core_.loadedMotionKey.empty() && !s.isOverflow;
+			const bool hasTrackMotion = s.occupied && core_.HasMotionBinding(s.actorToken);
 			slotsJson += "{\"slotIndex\":" + JNum(s.slotIndex) +
 				",\"occupied\":" + JBool(s.occupied) +
 				",\"actorToken\":" + JNum(static_cast<double>(s.actorToken)) +

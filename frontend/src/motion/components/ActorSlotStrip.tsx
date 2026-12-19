@@ -299,15 +299,13 @@ export function ActorSlotStrip() {
                 style={{ width: `${cardWidth}px` }}
                 className={cn(
                   'group relative flex shrink-0 select-none flex-col overflow-hidden rounded-lg border transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                  slot.isOverflow ? 'border-dashed' : 'border-solid',
+                  !slot.occupied ? 'border-dashed' : 'border-solid',
                   slot.occupied
                     ? cn('bg-card', draggingSlot !== null ? 'cursor-grabbing' : 'cursor-grab')
                     : 'cursor-pointer bg-muted/25 hover:bg-muted/40',
                   selected
                     ? 'border-primary ring-2 ring-primary/30 shadow-sm'
-                    : slot.isOverflow
-                      ? 'border-warning/60 hover:border-warning'
-                      : 'border-border hover:border-primary/50',
+                    : 'border-border hover:border-primary/50',
                   isDragging && 'opacity-50 scale-[0.98]',
                   isDragTarget && 'ring-2 ring-primary/60 bg-primary/5',
                 )}
@@ -322,9 +320,10 @@ export function ActorSlotStrip() {
                   >
                     {slotTitle}
                   </span>
-                  {slot.isOverflow && (
-                    <span className="rounded bg-warning/10 px-1 py-0.5 text-micro font-medium leading-none text-warning">
-                      {t(lang, 'motion.overflow')}
+                  {slot.occupied && (
+                    <span className={cn('truncate rounded px-1 py-0.5 text-micro font-medium leading-none',
+                      slot.hasTrackMotion ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground')}>
+                      {t(lang, slot.hasTrackMotion ? 'motion.boundTrack' : 'motion.freeSlot')}
                     </span>
                   )}
                 </div>

@@ -937,7 +937,12 @@ static void TestAutoToolsAdapter()
 		      core.player.state == PlaybackState::Preview,
 		      "motion.load switches ensemble track under formation.active=true in Preview mode");
 		Check(core.formationTracks.size()==1 && core.TrackForSlot(0), "motion.load only drives primary");
-		Check(core.BindPanelTrack(core.formation.slots[1].actorToken,{}) &&
+		const auto soloStatus = reg.CallWithSizeRetry("motion.formation");
+        const auto* soloSlots=soloStatus.Find("slots");
+        Check(soloSlots && soloSlots->Size()==3 && soloSlots->At(0)->BoolPath("bound",false) &&
+            !soloSlots->At(1)->BoolPath("hasTrack",true) && soloSlots->At(1)->StringPath("sourceMode","")=="unbound",
+            "unassigned actors never report a fallback track");
+        Check(core.BindPanelTrack(core.formation.slots[1].actorToken,{}) &&
 		      core.BindPanelTrack(core.formation.slots[2].actorToken,{}) && core.formationTracks.size()==3,
 		      "explicit assignment enables remaining diagnostic tracks");
 

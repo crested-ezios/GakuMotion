@@ -167,11 +167,22 @@ export function MotionPage() {
                 badge={!supports('formation.setSlotOffset') ? <PendingBadge /> : undefined}
               >
                 <div className="space-y-2.5 px-3.5 py-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="text-xs text-muted-foreground">{t(lang, 'motion.worldOffset')}</div>
-
-                    <div className="flex items-center gap-2 whitespace-nowrap">
-                      <Label className="text-xs text-muted-foreground">{t(lang, 'motion.yawLabel')}</Label>
+                  <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
+                    <div className="space-y-2">
+                      <div className="text-xs text-muted-foreground">{t(lang, 'motion.worldOffset')}</div>
+                      <Vector3Field
+                        labelPrefix={t(lang, 'motion.initialPosPrefix')}
+                        value={{ x: activeOffset.x, y: activeOffset.y, z: activeOffset.z }}
+                        min={-10}
+                        max={10}
+                        step={0.01}
+                        disabled={!supports('formation.setSlotOffset')}
+                        onChange={(pos) => updateOffset({ ...activeOffset, ...pos })}
+                        onCommit={(pos) => updateOffset({ ...activeOffset, ...pos })}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <div className="text-xs text-muted-foreground">{t(lang, 'motion.yawLabel')}</div>
                       <DragFloat
                         ariaLabel={t(lang, 'motion.yawAria')}
                         className="w-24"
@@ -188,16 +199,6 @@ export function MotionPage() {
                       />
                     </div>
                   </div>
-                  <Vector3Field
-                    labelPrefix={t(lang, 'motion.initialPosPrefix')}
-                    value={{ x: activeOffset.x, y: activeOffset.y, z: activeOffset.z }}
-                    min={-10}
-                    max={10}
-                    step={0.01}
-                    disabled={!supports('formation.setSlotOffset')}
-                    onChange={(pos) => updateOffset({ ...activeOffset, ...pos })}
-                    onCommit={(pos) => updateOffset({ ...activeOffset, ...pos })}
-                  />
 
                   <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                     <Button

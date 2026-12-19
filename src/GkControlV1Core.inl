@@ -322,6 +322,11 @@
 			dst.occupied = src.occupied ? 1u : 0u;
 			dst.isOverflow = src.isOverflow ? 1u : 0u;
 			dst.sourceSlotIndex = src.sourceSlotIndex;
+            // Formerly reserved word, zero means no loaded track. Preserve ABI size.
+            if (HasMotionBinding(src.actorToken)) {
+                const auto* bound=TrackForSlot(src.slotIndex);
+                dst.reserved=bound ? (std::max)(1,int(bound->currentMotionSlot)) : 1;
+            }
 			dst.actorInstanceId = src.actorInstanceId;
 			dst.offset = {src.offset.x, src.offset.y, src.offset.z};
 			dst.yawDegrees = src.yawDegrees;

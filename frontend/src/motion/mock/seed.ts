@@ -124,7 +124,7 @@ export function buildMockFormation(
   for (let i = 0; i < slotCount; i += 1) {
     const actor = actors[i]
     const isOverflow = Boolean(loadedEntry) && i >= trackPositionCount
-    const hasTrackMotion = Boolean(loadedEntry) && !isOverflow
+    const hasTrackMotion = Boolean(loadedEntry && actor) && i === 0
     let offset: StageSlotOffset = { x: 0, y: 0, z: 0, yawDegrees: 0 }
     if (i > 0) {
       const posMeta = isGroupSong && i < trackPositionCount
