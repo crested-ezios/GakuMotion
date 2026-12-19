@@ -73,6 +73,29 @@ namespace LiveTransport
     }
 
 
+    inline GakuMotion::live_takeover::AspectLifecycle aspectSession;
+
+    inline bool LiveAspectActive(void* presenter, const GakuMotion::live_takeover::RuntimeAccess& access)
+    {
+        if (aspectSession.exited) return false;
+        static void* modelClass = FindClass("Assembly-CSharp.dll","Campus.Live","LiveSceneModel");
+        void* model = GakuMotion::live_takeover::SceneField(g_liveApi,access,presenter,"_sceneModel",modelClass);
+        if (!model) return false;
+        static void* endField = g_faceRuntime.InstanceField(model,"<IsEndLive>k__BackingField",0x02);
+        static void* skipField = g_faceRuntime.InstanceField(model,"<IsSkipLive>k__BackingField",0x02);
+        static void* confirmField = g_faceRuntime.InstanceField(model,"<IsSkipLiveConfirm>k__BackingField",0x02);
+        if (!endField || !skipField || !confirmField || !access.readField) return false;
+        bool ended{}, skipped{}, confirming{};
+        access.readField(model,endField,&ended);
+        access.readField(model,skipField,&skipped);
+        access.readField(model,confirmField,&confirming);
+        const bool allowed = aspectSession.Allows(true,ended,skipped,confirming);
+        if (aspectSession.exited && g_hostContext.logInfo)
+            g_hostContext.logInfo("[GakuMotion][LiveAspect] native handoff end=%d skip=%d; camera released",
+                int(ended),int(skipped));
+        return allowed;
+    }
+
     inline bool SetWide(void* presenter, int scene, bool enable)
     {
         auto ui = FindFitters(scene);
@@ -81,7 +104,7 @@ namespace LiveTransport
         auto& md = StageLoader::metadata;
         // Unity may already have reassigned the Live camera to Home while
         // the presenter and its UI still exist. Only undo our own aspect.
-        static uintptr_t previewCamera{};
+        auto& previewCamera = aspectSession.camera;
         void* current = CameraBridge::getMain ? CameraBridge::getMain(nullptr) : nullptr;
         if (!current || !CameraBridge::IsAlive(current)) return false;
         auto aspect = md.Find(g_faceRuntime.objectClass(current),"get_aspect",false,{0x0c},{});
@@ -103,13 +126,18 @@ namespace LiveTransport
             previewCamera = 0;
             return Invoke(ratio,ui.fitter,&desired);
         }
-        if (!Invoke(camera,helper,&enable)) return false;
+        // A matching camera and aspect alone cannot distinguish a 16:9 Home
+        // from Live. Require a running session and a valid native player too.
+        const auto access = LiveRuntimeAccess();
+        if (!GakuMotion::live_takeover::Observe(g_liveApi,access,presenter).confirmed ||
+            !LiveAspectActive(presenter,access) || !Invoke(camera,helper,&enable)) return false;
         float actual{};
         if (Invoke(ratio,ui.fitter,&desired) && Read(ui.getRatio,ui.fitter,actual) &&
             std::abs(actual-desired)<.005f) {
             previewCamera = enable ? reinterpret_cast<uintptr_t>(current) : 0;
             return true;
         }
+        if (!LiveAspectActive(presenter,access) || CameraBridge::getMain(nullptr)!=current) return false;
         enable = !enable;
         Invoke(camera,helper,&enable);
         Invoke(ratio,ui.fitter,&ui.ratio);
@@ -128,6 +156,7 @@ namespace LiveTransport
         if (owner!=sample.owner.presenterIdentity || scene!=sample.owner.sceneHandle)
         {
             owner=sample.owner.presenterIdentity; scene=sample.owner.sceneHandle;
+            aspectSession = {};
             repeat=wide=false;
             loop.Reset();
         }
@@ -149,6 +178,14 @@ namespace LiveTransport
         if (!repeat && !wide && !pressed && !poll && !command) return;
         if (poll) p.nextSample = now + std::chrono::milliseconds(50);
         p.viewing = false;
+        if ((wide || pressed==VK_F8 || (command && p.Is("wide"))) && !LiveAspectActive(presenter,access))
+        {
+            if (aspectSession.exited) {
+                wide=p.wide=repeat=p.repeat=false;
+                loop.Reset();
+            }
+            return;
+        }
         if (!g_liveViewingGate.Allows(g_liveApi,access,presenter)) return;
         if (blocked)
         {

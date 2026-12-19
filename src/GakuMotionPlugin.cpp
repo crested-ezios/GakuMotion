@@ -39,6 +39,7 @@
 #include "plugin/GkAutoToolsAdapter.hpp"
 #include <windows.h>
 #include "GkLivePreEndLoop.hpp"
+#include "GkLiveAspectLifecycle.hpp"
 #include <mmsystem.h>
 #include <commdlg.h>
 #include <functional>

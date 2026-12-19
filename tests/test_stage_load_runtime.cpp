@@ -4,6 +4,7 @@
 #include "GakuPlugin.h"
 #include "GkExactMethod.hpp"
 #include "GkStageLoadPolicy.hpp"
+#include "GkLiveAspectLifecycle.hpp"
 #include "GkBgmSuppression.hpp"
 #include <array>
 #include <atomic>
@@ -438,6 +439,17 @@ int main()
         using namespace GakuMotion::injection;
         using namespace GakuMotion::stage_load;
         OwnerSnapshot owner{true, 7, -62858, true, OwnerRole::Photography};
+        GakuMotion::live_takeover::AspectLifecycle aspect;
+        aspect.camera=7;
+        Check(aspect.Allows(true,false,false,false),"in-Live preview can restore");
+        Check(!aspect.Allows(true,false,false,true) && aspect.camera==7,"exit confirmation suspends");
+        Check(aspect.Allows(true,false,false,false),"cancel exit resumes control");
+        Check(!aspect.Allows(false,false,false,false),"unknown lifecycle cannot write");
+        Check(!aspect.Allows(true,true,false,false) && !aspect.camera,"16:9 Home releases same camera");
+        Check(!aspect.Allows(true,false,false,false),"late native reset cannot reclaim camera");
+        aspect={};
+        Check(aspect.Allows(true,false,false,false),"new Live session");
+        Check(!aspect.Allows(true,false,true,false) && aspect.exited,"confirmed skip ends preview");
         Receipt local;
         constexpr auto room = "env_3d_photo_fixture-00-00-noon";
         Check(local.Context(room,"Photography",owner)==Context::Unknown,"unobserved photo room");
