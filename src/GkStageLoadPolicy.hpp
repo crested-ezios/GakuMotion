@@ -1,11 +1,25 @@
 #pragma once
 
 #include "GkInjectionPolicy.hpp"
+#include "../include/GakuStageApi.h"
 #include <string>
 #include <string_view>
 
 namespace GakuMotion::stage_load
 {
+    // Independent venues replace the active room, not the Photography presenter.
+    // Additive bundles leave the original room active and use normal admission.
+    inline bool MatchesVenue(const injection::OwnerSnapshot& owner, std::string_view presenter,
+        std::string_view active, bool ownsBackground, const GakuStageStatusSnapshot& stage) noexcept
+    {
+        return ownsBackground && owner.AllowedContext() == injection::Context::Photography &&
+            presenter == "Photography" && stage.apiVersion == kGakuStageApiVersion && stage.enabled &&
+            stage.sourceKind == GAKU_STAGE_SOURCE_NATIVE_LIVE &&
+            (stage.mountStatus == GAKU_STAGE_STATUS_LOADING || stage.mountStatus == GAKU_STAGE_STATUS_LOADED) &&
+            !active.empty() && active.size() < sizeof(stage.activeStageId) &&
+            stage.activeStageId[active.size()] == 0 &&
+            active == std::string_view(stage.activeStageId, active.size());
+    }
     inline bool IsTarget(std::string_view key) noexcept
     {
         return key == "env_3d_live_all001-00-noon" ||
@@ -47,4 +61,18 @@ namespace GakuMotion::stage_load
 
     // Unity-thread only; GUI selection uses StageManager's mutex separately.
     inline Receipt receipt;
+
+    // Cache the observed presenter, never a lease on an independently mounted venue.
+    // A successful Stage lookup is not a Motion resource-rewrite receipt.
+    template<class StatusReader>
+    inline injection::Context ResolvePreview(const Receipt& rewrite, const injection::OwnerSnapshot& owner,
+        std::string_view presenter, std::string_view active, StatusReader readOwnedStatus)
+    {
+        const auto original = rewrite.Context(active, presenter, owner);
+        if (original != injection::Context::Unknown || active.empty() || presenter != "Photography" ||
+            owner.AllowedContext() != injection::Context::Photography) return original;
+        GakuStageStatusSnapshot stage{};
+        return readOwnedStatus(stage) && MatchesVenue(owner, presenter, active, true, stage)
+            ? injection::Context::Photography : injection::Context::Unknown;
+    }
 }

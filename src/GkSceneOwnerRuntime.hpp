@@ -3,6 +3,7 @@
 // Included in the plugin's private namespace after the existing Unity bridges.
 // Bounded Developer Preview checks: exact observed Active Scene plus the
 // exact Photography presenter or current OutGame Costume TopScreen.
+namespace StageInterop { bool OwnsPhotographyBackground(); }
 namespace SceneOwnerRuntime
 {
 	struct Observation
@@ -225,6 +226,27 @@ namespace SceneOwnerRuntime
 		return true;
 	}
 
+	inline bool ReadOwnedVenue(GakuStageStatusSnapshot& status)
+	{
+		const auto& host = GakuMotion::host::api;
+		if (!host.queryService || !StageInterop::OwnsPhotographyBackground()) return false;
+		GakuStageServiceV1 stage{};
+		return host.queryService(host.hostContext, "gakustage.service/v1", kGakuStageApiVersion,
+			sizeof(stage), &stage) == GAKU_OK && stage.apiVersion == kGakuStageApiVersion &&
+			stage.structSize >= sizeof(stage) && stage.GetStatus && stage.GetStatus(&status);
+	}
+
+	inline Observation ResolveObservation(const std::string& activeScene)
+	{
+		using namespace GakuMotion::stage_load;
+		receipt.Observe(cached.owner);
+		cached.context = ResolvePreview(receipt, cached.owner, cached.sceneName, activeScene, ReadOwnedVenue);
+		if (cached.owner.role == GakuMotion::injection::OwnerRole::Photography)
+			cached.reason = cached.context == GakuMotion::injection::Context::Photography
+				? "preview-scene-and-presenter-confirmed" : "preview-scene-or-presenter-not-allowed";
+		return cached;
+	}
+
 	inline Observation Read(const std::string& activeScene, bool force = false)
 	{
 		if (!ProtectionOnUnityThread()) return {};
@@ -232,25 +254,21 @@ namespace SceneOwnerRuntime
 		const bool stable = GakuMotion::capture::IsPageStable();
 		if (!force && frame >= 0 && stable == cachedPageStable && activeScene == cachedActiveScene)
 		{
-			if (frame == cachedFrame) return cached;
+			if (frame == cachedFrame) return ResolveObservation(activeScene);
 			if (ReuseConfirmedPhotographyCache(activeScene, stable))
 			{
-				GakuMotion::stage_load::receipt.Observe(cached.owner);
-				cached.context = GakuMotion::stage_load::receipt.Context(activeScene, cached.sceneName, cached.owner);
 				cachedFrame = frame;
-				return cached;
+				return ResolveObservation(activeScene);
 			}
 		}
 		auto fresh = Scan(activeScene);
 		if (fresh.livePresenter) { cached = {}; cachedFrame = INT_MIN; return fresh; }
 		cached = fresh; // Values only: no managed root or array survives the call.
-		GakuMotion::stage_load::receipt.Observe(cached.owner);
-		cached.context = GakuMotion::stage_load::receipt.Context(activeScene, cached.sceneName, cached.owner);
 		cachedFrame = frame;
 		cachedPageStable = stable;
 		cachedActiveScene = activeScene;
 		lastPhotoLoadedCheckTime = std::chrono::steady_clock::now();
-		return cached;
+		return ResolveObservation(activeScene);
 	}
 
 	inline void Shutdown()

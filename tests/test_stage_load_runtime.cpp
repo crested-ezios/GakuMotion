@@ -434,6 +434,53 @@ namespace StageRuntimeHarness
 int main()
 {
     using namespace StageRuntimeHarness;
+    {
+        using namespace GakuMotion::injection;
+        using namespace GakuMotion::stage_load;
+        OwnerSnapshot owner{true, 7, -62858, true, OwnerRole::Photography};
+        Receipt local;
+        GakuStageStatusSnapshot status{};
+        status.apiVersion=1; status.enabled=true; status.sourceKind=1;
+        bool owns=true, available=true;
+        int reads=0;
+        auto sample=[&](std::string_view name) {
+            return ResolvePreview(local,owner,"Photography",name,[&](auto& out){
+                ++reads; out=status; return owns && available;
+            });
+        };
+        for (const char* key : {"env_3d_live_all008-00-noon","env_3d_live_unit002-00-night","env_3d_prod_future"})
+        {
+            strcpy_s(status.activeStageId,key);
+            status.mountStatus=2;
+            Check(sample(key)==Context::Photography, "fresh matching Stage load");
+            status.mountStatus=1;
+            Check(sample(key)==Context::Photography && sample(key)==Context::Photography, "cached owner and same-frame read");
+            Check(sample(std::string(key)+"x")==Context::Unknown && sample("env_3d")==Context::Unknown, "no partial matches");
+            owns=false;
+            Check(sample(key)==Context::Unknown, "lease loss invalidates cached owner admission");
+            owns=true; available=false;
+            Check(sample(key)==Context::Unknown, "status failure fails closed");
+            available=true;
+            for (int state : {0,-1,3}) {
+                status.mountStatus=state;
+                Check(sample(key)==Context::Unknown, "unmount or invalid mount state");
+            }
+            Check(sample("Photography")==Context::Photography && local.target.empty(), "native return without forged receipt");
+        }
+        status.mountStatus=1;
+        auto denied=[&]{return sample(status.activeStageId)==Context::Unknown;};
+        owner.role=OwnerRole::Live; Check(denied(),"no Live bypass");
+        owner.role=OwnerRole::Photography; owner.sceneLoaded=false; Check(denied(),"departed presenter");
+        owner.sceneLoaded=true; status.enabled=false; Check(denied(),"disabled stage");
+        status.enabled=true; status.sourceKind=2; Check(denied(),"additive bundle");
+        status.sourceKind=1; status.apiVersion=2; Check(denied(),"unknown ABI");
+        status.apiVersion=1;
+        Check(!MatchesVenue(owner,"Live",status.activeStageId,true,status),"other presenter");
+        Check(!MatchesVenue(owner,"Photography",status.activeStageId,false,status),"Stage not owner");
+        const int before=reads;
+        Check(local.Record(owner,"env_3d_live_all001-00-noon") &&
+            sample(local.target)==Context::Photography && reads==before,"existing Motion replacement still works");
+    }
     TestDetour(); TestInstall(); TestShutdown(); TestSoundEffectSwitch();
     std::printf("Stage-load runtime detour: %d passed, %d failed\n", passed, failed);
     return failed ? 1 : 0;

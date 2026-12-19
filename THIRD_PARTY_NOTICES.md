@@ -85,3 +85,14 @@ src/GkModelRendererMask.hpp and src/GkActorModelVisibility.hpp.
 Copyright (c) 2026 GakuMotion Contributors, MIT (full text in root LICENSE).
 src/plugin/GkPhotographyMask.inl uses the upstream formation registry and
 scene handles and only changes Renderer.forceRenderingOff. No assets are included.
+
+## Independent venue admission
+
+Adapted from [54yq / WILD_BLANK's MIT Motion fork](https://github.com/54yq/GakuMotion),
+5.0.14 local commit 341d646, include/GakuStageApi.h, src/GkStageLoadPolicy.hpp,
+src/GkSceneOwnerRuntime.hpp and tests/test_stage_load_runtime.cpp. Copyright (c)
+2026 GakuMotion Contributors, MIT (root LICENSE). Revalidate ownership and
+mount status on fresh and cached observations without creating a rewrite receipt.
+The independent x64 status layout references only the service ABI of
+[54yq/GakuStage](https://github.com/54yq/GakuStage) caab7a6,
+include/GakuStageApi.h (AGPL-3.0). No Stage implementation or binary is bundled.
