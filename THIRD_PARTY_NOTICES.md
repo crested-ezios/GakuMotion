@@ -114,3 +114,8 @@ https://github.com/crested-ezios/GakuAudio/tree/124cbfa7afbab2d3318e4244669f23dc
 Motion embeds the engine, Media Foundation decoder, DSP graph, metadata reader,
 miniaudio and stb_vorbis. The private adapter uses callbacks from GakuAudioPlugin.cpp.
 See deps/GakuAudio/LICENSE and THIRD_PARTY_NOTICES.md (deps/GakuAudio in binary packages).
+
+### GakuMotion 5.0.13 fork
+
+[54yq (野生的空白) / GakuMotion](https://github.com/54yq/GakuMotion/tree/83fe53e643cbc1e5bc51944b1e4bc345006a1aa6), Copyright (c) 2026 GakuMotion Contributors. MIT, full terms in [LICENSE](LICENSE).
+Adapted src/GkLiveWindLeasePolicy.hpp, GkLiveWindOverride.hpp, GkDofRenderGate.hpp, GkLiveAudio.hpp, GkCameraBridge.hpp, GkLiveAspectPreview.hpp, GakuMotion.hpp, GkCsharpImport.hpp and interop/GakuMotion.VmdImporter.Native/NativeExports.cs for beta scene ownership, camera effect gates, audio transport and validated per-slot source formation. The beta Web controls and paired arm-angle measurements are independently implemented.

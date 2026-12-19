@@ -85,6 +85,16 @@ namespace GakuMotion
 		uint64_t choiceEpoch{};
 		std::string choiceSong;
 
+		struct PerformanceOptions
+		{
+			bool photoDof{true}, liveDof{true}, paraffin{true}, suppressWind{};
+			bool muteBgm{true}, muteVoice{true}, autoProps{true};
+			bool dofReady{}, paraffinReady{}, windHeld{}, forceSupported{};
+			unsigned graphs{}, faults{}, sources{};
+			uint64_t swing{}, matches{}, failures{};
+			float audioTime{}, audioDuration{};
+			std::string audioStatus, report;
+		} effects;
 		struct PerformancePanel
 		{
 			struct Item { std::string key, label, group; bool hidden, writable; };
@@ -240,6 +250,7 @@ namespace GakuMotion
 		bool fixedActorLighting{false};
 
 		std::string fixedActorLightingNotice;
+#include "core/GkPerformanceOptions.inl"
 
 		bool (*fnBeforeInjection)(){nullptr};
 		bool InjectionAllowed() const { return !enforceInjectionPolicy || injectionPolicy.CanInject(); }

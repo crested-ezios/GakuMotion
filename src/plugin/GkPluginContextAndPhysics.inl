@@ -456,9 +456,9 @@
 		const bool alignPose = filterSceneForces && hasUnityFrame && core.config.photographySwingRenderAlignment &&
             track->state == GakuMotion::PlaybackState::Playing && !timelineDiscontinuity && !structuralChange;
         if (useV3) native = g_multiBurstBridge.Publish(index, binding->second, ctrl, slot.time, frame,
-			false, slot.sleeveDiagnostics, filterSceneForces, alignPose);
+			false, slot.sleeveDiagnostics, filterSceneForces && core.effects.suppressWind, alignPose);
 		else if (legacyOwner) native = g_burstBridge.Publish(binding->second, ctrl, slot.time, frame,
-			false, slot.sleeveDiagnostics, filterSceneForces, alignPose);
+			false, slot.sleeveDiagnostics, filterSceneForces && core.effects.suppressWind, alignPose);
 		const std::string multiUnavailableReason = g_multiBurstBridge.reason.empty()
 			? std::string("fallback_legacy_bridge_master_only")
 			: ("fallback_legacy_bridge_master_only (" + g_multiBurstBridge.reason + ")");

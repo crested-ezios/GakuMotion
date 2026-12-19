@@ -9,6 +9,7 @@ import { t } from '../i18n'
 import type { PerformanceAction, PerformanceState } from '../protocol/rpc'
 import { motionStore, useMotionLanguage, useMotionStore } from '../store'
 import { DragFloat } from './DragFloat'
+import { PerformanceSettings } from './PerformanceSettings'
 import { LiveClock } from './LiveClock'
 import { CollapsiblePropertySection, PropertySection } from './PropertyGroup'
 
@@ -212,6 +213,8 @@ export function PerformanceControls({ transportOnly = false, fallback = null }: 
       </PropertySection>}
       {(error || state.notice) && <p role="status" className={hint}>{error || state.notice}</p>}
       {!transportOnly && <>
+      {state.effects && <PerformanceSettings state={state} effects={state.effects} locked={locked}
+        send={(key, value) => send('effect', value, key)} />}
       <TrackAssignments key={songKey + ':' + epoch} state={state} send={send} locked={locked} />
       <CollapsiblePropertySection title={t(lang, 'performance.actors')} summary={String(state.actors.length)} bodyClassName={body}>
         {!state.writable && <p className={hint}>{t(lang, 'performance.actorHint')}</p>}

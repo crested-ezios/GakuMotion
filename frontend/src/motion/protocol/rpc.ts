@@ -55,17 +55,25 @@ export interface PerformanceRow {
   hidden: boolean
   writable: boolean
 }
+export type PerformanceEffects = Record<
+  'dof' | 'dofReady' | 'paraffin' | 'paraffinReady' | 'wind' | 'forceSupported' | 'windHeld' |
+  'graph' | 'alignment' | 'autoProps' | 'bgm' | 'voice' | 'se' | 'lighting' | 'sampled' | 'arms', boolean> &
+  Record<'key' | 'fill' | 'rim' | 'keyX' | 'keyY' | 'rimX' | 'rimY' | 'weight' |
+    'keyColor' | 'fillColor' | 'rimColor' | 'swing' | 'matches' | 'failures' | 'graphs' |
+    'faults' | 'sources' | 'audioTime' | 'audioDuration' | 'backend', number> &
+  Record<'audioStatus' | 'report' | 'lightingNotice', string>
 export type PerformanceState = Record<'live' | 'viewing' | 'active' | 'paused' | 'repeat' | 'wide' | 'busy' | 'writable' | 'enabled', boolean> & {
   revision: number
   time: number
   duration: number
   lead: number
+  effects?: PerformanceEffects
   tracks: { token: string; motion: string; delay: number; detached: boolean }[]
   actors: PerformanceRow[]
   props: PerformanceRow[]
   notice: string
 }
-export type PerformanceAction = 'step' | 'bind' | 'detach' | 'takeover' | 'pause' | 'seek' | 'wide' | 'repeat' | 'lead' |
+export type PerformanceAction = 'effect' | 'step' | 'bind' | 'detach' | 'takeover' | 'pause' | 'seek' | 'wide' | 'repeat' | 'lead' |
   'actor' | 'attached' | 'restoreActors' | 'scan' | 'prop' | 'group' | 'allProps'
 
 export interface MotionMethods {

@@ -282,7 +282,7 @@ static void RunActorPhysicsAndProbes(
 			bool native = requested == 2 && g_burstBridge.Publish(binding->second, player.controller,
 			                                                      player.currentTime, frame,
 			                                                      false,
-			                                                      core.config.sleeveMuscleDiagnostics, filterSceneForces,
+			                                                      core.config.sleeveMuscleDiagnostics, filterSceneForces && core.effects.suppressWind,
                 photography && core.config.photographySwingRenderAlignment && unityFrame >= 0 &&
                 player.state == GakuMotion::PlaybackState::Playing && !timelineDiscontinuity && !structuralChange);
 			const std::string reason = requested == 2 ? g_burstBridge.reason : requested == 1 ? "fallback" : "off";

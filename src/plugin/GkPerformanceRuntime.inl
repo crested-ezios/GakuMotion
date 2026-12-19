@@ -1,0 +1,85 @@
+// Unity-thread application of settings. The web bridge only reads copied values.
+namespace PerformanceEffects {
+    inline void Inspect(Core& c, bool log) {
+        auto& e=c.effects;
+        e.graphs=e.faults=0;
+        {
+            std::lock_guard<std::recursive_mutex> lock(ActorGraphRuntime::leasesMutex);
+            for (const auto& item:ActorGraphRuntime::leases) {
+                if (item.second.graph.owned) ++e.graphs;
+                if (item.second.disabled) ++e.faults;
+            }
+        }
+        e.swing=e.matches=e.failures=0;
+        auto add=[&](const GbbStatus& s) {
+            e.swing+=s.swing_calls; e.matches+=s.matched_passes; e.failures+=s.failed_passes;
+        };
+        bool multi=false;
+        if (c.formation.active) for (const auto& slot:c.formation.slots) {
+            if (!slot.occupied || !c.TrackForSlot(slot.slotIndex)) continue;
+            const auto& ctx=std::as_const(g_multiBurstBridge).State(slot.slotIndex);
+            if (ctx.token && ctx.actor==c.sceneActorRegistry.Resolve(slot.actorToken,c.formation.actorEpoch)) {
+                add(ctx.status); multi=true;
+            }
+        }
+        if (!multi) add(g_burstBridge.status);
+        e.forceSupported=multi ? g_multiBurstBridge.SupportsSceneForces() : g_burstBridge.SupportsSceneForces();
+        e.audioStatus=std::string("BGM ")+bgm::StatusName(g_bgmLease.GetSnapshot().status)+
+            " · Voice "+bgm::StatusName(g_voiceLease.GetSnapshot().status)+" · SE "+bgm::StatusName(g_seLease.GetSnapshot().status);
+        if (log) {
+            const auto& p=c.performancePanel;
+            e.report="Live "+std::to_string(p.time)+" s · Motion "+std::to_string(c.player.currentTime)+
+                " s · Graph "+std::to_string(e.graphs)+" · Swing "+std::to_string(e.swing)+
+                " · matched "+std::to_string(e.matches)+" · failed "+std::to_string(e.failures)+" · "+e.audioStatus;
+            if (c.config.sleeveMuscleDiagnostics && c.player.controller.sampleArmRotation) {
+                e.report+=" · Arm Δ° UL/UR/FL/FR";
+                for (float angle:c.player.controller.armDeltaDegrees)
+                    e.report+=angle<0 ? " —" : " "+std::to_string(int(std::round(angle)));
+            }
+            if (g_hostContext.logInfo) g_hostContext.logInfo("[GakuMotion][Performance] scene=%d %s",p.scene,e.report.c_str());
+        }
+    }
+    inline void Tick(Core& c) {
+        auto& p=c.performancePanel;
+        auto& e=c.effects;
+        const bool live=p.live && p.active && !LiveTransport::aspectSession.exited;
+        if (!p.writable || (p.live && !live) || !g_sceneOwner.Valid() || !c.InjectionAllowed() ||
+            c.captureSuspended || c.injectionPolicy.Read().captureDepth || VisualHandoff::Requested()) {
+            Release();
+            e.windHeld=false;
+            return;
+        }
+        const bool command=p.Is("effect") && c.ValidEffect(p.key,p.value);
+        if (command) {
+            if (p.key=="alignVmd") {
+                const bool ok=p.song==c.loadedMotionKey && p.formationRevision==c.formation.revision && Align(c);
+                p.notice=ok ? "已按原始 VMD 对齐" : "对齐未应用，请检查角色绑定、原始 VMD 和导入信息";
+            } else c.SetPerformanceOption(p.key,p.value);
+        }
+        e.dofReady=InstallIndependentDof() && dofCameraOffset.load()>=0;
+        const bool allowDof=live ? e.liveDof : e.photoDof;
+        void* main=e.dofReady && !allowDof && CameraBridge::getMain ? CameraBridge::getMain(nullptr) : nullptr;
+        dofCamera.store(main && CameraBridge::IsAlive(main) ? main : nullptr);
+        e.paraffinReady=live && InstallParaffin();
+        skipParaffin.store(e.paraffinReady && !e.paraffin);
+        const bool fallbackWind=live && e.suppressWind && c.config.secondaryPhysicsBackend!=2 &&
+            p.paused && capture::LiveAutoPhotoIdle();
+        LiveWindOverride::Tick(p.owner,p.scene,fallbackWind);
+        e.windHeld=LiveWindOverride::lease.active;
+        if (!p.snapshotRequested && !command) return;
+        e.sources=0;
+        if (live) {
+            const auto fresh=SceneOwnerRuntime::Read(g_currentSceneName,true);
+            if (fresh.livePresenter && fresh.owner.SameOwner(g_sceneOwner)) {
+                static auto api=live_audio::Api::Resolve(FindClass,StageLoader::metadata);
+                const auto access=LiveRuntimeAccess();
+                if (command && p.key=="audioSeek" &&
+                    (!p.paused || !live_audio::Seek(api,g_liveApi,access,fresh.livePresenter,float(p.value))))
+                    p.notice="原生音轨无法定位，请确认 Live 已暂停";
+                const auto a=live_audio::Observe(api,g_liveApi,access,fresh.livePresenter);
+                e.sources=a.sources; e.audioTime=a.time; e.audioDuration=a.duration;
+            }
+        }
+        Inspect(c,command && p.key=="diagnose");
+    }
+}

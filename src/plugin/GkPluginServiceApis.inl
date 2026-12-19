@@ -931,6 +931,12 @@ void MotionTick(void*, float)
 				panel.sessionEnabled=false;
 				panel.viewing=panel.repeat=panel.wide=false;
 				panel.time=panel.duration=0;
+				core.effects.sources=0;
+				core.effects.audioTime=core.effects.audioDuration=0;
+				core.effects.report.clear();
+				core.effects.paraffin=true;
+				core.effects.liveDof=true;
+				core.effects.windHeld=false;
 				panel.notice.clear();
 				LiveTimelineProps::selection={};
 			}
@@ -987,6 +993,7 @@ void MotionTick(void*, float)
 			if (!panel.writable) panel.dispatch=false;
 			if (!panel.dispatch && !panel.pending.empty() && panel.notice.empty() &&
 				!panel.live && !panel.writable) panel.notice="场景已变化，请重新选择";
+			PerformanceEffects::Tick(core);
 			PhotographyMask::Update(core, RosterVisibility::masks);
 			phase = "reconcile-physics";
 			g_releaseGraph=ActorGraphRuntime::Release;

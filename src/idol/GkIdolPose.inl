@@ -5,7 +5,8 @@ namespace GakuMotion
 	{
 		if (!b.actor || !b.bindPoseCaptured || b.boneTransforms.empty()) return;
 
-		++footPoseWriteStamp.serial;
+		if (sampleArmRotation) armDeltaDegrees.fill(-1);
+        ++footPoseWriteStamp.serial;
 		footPoseWriteStamp.actor = b.actor;
 		footPoseWriteStamp.mask = 0;
 		footPoseWriteStamp.transforms = {};
@@ -179,6 +180,9 @@ namespace GakuMotion
 			const Quaternion& rVmd = vmdRotations[i];
 			const Quaternion& rRestRel = (i < b.restRotations.size()) ? b.restRotations[i] : Quaternion::Identity();
 			const int hid = clip.bones[i].humanoid_id;
+            const bool sampleArm = sampleArmRotation && hid>=13 && hid<=16 && fnGetLocalRotation;
+            float beforeArm[4]{};
+            if (sampleArm) fnGetLocalRotation(trans,beforeArm);
 			Quaternion rTarget = Quaternion::Identity();
 			Quaternion gkLocalOut = Quaternion::Identity();
 			bool isGkClip = false;
@@ -275,7 +279,18 @@ namespace GakuMotion
 				fnSetLocalRotation(trans, rTarget.x, rTarget.y, rTarget.z, rTarget.w);
 				mainRotationWritten = true;
 			}
-			if (mainRotationWritten && (hid == 5 || hid == 6))
+			if (mainRotationWritten && sampleArm) {
+                float after[4]{}, dot=0, a=0, b2=0;
+                fnGetLocalRotation(trans,after);
+                for (int j=0;j<4;++j) {
+                    dot+=beforeArm[j]*after[j];
+                    a+=beforeArm[j]*beforeArm[j];
+                    b2+=after[j]*after[j];
+                }
+                if (a*b2>1e-8f && std::isfinite(a*b2) && std::isfinite(dot))
+                    armDeltaDegrees[hid-13]=114.59156f*std::acos(std::min(1.f,std::abs(dot)/std::sqrt(a*b2)));
+            }
+            if (mainRotationWritten && (hid == 5 || hid == 6))
 			{
 				const unsigned side = static_cast<unsigned>(hid - 5);
 				footPoseWriteStamp.mask |= 1u << side;

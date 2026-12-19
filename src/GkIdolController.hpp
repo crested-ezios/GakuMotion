@@ -41,6 +41,8 @@ namespace GakuMotion
 			unsigned mask{0};
 			std::array<void*, 2> transforms{};
 		} footPoseWriteStamp;
+        bool sampleArmRotation{};
+        std::array<float,4> armDeltaDegrees{-1,-1,-1,-1};
 
 #ifdef GKMOTION_ENABLE_WRIST_MESH_PROBE
 		struct BodySourceWriteStamp

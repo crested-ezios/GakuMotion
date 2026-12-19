@@ -25,7 +25,8 @@ namespace LiveTimelineProps
 		const bool lights = StudioLighting::Revoke(core.studioLightingNotice);
 		const bool video = StudioVideo::Revoke(core.studioVideoNotice);
 		core.fixedActorLighting=false;
-		return FixedActorLighting::Release() && lights && video;
+		const bool effectsClean = PerformanceEffects::Release();
+		return FixedActorLighting::Release() && lights && video && effectsClean;
 	}
 
 	void TickStudio(GakuMotion::Core& core)
@@ -122,7 +123,7 @@ namespace LiveTimelineProps
 
 	bool CustomCaptureActive()
 	{
-		if (LiveTimelineProps::HasSaved()) return true;
+		if (LiveTimelineProps::HasSaved() || PerformanceEffects::Modified()) return true;
 		auto& core = GakuMotion::Core::Instance();
 		std::lock_guard<std::recursive_mutex> lock(core.stateMutex);
 		return !PhotographyMask::masks.empty() || !RosterVisibility::masks.empty() ||
@@ -153,7 +154,7 @@ namespace LiveTimelineProps
 		ClearSecondaryPhysics();
 		PhotographyMask::RestoreAll();
 		RosterVisibility::Restore();
-		RevokeStudio();
+		if (!RevokeStudio()) g_capturePhysicsUnconfirmed=true;
 		LiveTimelineProps::Abandon();
 		core.RevokeInjection();
 		NativeAudio::Release(GakuMotion::bgm::ReleaseReason::PolicyInactive);

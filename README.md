@@ -134,3 +134,13 @@ GakuMotion 的开发过程中参考了 MMD 动作生态、游戏 Mod 工具及�
  - [ifui小灰灰 / ArinLee](https://arin3000.github.io/) — 学马仕动画与原生表现相关研究。
  - [nijinekoyo - Gakuen-idolmaster-ab-decrypt](https://github.com/nijinekoyo/Gakuen-idolmaster-ab-decrypt) — 提供了版本研究思路。
  - [Akisaira](https://github.com/Akisaira) — 援助了早期兼容性研究的智能体调用额度。
+
+### 动作 → Live 与编队
+
+进入摄影或 Live 鉴赏，在 Live 中先接管。默认只驱动 1 号位并隐藏空位。要增加人物，在「动作分轨」逐位选择对应分轨或不同的独立动作，缺轨时保持空位。使用「按原始 VMD 对齐队形」前请保留各位置导入时的 source.vmd 和 info.json，任一校验失败时保留原站位。
+
+- 「画面与道具」分别控制摄影和 Live 景深。Live 可关闭 Paraffin，自动扫描只读取道具列表。16:9 沿用 beta 的退出保护。
+- 「人物光照」可先采样主角色，再固定光照并微调三路颜色、强度、方向及混合权重。
+- 「角色物理与风场」可调整独立动画图、Swing 对齐和风力过滤。默认保留场景风，非原生物理仅在 Live 接管暂停期间临时抑制共享风场。
+- 「游戏音频」可分开静音背景音乐、人声和音效。暂停 Live 后可定位检测到的原生音轨。
+- 「演出诊断」可记录时钟、动画图、Swing 和音频状态。打开手臂采样并播放后记录，UL/UR/FL/FR 分别为左右上臂、左右前臂姿态写入前后的局部角度差，破折号表示缺少样本。状态记录不会录制视频。演出开关按运行会话管理。

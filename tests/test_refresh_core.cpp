@@ -110,6 +110,30 @@ static void WriteTextFile(const std::filesystem::path& path, const std::string& 
 // =============================================================================
 // 1. JSON 解析器
 // =============================================================================
+#include "GkDofRenderGate.hpp"
+#include "GkLiveWindLeasePolicy.hpp"
+static void TestEffects()
+{
+    BeginTest("performance_settings");
+    auto c = std::make_unique<GakuMotion::Core>();
+    Check(!c->ValidEffect("keyColor",-1) && !c->ValidEffect("keyColor",1.2), "invalid colors");
+    Check(!c->ValidEffect("weight",1.01) && !c->ValidEffect("rimX",181), "bounded light");
+    Check(!c->ValidEffect("unknown",1) && !c->ValidEffect("audioSeek",0), "invalid commands");
+    c->SetPerformanceOption("dof",0);
+    Check(!c->effects.photoDof && c->effects.liveDof, "separate cameras");
+    c->performancePanel.live=true;
+    c->effects.sources=1; c->effects.audioDuration=3;
+    Check(c->ValidEffect("audioSeek",2) && !c->ValidEffect("audioSeek",3), "seek duration");
+    GakuMotion::live_wind::Lease w;
+    Check(w.Begin(1,2,3,{4,5}) && w.OwnerLost(2,2,false), "wind owner");
+    w.Observe({6,0});
+    auto v=w.RestoreValues({0,7});
+    Check(v.power==6 && v.fluctuation==7, "preserve native wind writes");
+    int calls=0;
+    auto draw=[&](){ ++calls; return true; };
+    Check(!GakuMotion::InvokeDofRender(true,draw) && GakuMotion::InvokeDofRender(false,draw) && calls==1,"render gate");
+}
+
 static void TestJsonLite()
 {
 	BeginTest("jsonlite");
@@ -3512,6 +3536,7 @@ int main(int argc, char** argv)
   }
  }
  TestJsonLite();
+ TestEffects();
  TestConfigTemplate();
  TestCommandSeq();
  TestBoneOverride();

@@ -223,6 +223,7 @@ static void MotionActorTickImpl(void* activeActor, float deltaTime, const char*&
     {
         const int index = core.formation.active ? core.SlotIndexForActor(activeActor) : 0;
         auto& ctrl = ensembleProbeTrack->controller;
+        ctrl.sampleArmRotation = core.config.sleeveMuscleDiagnostics;
         ctrl.wristTwistShare = ctrl.forearmAxisAdjustmentDeg = 0.f;
         if (index >= 0 && size_t(index) < core.config.forearmSlots.size())
         {

@@ -99,6 +99,7 @@ namespace GakuMotion
 		}
 
 	public:
+    bool SupportsSceneForces() const { return supportsSceneForceFilter_; }
 		std::string reason{"not_requested"};
 		GbbStatus status{};
 		GbbPerf perf{};

@@ -2,6 +2,9 @@
 #define NOMINMAX
 #endif
 #include "GkLiveViewingGate.hpp"
+#include "GkLiveAudio.hpp"
+#include "GkLiveWindLeasePolicy.hpp"
+#include "GkDofRenderGate.hpp"
 #include "GkCaptureGuard.hpp"
 #include "GkCaptureSafety.hpp"
 #include "GkGmlClient.hpp"
@@ -118,6 +121,8 @@ namespace
 #include "plugin/GkPhotographyMask.inl"
 #include "plugin/GkRosterVisibility.inl"
 #include "GkFixedActorLighting.hpp"
+#include "GkLiveWindOverride.hpp"
+#include "plugin/GkPerformanceEffects.inl"
 #include "plugin/GkPluginStageInterop.inl"
 #include "GkStageLoadOverride.hpp"
 #include "GkStudioLightingRuntime.hpp"
@@ -129,6 +134,7 @@ namespace
 	namespace SleeveVolumeTrial { inline bool ReleaseAll(); }
 #endif
 #include "plugin/GkPluginProtectedContext.inl"
+#include "plugin/GkPerformanceRuntime.inl"
 #include "plugin/GkPluginHostAndPortraits.inl"
 #ifdef GKMOTION_ENABLE_WRIST_MESH_PROBE
 #include "plugin/GkWristMeshIdentity.inl"

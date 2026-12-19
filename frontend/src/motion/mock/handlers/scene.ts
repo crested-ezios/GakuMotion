@@ -17,11 +17,26 @@ export function createSceneHandlers(ctx: MockHandlerContext): MockHandlerMap {
       key: String(s.actorToken), label: s.displayName, group: 'actor', hidden: false, writable: true,
     })),
     tracks: [], props: [],
+    effects: {
+      dof: true, dofReady: true, paraffin: true, paraffinReady: true, wind: false,
+      forceSupported: true, windHeld: false, graph: true, alignment: false, autoProps: true,
+      bgm: true, voice: true, se: false, lighting: false, sampled: false, arms: false,
+      key: 0.4, fill: 0.035, rim: 0.25, keyX: -15, keyY: 25, rimX: 35, rimY: 15,
+      weight: 1, keyColor: 16777215, fillColor: 16777215, rimColor: 16777215,
+      swing: 0, matches: 0, failures: 0, graphs: 0, faults: 0, sources: 0,
+      audioTime: 0, audioDuration: 0, backend: 2, audioStatus: '', report: '', lightingNotice: '',
+    },
   }
   return {
     'performance.get': () => structuredClone(panel),
     'performance.control': ({ action, value, key, revision, motion }) => {
       if (revision !== panel.revision) throw new BridgeError('stale_token', 'Scene changed')
+      if (action === 'effect' && panel.effects && typeof key === 'string') {
+        const e = panel.effects
+        if (key === 'sample') { e.sampled = true; e.lighting = true }
+        else if (key === 'diagnose') e.report = 'Preview · Swing ' + e.swing
+        else if (Object.hasOwn(e, key)) Object.assign(e, { [key]: typeof e[key as keyof typeof e] === 'boolean' ? !!value : value })
+      }
       if (action === 'takeover') {
         panel.active = panel.writable = Boolean(value)
         panel.viewing = !panel.active

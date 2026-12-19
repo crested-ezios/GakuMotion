@@ -8,6 +8,7 @@ namespace LiveTimelineProps
     {
         std::vector<GakuMotion::GuiActorProp> actorProps;
         std::unordered_set<std::string> actorPropHidden;
+        bool readOnlyScan{};
         bool timelinePropDiscoveryRequested{}, actorPropScanRequested{};
         std::string ensembleNotice;
     };
@@ -697,7 +698,7 @@ inline void* ReadField(const GakuMotion::live_takeover::RuntimeAccess& r,void* o
             {
                 auto& panel=GakuMotion::Core::Instance().performancePanel;
                 const auto key=GakuMotion::ActorPropKey(prop);
-                if (!panel.Is("scan") && (!panel.Is("prop") || panel.key==key) &&
+                if (!core.readOnlyScan && !panel.Is("scan") && (!panel.Is("prop") || panel.key==key) &&
                     (!panel.Is("group") || panel.key==Group(prop)))
                     Hide(core, prop, object, transform, scene);
             }
@@ -754,7 +755,15 @@ inline void* ReadField(const GakuMotion::live_takeover::RuntimeAccess& r,void* o
         held=down;
         auto& panel=core.performancePanel;
         const bool ui=panel.Is("scan") || panel.Is("prop") || panel.Is("allProps") || panel.Is("group");
-        if (!pressed && !ui) return;
+        static uintptr_t lastOwner{};
+        static int lastScene{};
+        static uint64_t lastEpoch{};
+        static bool wasActive{};
+        const bool autoEnabled=panel.active && panel.writable && core.effects.autoProps;
+        const bool automatic=autoEnabled && !pressed && !ui && !panel.dispatch &&
+            (!wasActive || lastOwner!=panel.owner || lastScene!=panel.scene || lastEpoch!=panel.epoch);
+        if (!autoEnabled) wasActive=false;
+        if (!pressed && !ui && !automatic) return;
         if (ui && !panel.Is("scan") && !panel.value)
         {
             if (panel.Is("allProps")) {
@@ -771,7 +780,7 @@ inline void* ReadField(const GakuMotion::live_takeover::RuntimeAccess& r,void* o
             }
             return;
         }
-        if (!ui && HasSaved()) { Abandon(); return; }
+        if (!ui && !automatic && HasSaved()) { Abandon(); return; }
         const auto fresh=SceneOwnerRuntime::Scan(g_verifiedOwnerSceneName);
         if (!fresh.livePresenter || !fresh.owner.SameOwner(g_sceneOwner)) return;
         std::vector<void*> roots;
@@ -784,8 +793,13 @@ inline void* ReadField(const GakuMotion::live_takeover::RuntimeAccess& r,void* o
         }
         if (roots.empty()) return;
         selection={};
+        selection.readOnlyScan=automatic;
         selection.timelinePropDiscoveryRequested=true;
         Scan(selection,roots,true,fresh.livePresenter);
+        if (autoEnabled) {
+            lastOwner=panel.owner; lastScene=panel.scene; lastEpoch=panel.epoch; wasActive=true;
+            if (automatic) { ++panel.revision; panel.snapshotRequested=true; }
+        }
         if (ui) {
             ++panel.revision;
             if (!selection.ensembleNotice.empty()) panel.notice=selection.ensembleNotice;

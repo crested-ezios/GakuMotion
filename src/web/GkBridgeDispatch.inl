@@ -379,7 +379,43 @@ namespace GakuMotion::webpanel
 						",\"delay\":"+JNum(choice.delay)+",\"detached\":"+JBool(choice.detached)+"}";
 				}
 				tracks+="]";
-				return CmdResult::Ok("{\"tracks\":"+tracks+",\"revision\":" + JNum(double(p.revision)) +
+				const auto& e=core_.effects;
+				const auto& st=core_.actorLightingStyle;
+				const auto& l=core_.actorLightingStrengths;
+				const auto rgb=[](const auto& color) {
+					auto byte=[](float v){return int(std::clamp(v,0.f,1.f)*255.f+0.5f);};
+					return (byte(color.x)<<16)|(byte(color.y)<<8)|byte(color.z);
+				};
+				std::string options="{";
+				auto add=[&](const char* key, std::string v){
+					if (options.size()>1) options+=",";
+					options+=JString(key)+":"+v;
+				};
+				#define MOTION_OPTION(k,v) add(#k,JBool(v))
+				#define MOTION_NUMBER(k,v) add(#k,JNum(double(v)))
+				MOTION_OPTION(dof,p.live?e.liveDof:e.photoDof); MOTION_OPTION(dofReady,e.dofReady);
+				MOTION_OPTION(paraffin,e.paraffin); MOTION_OPTION(paraffinReady,e.paraffinReady);
+				MOTION_OPTION(wind,e.suppressWind); MOTION_OPTION(forceSupported,e.forceSupported);
+				MOTION_OPTION(windHeld,e.windHeld); MOTION_OPTION(graph,core_.config.independentActorGraph);
+				MOTION_OPTION(arms,core_.config.sleeveMuscleDiagnostics);
+				MOTION_OPTION(alignment,core_.config.photographySwingRenderAlignment);
+				MOTION_OPTION(autoProps,e.autoProps); MOTION_OPTION(bgm,e.muteBgm);
+				MOTION_OPTION(voice,e.muteVoice); MOTION_OPTION(se,core_.guiMuteNativeSoundEffects.load());
+				MOTION_OPTION(lighting,core_.fixedActorLighting); MOTION_OPTION(sampled,core_.actorLightingSampled);
+				MOTION_NUMBER(key,l.key); MOTION_NUMBER(fill,l.fill); MOTION_NUMBER(rim,l.rim);
+				MOTION_NUMBER(keyX,st.keyAngle.x); MOTION_NUMBER(keyY,st.keyAngle.y);
+				MOTION_NUMBER(rimX,st.rimAngle.x); MOTION_NUMBER(rimY,st.rimAngle.y);
+				MOTION_NUMBER(weight,st.weight); MOTION_NUMBER(keyColor,rgb(st.colors[0]));
+				MOTION_NUMBER(fillColor,rgb(st.colors[1])); MOTION_NUMBER(rimColor,rgb(st.colors[2]));
+				MOTION_NUMBER(swing,e.swing); MOTION_NUMBER(matches,e.matches); MOTION_NUMBER(failures,e.failures);
+				MOTION_NUMBER(graphs,e.graphs); MOTION_NUMBER(faults,e.faults);
+				MOTION_NUMBER(sources,e.sources); MOTION_NUMBER(audioTime,e.audioTime);
+				MOTION_NUMBER(audioDuration,e.audioDuration); MOTION_NUMBER(backend,core_.config.secondaryPhysicsBackend);
+				#undef MOTION_OPTION
+				#undef MOTION_NUMBER
+				add("audioStatus",JString(e.audioStatus)); add("report",JString(e.report));
+				add("lightingNotice",JString(core_.fixedActorLightingNotice));
+				return CmdResult::Ok("{\"effects\":"+options+"},\"tracks\":"+tracks+",\"revision\":" + JNum(double(p.revision)) +
 					",\"live\":" + JBool(p.live) + ",\"viewing\":" + JBool(p.viewing) +
 					",\"active\":" + JBool(p.active) + ",\"enabled\":" + JBool(p.enabled) +
 					",\"paused\":" + JBool(p.paused) + ",\"repeat\":" + JBool(p.repeat) +
@@ -399,6 +435,9 @@ namespace GakuMotion::webpanel
 			if (!p.Polling() || revision != int64_t(p.revision) || p.epoch != core_.sceneActorRegistry.Epoch())
 				return CmdResult::Err("stale","场景或名单已变化");
 			if (!p.pending.empty() && p.Fresh()) return CmdResult::Err("busy","上一条操作尚未完成");
+			const bool effect=action=="effect";
+			if (effect && !core_.ValidEffect(key,value))
+				return CmdResult::Err("invalid_params","演出设置无效或来源已变化");
 			const bool binding=action=="bind" || action=="detach";
 			std::string motion;
 			if (binding && (!StringParam(params,"motion",motion) || std::abs(value)>60 ||
@@ -409,17 +448,17 @@ namespace GakuMotion::webpanel
 			const bool actor = binding || action=="actor" || action=="attached" || action=="restoreActors";
 			const bool prop = action=="scan" || action=="prop" || action=="group" || action=="allProps";
 			const bool transport = action=="step" || action=="pause" || action=="seek" || action=="repeat" || action=="wide" || action=="lead";
-			if (!actor && !prop && !transport && action!="takeover")
+			if (!effect && !actor && !prop && !transport && action!="takeover")
 				return CmdResult::Err("invalid_params","unknown performance command");
-			if (!binding && (action=="step" ? (std::abs(value)!=30 && std::abs(value)!=60) : action=="seek" ? value<0 || value>p.duration : action=="lead" ? value<0.5 || value>3 : value!=0 && value!=1))
+			if (!effect && !binding && (action=="step" ? (std::abs(value)!=30 && std::abs(value)!=60) : action=="seek" ? value<0 || value>p.duration : action=="lead" ? value<0.5 || value>3 : value!=0 && value!=1))
 				return CmdResult::Err("invalid_params","value out of range");
-			if (actor || prop)
+			if (effect || actor || prop)
 			{
 				if (!p.writable || VisualHandoff::Requested() || (prop && !p.active))
 					return CmdResult::Err("not_ready","当前无法控制显隐");
 				if (const auto guard = MutationGuardLocked(); !guard.ok) return guard;
 				const auto& list = actor ? p.actors : p.props;
-				if (action!="scan" && action!="restoreActors" && action!="allProps" &&
+				if (!effect && action!="scan" && action!="restoreActors" && action!="allProps" &&
 					std::none_of(list.begin(),list.end(),[&](const auto& r){
 						return r.writable && (action=="group" ? r.group : r.key)==key;
 					})) return CmdResult::Err("stale","项目已失效");

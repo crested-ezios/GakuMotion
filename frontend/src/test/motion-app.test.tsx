@@ -162,3 +162,17 @@ describe('MotionApp shell', () => {
     expect(document.documentElement.lang).toBe('zh-TW')
   })
 })
+
+import { PerformanceSettings } from '@/motion/components/PerformanceSettings'
+
+it('routes only the requested effect and hides Live controls in photography', async () => {
+  const panel = await bridge.request('performance.get', {})
+  const send = vi.fn().mockResolvedValue(undefined)
+  const props = { effects: panel.effects!, locked: false, send }
+  const view = render(<PerformanceSettings {...props} state={{ ...panel, active: true }} />)
+  await userEvent.click(screen.getByRole('checkbox', { name: /Paraffin/ }))
+  expect(send).toHaveBeenCalledWith('paraffin', 0)
+  view.rerender(<PerformanceSettings {...props} state={{ ...panel, live: false }} locked />)
+  expect(screen.queryByRole('checkbox', { name: /Paraffin/ })).toBeNull()
+  expect(screen.getAllByRole('checkbox')[0]).toBeDisabled()
+})

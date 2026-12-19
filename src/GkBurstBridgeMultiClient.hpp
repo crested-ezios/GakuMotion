@@ -15,6 +15,7 @@ namespace GakuMotion {
 class BurstBridgeMultiClient {
     friend struct BurstBridgeMultiClientTestAccess;
 public:
+    bool SupportsSceneForces() const { return supportsSceneForceFilter_; }
     struct Slot {
         GbbContext token{}; void* actor{};
         NativeSwingRenderHistory renderHistory;
