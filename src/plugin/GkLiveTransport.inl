@@ -1,0 +1,148 @@
+// Included by the optional Live viewing guard on the Unity thread.
+namespace LiveTransport
+{
+    template<class T>
+    inline bool Read(const void* method, void* object, T& value)
+    {
+        if (!method || !object || !g_faceRuntime.invoke || !g_safeBones.unbox) return false;
+        void* ex = nullptr;
+        void* boxed = g_faceRuntime.invoke(method, object, nullptr, &ex);
+        void* raw = boxed && !ex ? g_safeBones.unbox(boxed) : nullptr;
+        if (!raw) return false;
+        std::memcpy(&value, raw, sizeof(value));
+        return true;
+    }
+
+    struct Fitters
+    {
+        void* fitterClass{};
+        void* fitter{};
+        const void* getRatio{};
+        unsigned count{};
+        float ratio{};
+    };
+
+    inline Fitters FindFitters(int ownerScene)
+    {
+        if (!ownerScene || !g_gameAssembly) return {};
+        const auto md = StageLoader::metadata;
+        void* viewClass = FindClass("Assembly-CSharp.dll", "Campus.Live", "LiveSceneContentView");
+        void* fitterClass = FindClass("UnityEngine.UI.dll", "UnityEngine.UI", "AspectRatioFitter");
+        if (!viewClass || !fitterClass || !il2cpp_class_get_type || !il2cpp_type_get_object ||
+            !StageLoader::findAll || !StageLoader::componentGo || !StageLoader::goScene || !StageLoader::arrayLength ||
+            !StageLoader::newHandle || !StageLoader::freeHandle || !g_faceRuntime.findField || !g_faceRuntime.fieldType ||
+            !g_faceRuntime.fieldFlags || !g_faceRuntime.typeCode || !g_faceRuntime.readField || !md.classFromType) return {};
+        void* field = g_faceRuntime.findField(viewClass, "_aspectRatioFitter");
+        void* fieldType = field ? g_faceRuntime.fieldType(field) : nullptr;
+        const void* getRatio = md.Find(fitterClass, "get_aspectRatio", false, {0x0c}, {});
+        if (!fieldType || (g_faceRuntime.fieldFlags(field) & 0x10) || g_faceRuntime.typeCode(fieldType) != 0x12 ||
+            md.classFromType(fieldType) != fitterClass || !getRatio) return {};
+        void* type = il2cpp_class_get_type(viewClass);
+        void* typeObject = type ? il2cpp_type_get_object(type) : nullptr;
+        bool includeInactive = false; void* args[]{typeObject, &includeInactive};
+        void* array = typeObject ? StageLoader::Invoke(StageLoader::findAll, nullptr, args) : nullptr;
+        auto pin = array ? StageLoader::newHandle(array, false) : 0;
+        if (!pin) return {};
+        struct Release { StageLoader::Handle pin; ~Release() { StageLoader::freeHandle(pin); } } release{pin};
+        const uintptr_t count = StageLoader::arrayLength(array);
+        if (count > 128) return {};
+        auto items = reinterpret_cast<void**>(static_cast<char*>(array) + 32);
+        Fitters result{fitterClass, nullptr, getRatio};
+        for (uintptr_t i = 0; i < count; ++i) {
+            void* view = items[i];
+            void* go = view ? StageLoader::Invoke(StageLoader::componentGo, view) : nullptr;
+            if (!go || StageLoader::SceneOfFreshGo(go) != ownerScene) continue;
+            void* fitter = nullptr; g_faceRuntime.readField(view, field, &fitter);
+            float current = 0;
+            if (fitter && CameraBridge::IsAlive(fitter) && Read(getRatio, fitter, current) && std::isfinite(current)) {
+                result.fitter = fitter;
+                result.ratio = current;
+                ++result.count;
+            }
+        }
+        return result;
+    }
+
+    inline bool Invoke(const void* method, void* object, void* argument)
+    {
+        if (!method || !object || !g_faceRuntime.invoke) return false;
+        void* exception = nullptr;
+        void* args[]{argument};
+        g_faceRuntime.invoke(method, object, argument ? args : nullptr, &exception);
+        return exception == nullptr;
+    }
+
+
+    inline bool SetWide(void* presenter, int scene, bool enable)
+    {
+        auto ui = FindFitters(scene);
+        const float wide = 16.f/9.f, normal = 2.35f;
+        if (ui.count != 1 || std::abs(ui.ratio-(enable?normal:wide)) > .005f) return false;
+        auto& md = StageLoader::metadata;
+        void* cls = FindClass("Assembly-CSharp.dll","Campus.Live","LiveSceneCameraHelper");
+        void* field = g_faceRuntime.InstanceField(presenter,"_cameraHelper",0x12);
+        void* helper{};
+        if (field && g_faceRuntime.readField) g_faceRuntime.readField(presenter,field,&helper);
+        if (!helper || !cls || g_faceRuntime.objectClass(helper)!=cls) return false;
+        auto camera = md.Find(cls,"SetVLCameraAspectRatio",false,{0x01},{{0x02}});
+        auto ratio = md.Find(ui.fitterClass,"set_aspectRatio",false,{0x01},{{0x0c}});
+        float desired = enable ? wide : normal;
+        if (!ratio || !Invoke(camera,helper,&enable)) return false;
+        float actual{};
+        if (Invoke(ratio,ui.fitter,&desired) && Read(ui.getRatio,ui.fitter,actual) &&
+            std::abs(actual-desired)<.005f) return true;
+        enable = !enable;
+        Invoke(camera,helper,&enable);
+        Invoke(ratio,ui.fitter,&ui.ratio);
+        return false;
+    }
+
+    inline void Tick(const SceneOwnerRuntime::Observation& sample,
+                     const GakuMotion::live_takeover::RuntimeAccess& access, bool blocked)
+    {
+        using namespace GakuMotion::live_takeover;
+        using namespace GakuMotion::live_pre_end;
+        static Loop loop;
+        static uintptr_t owner{};
+        static int scene{}, held{};
+        static bool repeat{}, wide{};
+        if (owner!=sample.owner.presenterIdentity || scene!=sample.owner.sceneHandle)
+        {
+            owner=sample.owner.presenterIdentity; scene=sample.owner.sceneHandle;
+            repeat=wide=false;
+            loop.Reset();
+        }
+        void* presenter=sample.livePresenter;
+        DWORD pid{};
+        GetWindowThreadProcessId(GetForegroundWindow(),&pid);
+        int key=0;
+        if (pid==GetCurrentProcessId() && (GetAsyncKeyState(VK_CONTROL)&0x8000) && (GetAsyncKeyState(VK_MENU)&0x8000))
+            for (int k : {VK_F6,VK_F7,VK_F8,VK_LEFT,VK_RIGHT,VK_HOME})
+                if (GetAsyncKeyState(k)&0x8000) key=k;
+        const int pressed=held==key ? 0 : key;
+        held=key;
+        if (!repeat && !wide && !pressed) return;
+        if (!g_liveViewingGate.Allows(g_liveApi,access,presenter)) return;
+        if (blocked)
+        {
+            repeat=false;
+            loop.Reset();
+            if (wide && SetWide(presenter,scene,false)) wide=false;
+            return;
+        }
+        const auto state=Observe(g_liveApi,access,presenter);
+        if (!state.confirmed) return;
+        if (pressed==VK_F8 && SetWide(presenter,scene,!wide)) wide=!wide;
+        if (pressed==VK_F7) repeat=!repeat;
+        if (pressed==VK_F6) { SetPaused(g_liveApi,access,presenter,!state.paused); return; }
+        if (pressed==VK_HOME || pressed==VK_LEFT || pressed==VK_RIGHT)
+        {
+            loop.Reset();
+            Seek(g_liveApi,access,presenter,pressed==VK_HOME ? 0.f :
+                std::clamp(state.time+(pressed==VK_LEFT ? -5.f : 5.f),0.f,state.duration));
+            return;
+        }
+        auto act=loop.Step({owner,scene,repeat,true,state.paused,false,state.time,state.duration,1.f,GetTickCount64()*.001});
+        if (act==Action::Failed || (act==Action::SeekStart && !Seek(g_liveApi,access,presenter,0.f))) repeat=false;
+    }
+}

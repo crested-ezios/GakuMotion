@@ -37,6 +37,7 @@
 #include "GakuPhysicsDiagnostics.h"
 #include "plugin/GkAutoToolsAdapter.hpp"
 #include <windows.h>
+#include "GkLivePreEndLoop.hpp"
 #include <mmsystem.h>
 #include <commdlg.h>
 #include <fstream>
