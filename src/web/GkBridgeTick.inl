@@ -672,12 +672,14 @@ namespace GakuMotion::webpanel
 
 				// 5. formation
 				const bool hasLoadedMotion = !core_.loadedMotionKey.empty();
-				formationDirty = coldCache || lastHideUnbound_ != core_.hideUnboundPhotographyActors ||
+				const auto visualStatus = VisualHandoff::Status();
+				formationDirty = coldCache || lastVisualStatus_ != visualStatus || lastHideUnbound_ != core_.hideUnboundPhotographyActors ||
 					!detail_tick::FormationEqual(core_.formation, hasLoadedMotion,
 						lastFormationState_, lastFormationHasLoadedMotion_);
 				if (formationDirty)
 				{
 					lastFormationState_ = core_.formation;
+					lastVisualStatus_ = visualStatus;
 					lastHideUnbound_ = core_.hideUnboundPhotographyActors;
 					lastFormationHasLoadedMotion_ = hasLoadedMotion;
 					formation = FormationJsonLocked();

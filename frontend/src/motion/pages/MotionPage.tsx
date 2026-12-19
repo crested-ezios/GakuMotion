@@ -103,9 +103,15 @@ export function MotionPage() {
         bodyClassName="px-3.5 pb-3 pt-1"
       >
         <ActorSlotStrip />
+        {!!formation.visualHandoff && (
+          <p role="status" className="mt-2 text-xs text-muted-foreground">
+            {t(lang, formation.visualHandoff === 2 ? 'motion.actorsOwn' : 'motion.actorsWait')}
+          </p>
+        )}
         {supports('formation.hideUnbound') && (
           <Label className="mt-2 flex items-center gap-2">
             <Checkbox
+              disabled={!!formation.visualHandoff}
               checked={formation.hideUnboundPhotographyActors ?? true}
               onCheckedChange={(value) => void motionStore.setHideUnbound(value === true)}
             />

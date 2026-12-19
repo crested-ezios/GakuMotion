@@ -2034,6 +2034,12 @@ static void TestM4PortraitsAndFormation()
 		return event.find("formation.changed") != std::string::npos &&
 			event.find("\"hideUnboundPhotographyActors\":false") != std::string::npos;
 	}), "visibility-only change reaches other panels");
+	GakuMotion::VisualHandoff::Request(1);
+	auto waiting = f.Req("state.get");
+	Check(waiting.find("\"visualHandoff\":1") != std::string::npos, "pending handoff reported");
+	GakuMotion::VisualHandoff::Request(0);
+	Check(f.Req("state.get").find("\"visualHandoff\":0") != std::string::npos,
+		"handback reported without changing the preference");
 	Check(!f.Ok(f.Req("formation.swapSlots", "{\"fromSlotIndex\":0,\"toSlotIndex\":99}")),
 		"formation.swapSlots rejects out-of-range index");
 }

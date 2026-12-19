@@ -248,12 +248,29 @@ describe('SettingsPage', () => {
 })
 
 describe('MotionPage', () => {
+  it('keeps visibility preference while Actors takes and returns control', () => {
+    render(<MotionPage />)
+    const base = motionStore.getState().formation
+    const toggle = screen.getByRole('checkbox', { name: /隐藏未接管角色/ })
+    act(() => bridge.push('formation.changed', { ...base, visualHandoff: 1 }))
+    expect(toggle).toBeDisabled()
+    expect(screen.getByText(/正在为 GakuActors/)).toBeInTheDocument()
+    act(() => bridge.push('formation.changed', { ...base, visualHandoff: 2 }))
+    expect(screen.getByText(/GakuActors 正在控制/)).toBeInTheDocument()
+    act(() => bridge.push('formation.changed', { ...base, visualHandoff: 0 }))
+    expect(toggle).toBeEnabled()
+    expect(toggle).toBeChecked()
+  })
+
   it('toggles photography visibility in the formation panel', async () => {
     render(<MotionPage />)
     const toggle = screen.getByRole('checkbox', { name: /隐藏未接管角色/ })
     expect(toggle).toBeChecked()
     await userEvent.setup().click(toggle)
     await waitFor(() => expect(motionStore.getState().formation.hideUnboundPhotographyActors).toBe(false))
+    expect(toggle).not.toBeChecked()
+    const formation = motionStore.getState().formation
+    act(() => bridge.push('formation.changed', { ...formation, revision: formation.revision + 1 }))
     expect(toggle).not.toBeChecked()
   })
 

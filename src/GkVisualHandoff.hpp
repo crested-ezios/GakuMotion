@@ -29,6 +29,12 @@ namespace GakuMotion::VisualHandoff
 		return 1;
 	}
 
+	inline uint32_t Status()
+	{
+		const auto value = state.load();
+		return (value & Released) ? 2u : (value & Pending) ? 1u : 0u;
+	}
+
 	inline bool Requested() { return (state.load() & Pending) != 0; }
 	inline uint32_t IsReleased() { return (state.load() & Released) != 0; }
 }

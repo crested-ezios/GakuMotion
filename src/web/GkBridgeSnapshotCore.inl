@@ -227,6 +227,7 @@ namespace GakuMotion::webpanel
 			",\"verified\":" + JBool(fm.verified) +
 			",\"isGroupSong\":" + JBool(fm.isGroupSong) +
 			",\"trackPositionCount\":" + JNum(fm.trackPositionCount) +
+			",\"visualHandoff\":" + JNum(VisualHandoff::Status()) +
 			",\"hideUnboundPhotographyActors\":" + JBool(core_.hideUnboundPhotographyActors) +
 			",\"slotCount\":" + JNum(fm.slotCount) +
 			",\"selectedSlotIndex\":" + JNum(fm.selectedSlotIndex) +

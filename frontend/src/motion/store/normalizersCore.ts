@@ -240,6 +240,8 @@ export function normalizeFormation(raw: unknown): StageFormation {
     verified: asBool(obj.verified, false),
     isGroupSong: asBool(obj.isGroupSong, false),
     trackPositionCount: Math.max(1, asNum(obj.trackPositionCount, 1)),
+    visualHandoff: obj.visualHandoff === 1 || obj.visualHandoff === 2 ? obj.visualHandoff : 0,
+    hideUnboundPhotographyActors: asBool(obj.hideUnboundPhotographyActors, true),
     slotCount,
     selectedSlotIndex: Math.min(Math.max(0, asNum(obj.selectedSlotIndex, 0)), slotCount - 1),
     revision: asNum(obj.revision, 1),
