@@ -35,7 +35,16 @@ namespace GakuMotion::stage_load
         injection::OwnerSnapshot owner;
         std::string target;
 
-        void Clear() { owner = {}; target.clear(); }
+        std::string nativeKey;
+        injection::OwnerSnapshot nativeOwner;
+        void Clear() { owner = {}; target.clear(); nativeKey.clear(); nativeOwner = {}; }
+        void RecordNative(const injection::OwnerSnapshot& current, std::string_view key)
+        {
+            if (current.AllowedContext() != injection::Context::Photography ||
+                !(key.starts_with("env_3d_photo_") || key.starts_with("env_3d_adv_"))) return;
+            nativeOwner = current;
+            nativeKey = key;
+        }
         bool Record(const injection::OwnerSnapshot& current, std::string_view key)
         {
             if (current.AllowedContext() != injection::Context::Photography || !IsTarget(key)) return false;
@@ -45,13 +54,18 @@ namespace GakuMotion::stage_load
         }
         void Observe(const injection::OwnerSnapshot& current, bool ownerUnloaded = false)
         {
-            if (ownerUnloaded || (current.Valid() && !owner.SameOwner(current))) Clear();
+            if (ownerUnloaded) { Clear(); return; }
+            if (!current.Valid()) return;
+            if (!owner.SameOwner(current)) { owner = {}; target.clear(); }
+            if (!nativeOwner.SameOwner(current)) { nativeOwner = {}; nativeKey.clear(); }
         }
         injection::Context Context(std::string_view activeScene, std::string_view presenterScene,
             const injection::OwnerSnapshot& current) const noexcept
         {
             const auto native = injection::PreviewContext(activeScene, presenterScene, current);
             if (native != injection::Context::Unknown) return native;
+            if (!nativeKey.empty() && nativeKey == activeScene && presenterScene == "Photography" &&
+                nativeOwner.SameOwner(current)) return injection::Context::Photography;
             return !target.empty() && IsTarget(target) && activeScene == target &&
                 presenterScene == "Photography" && owner.SameOwner(current) &&
                 current.role == injection::OwnerRole::Photography

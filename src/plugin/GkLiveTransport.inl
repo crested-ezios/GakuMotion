@@ -79,6 +79,17 @@ namespace LiveTransport
         const float wide = 16.f/9.f, normal = 2.35f;
         if (ui.count != 1 || std::abs(ui.ratio-(enable?normal:wide)) > .005f) return false;
         auto& md = StageLoader::metadata;
+        // Unity may already have reassigned the Live camera to Home while
+        // the presenter and its UI still exist. Only undo our own aspect.
+        static uintptr_t previewCamera{};
+        void* current = CameraBridge::getMain ? CameraBridge::getMain(nullptr) : nullptr;
+        if (!current || !CameraBridge::IsAlive(current)) return false;
+        auto aspect = md.Find(g_faceRuntime.objectClass(current),"get_aspect",false,{0x0c},{});
+        float observed{};
+        if (!Read(aspect,current,observed) || !std::isfinite(observed)) return false;
+        const bool ownsAspect = previewCamera == reinterpret_cast<uintptr_t>(current) &&
+            std::abs(observed-wide) < .005f;
+        if (enable && std::abs(observed-normal) > .005f) return false;
         void* cls = FindClass("Assembly-CSharp.dll","Campus.Live","LiveSceneCameraHelper");
         void* field = g_faceRuntime.InstanceField(presenter,"_cameraHelper",0x12);
         void* helper{};
@@ -87,10 +98,18 @@ namespace LiveTransport
         auto camera = md.Find(cls,"SetVLCameraAspectRatio",false,{0x01},{{0x02}});
         auto ratio = md.Find(ui.fitterClass,"set_aspectRatio",false,{0x01},{{0x0c}});
         float desired = enable ? wide : normal;
-        if (!ratio || !Invoke(camera,helper,&enable)) return false;
+        if (!ratio) return false;
+        if (!enable && !ownsAspect) {
+            previewCamera = 0;
+            return Invoke(ratio,ui.fitter,&desired);
+        }
+        if (!Invoke(camera,helper,&enable)) return false;
         float actual{};
         if (Invoke(ratio,ui.fitter,&desired) && Read(ui.getRatio,ui.fitter,actual) &&
-            std::abs(actual-desired)<.005f) return true;
+            std::abs(actual-desired)<.005f) {
+            previewCamera = enable ? reinterpret_cast<uintptr_t>(current) : 0;
+            return true;
+        }
         enable = !enable;
         Invoke(camera,helper,&enable);
         Invoke(ratio,ui.fitter,&ui.ratio);

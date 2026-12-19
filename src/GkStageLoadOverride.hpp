@@ -83,6 +83,15 @@ namespace StageLoadOverride
                 "[GakuMotion][StageLoad] key entry allowed=%d main=%d runtime=%d original=%s time=%d",
                 allowed, main, runtime, observed.c_str(), timeType);
         }
+        // A new native room may already be active when its key is requested.
+        // Bind the original photography request to the verified presenter, never to a scene prefix alone.
+        if (main && runtime && enabled.load() && g_activeSceneVerified &&
+            !GakuMotion::VisualHandoff::Requested() && !StageInterop::OwnsPhotographyBackground() &&
+            g_verifiedOwnerSceneName == "Photography")
+        {
+            std::string native;
+            if (ReadKey(result, native)) GakuMotion::stage_load::receipt.RecordNative(g_sceneOwner, native);
+        }
         if (!allowed) return result;
         const std::string replacement = GakuMotion::Core::Instance().stageManager.GetLoadReplacementKey();
         if (!GakuMotion::stage_load::IsTarget(replacement)) return result;

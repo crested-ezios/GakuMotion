@@ -390,8 +390,9 @@ namespace LiveTimelineProps
 			s_lastSceneName.clear();
 		}
 		g_verifiedActiveSceneHandle = g_activeSceneVerified ? activeHandle : 0;
-		if (GakuMotion::stage_load::receipt.owner.Valid() &&
-			SceneOwnerRuntime::ConfirmedUnloaded(GakuMotion::stage_load::receipt.owner.sceneHandle))
+		const auto& rooms = GakuMotion::stage_load::receipt;
+		if ((rooms.owner.Valid() && SceneOwnerRuntime::ConfirmedUnloaded(rooms.owner.sceneHandle)) ||
+			(rooms.nativeOwner.Valid() && SceneOwnerRuntime::ConfirmedUnloaded(rooms.nativeOwner.sceneHandle)))
 			GakuMotion::stage_load::receipt.Clear();
 		const auto ownerObservation = SceneOwnerRuntime::Read(name, forceOwnerRead || g_pendingProtectionFault.load(std::memory_order_acquire));
 		g_sceneOwner = ownerObservation.owner;

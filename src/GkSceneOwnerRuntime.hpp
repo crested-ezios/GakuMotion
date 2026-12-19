@@ -53,6 +53,48 @@ namespace SceneOwnerRuntime
 		return ready;
 	}
 
+	// Keep a GC handle only for the current photography presenter. Its nested
+	// costume panel can open without a scene or TopScreen transition.
+	inline StageLoader::Handle photoRoot{};
+	inline void ReleasePhotoRoot()
+	{
+		if (photoRoot && StageLoader::freeHandle) StageLoader::freeHandle(photoRoot);
+		photoRoot = {};
+	}
+	inline bool PhotoPanelClear()
+	{
+		void* object = photoRoot && handleTarget ? handleTarget(photoRoot) : nullptr;
+		if (!object || reinterpret_cast<uintptr_t>(object) != cached.owner.presenterIdentity ||
+			!g_faceRuntime.readField) return false;
+		for (const char* name : {"_settingContent", "_costumeSettingPresenter", "_view"})
+		{
+			void* field = g_faceRuntime.InstanceField(object, name, 0x12);
+			if (!field) return false;
+			void* child{};
+			g_faceRuntime.readField(object, field, &child);
+			if (!child) return true;
+			object = child;
+		}
+		if (!StageLoader::assignable(StageLoader::componentClass, g_faceRuntime.objectClass(object))) return false;
+		// The view can remain instantiated while its root CanvasGroup is hidden.
+		void* groupField = g_faceRuntime.InstanceField(object, "_rootCanvasGroup", 0x12);
+		void* group{};
+		if (groupField) g_faceRuntime.readField(object, groupField, &group);
+		if (group) object = group;
+		void* go = StageLoader::Invoke(StageLoader::componentGo, object);
+		if (!go) return false;
+		static const auto active = StageLoader::metadata.Find(g_faceRuntime.objectClass(go),
+			"get_activeInHierarchy", false, {0x02}, {});
+		void* boxed = active ? StageLoader::Invoke(active, go) : nullptr;
+		auto value = boxed ? static_cast<bool*>(g_safeBones.unbox(boxed)) : nullptr;
+		if (!value || !*value || !group) return value && !*value;
+		static const auto alpha = StageLoader::metadata.Find(g_faceRuntime.objectClass(group),
+			"get_alpha", false, {0x0c}, {});
+		void* opacity = alpha ? StageLoader::Invoke(alpha, group) : nullptr;
+		auto visible = opacity ? static_cast<float*>(g_safeBones.unbox(opacity)) : nullptr;
+		return visible && *visible == 0.f;
+	}
+
 	inline Observation ReadCandidate(void* root)
 	{
 		Observation result;
@@ -99,6 +141,11 @@ namespace SceneOwnerRuntime
 			void* top = g_faceRuntime.invoke(GakuMotion::capture::topScreenMetadata, root, nullptr, &exception);
 			if (exception) { result.reason = "current-top-screen-unconfirmed"; return result; }
 			owner.costumePage = GakuMotion::capture::IsCurrentCostumePage(top ? g_faceRuntime.objectClass(top) : nullptr);
+		}
+		if (klass == photoClass && (!photoRoot || handleTarget(photoRoot) != root))
+		{
+			ReleasePhotoRoot();
+			photoRoot = StageLoader::newHandle(root, false);
 		}
 		owner.confirmed = true;
 		result.reason = owner.AllowedContext() != GakuMotion::injection::Context::Unknown
@@ -240,6 +287,12 @@ namespace SceneOwnerRuntime
 	{
 		using namespace GakuMotion::stage_load;
 		receipt.Observe(cached.owner);
+		if (cached.owner.role == GakuMotion::injection::OwnerRole::Photography && !PhotoPanelClear())
+		{
+			cached.context = GakuMotion::injection::Context::Unknown;
+			cached.reason = "photography-costume-active-or-unconfirmed";
+			return cached;
+		}
 		cached.context = ResolvePreview(receipt, cached.owner, cached.sceneName, activeScene, ReadOwnedVenue);
 		if (cached.owner.role == GakuMotion::injection::OwnerRole::Photography)
 			cached.reason = cached.context == GakuMotion::injection::Context::Photography
@@ -262,6 +315,7 @@ namespace SceneOwnerRuntime
 			}
 		}
 		auto fresh = Scan(activeScene);
+		if (fresh.owner.role != GakuMotion::injection::OwnerRole::Photography) ReleasePhotoRoot();
 		if (fresh.livePresenter) { cached = {}; cachedFrame = INT_MIN; return fresh; }
 		cached = fresh; // Values only: no managed root or array survives the call.
 		cachedFrame = frame;
@@ -273,6 +327,7 @@ namespace SceneOwnerRuntime
 
 	inline void Shutdown()
 	{
+		ReleasePhotoRoot();
 		if (liveTypeHandle && StageLoader::freeHandle) StageLoader::freeHandle(liveTypeHandle);
 		liveTypeHandle = nullptr;
 		if (typeHandle && StageLoader::freeHandle) StageLoader::freeHandle(typeHandle);
