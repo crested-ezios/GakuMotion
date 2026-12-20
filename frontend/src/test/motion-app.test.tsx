@@ -182,7 +182,7 @@ it('routes only the requested effect and hides Live controls in photography', as
   const props = { effects: panel.effects!, locked: false, send }
   const view = render(<PerformanceSettings {...props} state={{ ...panel, active: true }} />)
   expect(screen.queryByText(/Paraffin/)).toBeNull()
-  expect(screen.getByText('过滤场景风力')).toBeVisible()
+  expect(screen.getByRole('checkbox', { name: '过滤场景风力' })).toBeChecked()
   expect(screen.getByTestId('physics-runtime')).not.toHaveTextContent('原生物理已生效')
   expect(screen.queryByText('游戏音频')).toBeNull()
   view.rerender(<PerformanceSettings {...props} stageOnly state={{ ...panel, active: true, effects: props.effects }} />)

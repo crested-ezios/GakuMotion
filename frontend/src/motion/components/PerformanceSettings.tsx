@@ -107,8 +107,8 @@ export function PerformanceSettings({ stageOnly = false, advanced, state, effect
     </PropertySection>
   </>
   return <>
-    <PropertySection moduleId="arms" title="角色物理" bodyClassName={body}>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs" data-testid="physics-runtime">
+    <PropertySection moduleId="arms" title="角色物理" bodyClassName="px-3.5 py-3">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pb-3 text-xs" data-testid="physics-runtime">
           <span className="text-muted-foreground">{tSlot(Math.max(0, selected))} · {tr('设定', 'Target', '設定', '設定')} {physicsBackendLabel(lang, e.backend)}</span>
           <span className="ml-auto inline-flex items-center gap-1.5 font-medium" title={raw}>
             <span aria-hidden className={'size-1.5 rounded-full ' + (mode === 'native' ? 'bg-emerald-500' : mode === 'failed' || mode === 'release' ? 'bg-warning' : mode === 'builtin' ? 'bg-primary' : 'bg-muted-foreground')} />
@@ -116,7 +116,9 @@ export function PerformanceSettings({ stageOnly = false, advanced, state, effect
           </span>
           {detail && <span className={hint}>{detail}</span>}
         </div>
-        {toggle('wind', tr('过滤场景风力', 'Filter scene forces', 'シーンの風を除外', '過濾場景風力'), native ? !e.forceSupported : !state.active)}
+        <div className="flex items-center pt-3 pb-1">
+          {toggle('wind', tr('过滤场景风力', 'Filter scene forces', 'シーンの風を除外', '過濾場景風力'), native ? !e.forceSupported : !state.active)}
+        </div>
     </PropertySection>
     {advanced && createPortal(<>
       <div className="order-first"><Section title="手臂校准" summary={slots[e.armSlot] ?? '—'} bodyClassName={body}>

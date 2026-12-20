@@ -557,7 +557,8 @@ describe('Phase 2 C++ wire contract & crash resilience', () => {
     await user.click(screen.getByRole('button', { name: '动作' }))
     expect(screen.getByTestId('actor-slot-strip')).toBeInTheDocument()
 
-    await user.click(screen.getByText('高级动作设置'))
+    expect(screen.getByRole('heading', { name: '高级动作设置' })).toBeVisible()
+    expect(screen.queryByTestId('bone-section')).toBeNull()
     await user.click(screen.getByText('角色模型调整'))
     await user.click(screen.getByRole('button', { name: '头部' }))
     const editor = screen.getByTestId('bone-editor')

@@ -282,7 +282,7 @@ export function MotionPage() {
         )}
 
         {hasTools && <PerformanceControls onLiveChange={setInLive} tracks={tracks} advanced={advanced} rail={rail} />}
-        <CollapsiblePropertySection moduleId="advanced" title="高级动作设置" summary="手臂校准 · 模型调整 · 显隐 · 诊断" bodyClassName="p-3">
+        <PropertySection moduleId="advanced" title="高级动作设置" divided={false} bodyClassName="p-3">
           <div ref={setAdvanced} className="flex flex-col gap-3">
           {selectedSlot?.occupied && (
             <CollapsiblePropertySection title="角色模型调整"
@@ -293,7 +293,7 @@ export function MotionPage() {
             </CollapsiblePropertySection>
         )}
           </div>
-        </CollapsiblePropertySection>
+        </PropertySection>
       </div>
       <div ref={setRail} className="live-stack" hidden={!showProgress} />
 
