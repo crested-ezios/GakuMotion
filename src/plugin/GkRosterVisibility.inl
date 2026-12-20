@@ -2,6 +2,8 @@ namespace RosterVisibility
 {
     using Mask = std::vector<ModelRendererMask::Entry>;
     inline std::unordered_map<uint64_t,Mask> masks;
+    // Keep a prior prop-only snapshot underneath a temporary whole-actor mask.
+    inline std::unordered_map<uint64_t,Mask> savedProps;
     inline uint64_t epoch{};
     inline std::unordered_set<uint64_t> attachedOnly;
     inline bool Restore()
@@ -10,6 +12,12 @@ namespace RosterVisibility
         {
             if (!ModelRendererMask::Apply(i->second,false)) { ++i; continue; }
             ModelRendererMask::Release(i->second);
+            if (auto previous=savedProps.extract(i->first); !previous.empty()) {
+                i->second=std::move(previous.mapped());
+                attachedOnly.insert(i->first);
+                continue;
+            }
+            attachedOnly.erase(i->first);
             i=masks.erase(i);
         }
         return masks.empty();
@@ -18,6 +26,8 @@ namespace RosterVisibility
     {
         for (auto& pair:masks) ModelRendererMask::Release(pair.second);
         masks.clear();
+        for (auto& pair:savedProps) ModelRendererMask::Release(pair.second);
+        savedProps.clear();
         attachedOnly.clear();
     }
     inline bool AttachedProp(void* renderer, void* root)
@@ -74,13 +84,20 @@ namespace RosterVisibility
             if (panel.value) PhotographyMask::shown.erase(entry.token);
             else PhotographyMask::shown.insert(entry.token);
         }
-        if (panelCommand && bool(panel.value)==(old!=masks.end())) return;
-        if (old!=masks.end())
+        const bool layerActor=panelCommand && panel.Is("actor") && old!=masks.end() && attachedOnly.contains(entry.token);
+        if (panelCommand && bool(panel.value)==(old!=masks.end() && !layerActor)) return;
+        if (old!=masks.end() && !layerActor)
         {
             if (ModelRendererMask::Apply(old->second,false))
             {
                 ModelRendererMask::Release(old->second);
-                masks.erase(old);
+                if (auto previous=savedProps.extract(entry.token); !previous.empty()) {
+                    old->second=std::move(previous.mapped());
+                    attachedOnly.insert(entry.token);
+                } else {
+                    attachedOnly.erase(entry.token);
+                    masks.erase(old);
+                }
             }
             return;
         }
@@ -90,16 +107,23 @@ namespace RosterVisibility
         if (!go || StageLoader::SceneOfFreshGo(go)!=g_sceneOwner.sceneHandle) return;
         void* root=HelperGetComponentTransform(actor);
         const bool props=panelCommand ? panel.Is("attached") : (GetAsyncKeyState(VK_SHIFT)&0x8000)!=0;
-        if (props) attachedOnly.insert(entry.token); else attachedOnly.erase(entry.token);
         Mask mask;
         if (!ModelRendererMask::Capture(actor,mask,[&](void* renderer){
             return !props || AttachedProp(renderer,root);
         })) return;
+        if (layerActor) {
+            savedProps.emplace(entry.token,std::move(old->second));
+            masks.erase(old);
+        }
+        if (props) attachedOnly.insert(entry.token); else attachedOnly.erase(entry.token);
         auto& saved=masks.emplace(entry.token,std::move(mask)).first->second;
         if (!ModelRendererMask::Apply(saved,true) && ModelRendererMask::Apply(saved,false))
         {
             ModelRendererMask::Release(saved);
-            masks.erase(entry.token);
+            if (auto previous=savedProps.extract(entry.token); !previous.empty()) {
+                saved=std::move(previous.mapped());
+                attachedOnly.insert(entry.token);
+            } else masks.erase(entry.token);
         }
     }
 }

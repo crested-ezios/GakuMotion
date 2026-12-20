@@ -388,7 +388,9 @@ describe('Phase 2 C++ wire contract & crash resilience', () => {
 
     await waitFor(() => expect(screen.getByTestId('library-page')).toBeInTheDocument())
     await user.click(screen.getByRole('button', { name: '舞台' }))
-    await user.click(screen.getByText('高级场景编辑'))
+    expect(screen.getByRole('heading', { name: '高级场景编辑' })).toBeVisible()
+    expect(screen.queryByLabelText('自定义场景节点')).toBeNull()
+    await user.click(screen.getByText('场景节点管理'))
     await user.click(screen.getByLabelText('自定义场景节点'))
 
     await waitFor(() => expect(screen.getByText('StageRoot')).toBeInTheDocument())
@@ -431,7 +433,9 @@ describe('Phase 2 C++ wire contract & crash resilience', () => {
 
     await waitFor(() => expect(screen.getByTestId('library-page')).toBeInTheDocument())
     await user.click(screen.getByRole('button', { name: '舞台' }))
-    await user.click(screen.getByText('高级场景编辑'))
+    expect(screen.getByRole('heading', { name: '高级场景编辑' })).toBeVisible()
+    expect(screen.queryByLabelText('自定义场景节点')).toBeNull()
+    await user.click(screen.getByText('场景节点管理'))
     await user.click(screen.getByLabelText('自定义场景节点'))
     await screen.findByText('Helper')
 

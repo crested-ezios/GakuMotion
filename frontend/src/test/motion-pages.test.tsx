@@ -303,12 +303,19 @@ describe('MotionPage', () => {
   it('toggles a single actor from the slot footer while automatic hiding is available', async () => {
     const user = userEvent.setup()
     await bridge.request('performance.control', { action: 'takeover', value: 1, key: '', revision: 1, motion: '' })
+    const panel = await bridge.request('performance.get', {})
+    await bridge.request('performance.control', { action: 'attached', value: 1, key: panel.actors[1].key, revision: panel.revision, motion: '' })
     render(<MotionPage />)
-    const buttons = await screen.findAllByRole('button', { name: /^隐藏 · / })
-    expect(buttons.length).toBeGreaterThan(1)
-    await user.click(buttons[1])
-    await user.click(await screen.findByRole('button', { name: /^显示 · / }))
-    await waitFor(() => expect(screen.queryByRole('button', { name: /^显示 · / })).toBeNull())
+    const boxes = await screen.findAllByRole('checkbox', { name: /^隐藏人物 · / })
+    expect(boxes[1]).not.toBeChecked()
+    expect(boxes.length).toBeGreaterThan(1)
+    const selected = motionStore.getState().formation.selectedSlotIndex
+    await user.click(screen.getAllByText('隐藏人物')[1])
+    await waitFor(() => expect(boxes[1]).toBeChecked())
+    expect(boxes[0]).not.toBeChecked()
+    await user.click(boxes[1])
+    await waitFor(() => expect(boxes[1]).not.toBeChecked())
+    expect(motionStore.getState().formation.selectedSlotIndex).toBe(selected)
   })
 
   it('keeps the track chooser usable after unload and explains unmatched assignment on click', async () => {

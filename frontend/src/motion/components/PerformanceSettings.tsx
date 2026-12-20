@@ -92,17 +92,19 @@ export function PerformanceSettings({ stageOnly = false, advanced, state, effect
         {action('sample', tr('采样主角色', 'Sample lead', 'メインから取得', '取樣主角色'), !e.lighting)}
         {action('resetLight', tr('重置参数', 'Reset', 'リセット', '重設參數'), !e.lighting)}
       </div>
-      <fieldset disabled={!e.lighting || locked} className="min-w-0 space-y-3 disabled:pointer-events-none disabled:opacity-40">
-        {field('weight', tr('混合权重', 'Blend', 'ブレンド', '混合權重'), 0, 1, 0.01)}
-        {(['key', 'fill', 'rim'] as const).map(k => <div key={k} className={row + ' border-t border-border pt-2'}>
-          <input type="color" aria-label={lightNames[k] + ' RGB'} className="size-7 rounded border border-border bg-transparent"
-            value={'#' + e[`${k}Color`].toString(16).padStart(6, '0')} disabled={locked}
-            onChange={ev => void send(`${k}Color`, parseInt(ev.target.value.slice(1), 16))} />
-          {field(k, lightNames[k], 0, 10, 0.005)}
-          {k !== 'fill' && <>{field(`${k}X`, lightNames[k] + ' X', -180, 180, 1)}
-            {field(`${k}Y`, lightNames[k] + ' Y', -180, 180, 1)}</>}
-        </div>)}
-      </fieldset>
+      <Section title={tr('光照参数', 'Lighting parameters', '照明パラメーター', '光照參數')} defaultOpen={false}>
+        <fieldset disabled={!e.lighting || locked} className="min-w-0 space-y-3 disabled:pointer-events-none disabled:opacity-40">
+          {field('weight', tr('混合权重', 'Blend', 'ブレンド', '混合權重'), 0, 1, 0.01)}
+          {(['key', 'fill', 'rim'] as const).map(k => <div key={k} className={row + ' border-t border-border pt-2'}>
+            <input type="color" aria-label={lightNames[k] + ' RGB'} className="size-7 rounded border border-border bg-transparent"
+              value={'#' + e[`${k}Color`].toString(16).padStart(6, '0')} disabled={locked}
+              onChange={ev => void send(`${k}Color`, parseInt(ev.target.value.slice(1), 16))} />
+            {field(k, lightNames[k], 0, 10, 0.005)}
+            {k !== 'fill' && <>{field(`${k}X`, lightNames[k] + ' X', -180, 180, 1)}
+              {field(`${k}Y`, lightNames[k] + ' Y', -180, 180, 1)}</>}
+          </div>)}
+        </fieldset>
+      </Section>
       {e.lighting && e.lightingNotice && <p className={hint}>{e.lightingNotice}</p>}
     </PropertySection>
   </>

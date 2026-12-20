@@ -992,7 +992,8 @@ void MotionTick(void*, float)
 				RosterVisibility::Tick(core,true);
 				if (panel.Is("restoreActors") && !RosterVisibility::masks.empty()) panel.notice="部分角色尚未恢复";
 				for (const auto& actor:registry.Entries())
-					if (panel.key==std::to_string(actor.token) && RosterVisibility::masks.contains(actor.token)!=bool(panel.value))
+					if (panel.key==std::to_string(actor.token) &&
+                        (RosterVisibility::masks.contains(actor.token) && (!panel.Is("actor") || !RosterVisibility::attachedOnly.contains(actor.token)))!=bool(panel.value))
 						panel.notice="未找到可控制的网格，或显隐未确认";
 			}
 			if (!panel.writable) panel.dispatch=false;

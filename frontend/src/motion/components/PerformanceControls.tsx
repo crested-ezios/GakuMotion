@@ -240,17 +240,16 @@ export function PerformanceControls({ stageOnly = false, onLiveChange, tracks, a
       {tracks && state.actors.map(actor => {
         const target = document.getElementById(`gm-visibility-${actor.key}`)
         if (!target) return null
-        const action = t(lang, actor.hidden ? 'performance.show' : 'performance.hide')
+        const label = t(lang, 'performance.hideActor')
         return createPortal(
-          <Button type="button" size="sm" variant="ghost" className="mt-1 h-6 w-full text-xs"
-            disabled={locked || !actor.writable} aria-label={`${action} · ${actor.label || actor.key}`}
+          <Label className="mt-1 flex min-h-6 items-center justify-center gap-2 text-xs"
             onPointerDown={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}
-            onClick={event => {
-              event.stopPropagation()
-              void send(actor.group === 'attached' ? 'attached' : 'actor', Number(!actor.hidden), actor.key)
-            }}>
-            {action}
-          </Button>, target, actor.key)
+            onClick={event => event.stopPropagation()}>
+            <Checkbox checked={actor.hidden && actor.group !== 'attached'} disabled={locked || !actor.writable}
+              aria-label={`${label} · ${actor.label || actor.key}`}
+              onCheckedChange={checked => void send('actor', Number(checked), actor.key)} />
+            {label}
+          </Label>, target, actor.key)
       })}
       {tracks && createPortal(<TrackAssignments key={songKey + ':' + epoch} state={state} send={send} locked={locked} />,tracks)}
       {state.effects && <PerformanceSettings advanced={advanced} state={state} effects={state.effects} locked={locked}
