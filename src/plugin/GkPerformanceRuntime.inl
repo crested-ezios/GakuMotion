@@ -81,6 +81,26 @@ namespace PerformanceEffects {
             e.windHeld=false;
             return;
         }
+        // BindPanelTrack may finish before the Unity actor tick captures the bind pose.
+        // Wait for both transforms, then read the source files once for this new binding.
+        for (auto& [token, choice] : c.trackChoices) {
+            auto& pending = choice.placement;
+            if (!pending.token) continue;
+            if (!c.formation.active || c.player.state == GakuMotion::PlaybackState::Stopped ||
+                token != pending.token || pending.epoch != c.formation.actorEpoch ||
+                pending.generation != c.loadedMotionGeneration || pending.session != c.injectionSession ||
+                !c.HasSlot(pending.slot) || c.formation.slots[pending.slot].actorToken != token ||
+                std::chrono::steady_clock::now() >= pending.deadline) {
+                pending = {};
+                continue;
+            }
+            auto* main = c.TrackForSlot(0);
+            auto* track = c.TrackForSlot(pending.slot);
+            ActorStart a{}, b{};
+            if (!main || !track || !ReadActorStart(*main,a) || !ReadActorStart(*track,b)) continue;
+            pending = {};
+            Align(c, token);
+        }
         const bool command=p.Is("effect") && c.ValidEffect(p.key,p.value);
         if (command) {
             if (p.key=="history") e.history=History(c);

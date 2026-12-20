@@ -257,7 +257,7 @@
 			choiceSong = loadedMotionKey;
 		}
 
-		bool ApplySecondaryTrack(int index, const std::string& motion, bool alignOnly)
+		bool ApplySecondaryTrack(int index, const std::string& motion, bool alignOnly, bool autoAssign = false)
 		{
 			if (!formation.active || index <= 0 || !HasSlot(index) || player.state == PlaybackState::Stopped)
 				return false;
@@ -270,7 +270,7 @@
 				// A selection must never replace a manual binding or move it again.
 				if (HasMotionBinding(slot.actorToken)) return true;
 				if (!BindPanelTrack(slot.actorToken, {motion, 0, false})) return false;
-				if (!motion.empty()) return true;
+				if (!motion.empty() && !autoAssign) return true;
 			}
 			const auto position = [&](int source) {
 				return std::find_if(song->positions.begin(), song->positions.end(),
@@ -278,7 +278,15 @@
 			};
 			const auto origin = position(anchor.sourceSlotIndex);
 			const auto target = position(slot.sourceSlotIndex);
-			if (origin == song->positions.end() || target == song->positions.end()) return !alignOnly;
+			if (origin == song->positions.end() || target == song->positions.end())
+            {
+                // Independent clips need live actor transforms before we can use their VMD origins.
+                if (autoAssign && !alignOnly && !motion.empty())
+                    trackChoices.at(slot.actorToken).placement = {slot.actorToken, formation.actorEpoch,
+                        loadedMotionGeneration, injectionSession, index,
+                        std::chrono::steady_clock::now() + std::chrono::seconds(3)};
+                return !alignOnly;
+            }
 			const float yaw = anchor.yawDegrees - origin->yawDegrees;
 			const float angle = yaw * 0.01745329252f;
 			const float x = target->x - origin->x, z = target->z - origin->z;
@@ -1325,6 +1333,8 @@
 			};
 			slot.yawDegrees = std::remainder(yawDegrees, 360.0f);
 			slot.placementDirty = true;
+            if (auto choice=trackChoices.find(slot.actorToken); choice!=trackChoices.end())
+                choice->second.placement = {};
             if (effects.resetSkin && slot.actorToken && player.state!=PlaybackState::Stopped)
                 effects.resetAfter[slot.actorToken]=std::chrono::steady_clock::now()+std::chrono::milliseconds(180);
 

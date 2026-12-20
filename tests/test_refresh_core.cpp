@@ -3216,6 +3216,20 @@ static void TestGroupSongLibrary()
 		Check(!c.BindPanelTrack(primary,{"",0,true}), "cannot release the clock owner");
 		Check(c.BindPanelTrack(token,{"",0,true}) && !c.PlayerForActor(&b), "detach secondary actor");
 		Check(cameraFrame(&a,true,43),"camera resumes immediately after secondary detach");
+        Check(c.SetSlotOffset(1,{7,0,0},0) && c.ApplySecondaryTrack(1,"solo_song",false,true) &&
+            Near(c.formation.slots[1].offset.x,2 + positions[1].z - positions[0].z) &&
+            !c.trackChoices.at(token).placement.token,
+            "auto-assigned standalone clip takes the song position before VMD fallback");
+        Check(c.BindPanelTrack(token,{"",0,true}), "release auto assignment");
+        const auto savedPositions = positions;
+        c.motions[grpIdx].positions.resize(1);
+        Check(c.SetSlotOffset(1,{7,0,0},0) && c.ApplySecondaryTrack(1,"solo_song",false,true) &&
+            Near(c.formation.slots[1].offset.x,7) && c.trackChoices.at(token).placement.token==token,
+            "missing formation point preserves placement until original VMD is available");
+        Check(c.SetSlotOffset(1,{8,0,0},0) && !c.trackChoices.at(token).placement.token,
+            "manual move cancels deferred alignment");
+        c.motions[grpIdx].positions=savedPositions;
+        Check(c.BindPanelTrack(token,{"",0,true}), "release deferred assignment");
         Check(c.BindPanelTrack(token,{"",-0.1f,false}) && c.PlayerForActor(&b) &&
 			Near(c.player.currentTime,0.1f) && c.player.state==PlaybackState::Paused,
 			"rejoin without changing master transport");

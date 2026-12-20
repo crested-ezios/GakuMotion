@@ -262,7 +262,7 @@ namespace GakuMotion
 					!HasSlot(cmd.candidateIndex) || formation.slots[cmd.candidateIndex].actorToken != cmd.actorToken)
 					break;
 				if (cmd.flag) SelectSlot(cmd.candidateIndex);
-				if (!ApplySecondaryTrack(cmd.candidateIndex, cmd.key, cmd.alignOnly))
+				if (!ApplySecondaryTrack(cmd.candidateIndex, cmd.key, cmd.alignOnly, !cmd.flag && !cmd.alignOnly))
 					performancePanel.notice = "未能分配动作或对齐站位，请检查分轨和当前角色";
 				break;
 			case GuiAction::FormationSelectSlot:

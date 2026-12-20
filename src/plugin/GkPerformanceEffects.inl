@@ -140,7 +140,7 @@ namespace PerformanceEffects {
 		}
 
 
-    inline bool Align(Core& c) {
+    inline bool Align(Core& c, uint64_t onlyToken = 0) {
         auto* first=c.TrackForSlot(0);
         ActorStart main{};
         Vector3 origin{};
@@ -151,7 +151,7 @@ namespace PerformanceEffects {
         struct Placement { int slot; Vector3 offset; float angle; };
         std::vector<Placement> plan;
         for (const auto& s:c.formation.slots) {
-            if (!s.slotIndex || !s.occupied) continue;
+            if (!s.slotIndex || !s.occupied || (onlyToken && s.actorToken != onlyToken)) continue;
             auto* track=c.TrackForSlot(s.slotIndex);
             if (!track) continue;
             ActorStart start{};

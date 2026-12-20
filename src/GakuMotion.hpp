@@ -81,6 +81,11 @@ namespace GakuMotion
 			std::string motion;
 			float delay{};
 			bool detached{};
+            struct AutoPlacement {
+                uint64_t token{}, epoch{}, generation{}, session{};
+                int slot{};
+                std::chrono::steady_clock::time_point deadline{};
+            } placement{};
 		};
 		std::unordered_map<uint64_t, TrackChoice> trackChoices;
 		uint64_t choiceEpoch{};
