@@ -300,6 +300,17 @@ describe('MotionPage', () => {
     await userEvent.setup().click(take)
     expect(await screen.findByRole('button', { name: '归还原 Live' })).toBeEnabled()
   })
+  it('toggles a single actor from the slot footer while automatic hiding is available', async () => {
+    const user = userEvent.setup()
+    await bridge.request('performance.control', { action: 'takeover', value: 1, key: '', revision: 1, motion: '' })
+    render(<MotionPage />)
+    const buttons = await screen.findAllByRole('button', { name: /^隐藏 · / })
+    expect(buttons.length).toBeGreaterThan(1)
+    await user.click(buttons[1])
+    await user.click(await screen.findByRole('button', { name: /^显示 · / }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^显示 · / })).toBeNull())
+  })
+
   it('keeps the track chooser usable after unload and explains unmatched assignment on click', async () => {
     const user = userEvent.setup()
     await bridge.request('performance.control', { action: 'takeover', value: 1, key: '', revision: 1, motion: '' })

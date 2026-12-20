@@ -213,7 +213,7 @@ static void RunActorPhysicsAndProbes(
 	{
 		if (ClearSoloPhysicsForEnsemble(core))
 			DispatchEnsemblePhysics(core, activeActor, unityFrame >= 0 ? unityFrame : fallbackFrame, realDeltaTime, bodyBegin,
-				filterSceneForces, unityFrame >= 0);
+				filterSceneForces, unityFrame >= 0, g_sceneOwner.AllowedContext() == GakuMotion::injection::Context::Photography);
 		else if (const int slotIndex = core.SlotIndexForActor(activeActor);
 			slotIndex >= 0 && static_cast<size_t>(slotIndex) < core.formation.slots.size())
 			core.formation.slots[static_cast<size_t>(slotIndex)].physicsBackend = "capture_destroy_unconfirmed";
@@ -285,7 +285,8 @@ static void RunActorPhysicsAndProbes(
 			                                                      false,
 			                                                      core.config.sleeveMuscleDiagnostics, filterSceneForces && core.effects.suppressWind,
                 photography && core.config.photographySwingRenderAlignment && unityFrame >= 0 &&
-                player.state == GakuMotion::PlaybackState::Playing && !timelineDiscontinuity && !structuralChange);
+                player.state == GakuMotion::PlaybackState::Playing && !timelineDiscontinuity && !structuralChange,
+                g_sceneOwner.AllowedContext() == GakuMotion::injection::Context::Photography);
 			const std::string reason = requested == 2 ? g_burstBridge.reason : requested == 1 ? "fallback" : "off";
 			const bool pending = IsNativePhysicsPending(requested, reason);
 			const int actual = SelectSecondaryPhysicsBackend(requested, native, filterSceneForces);

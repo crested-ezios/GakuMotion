@@ -388,6 +388,7 @@ export function ActorSlotStrip() {
                   <span className="block truncate text-xs font-medium text-foreground">
                     {slot.occupied ? actorName : t(lang, 'app.waitingActor')}
                   </span>
+                  {slot.occupied && <div id={`gm-visibility-${slot.actorToken}`} />}
                 </div>
               </div>
             )

@@ -71,6 +71,16 @@ namespace PhotographyMask {
 
     static std::unordered_map<uint64_t, Mask> masks;
     static uint64_t epoch{};
+    static uint64_t shownEpoch{}, shownGeneration{};
+    static std::unordered_set<uint64_t> shown;
+    void SyncShown(GakuMotion::Core& core)
+    {
+        if (!core.hideUnboundPhotographyActors || shownEpoch != core.sceneActorRegistry.Epoch() ||
+            shownGeneration != core.loadedMotionGeneration || core.player.state == GakuMotion::PlaybackState::Stopped)
+            shown.clear();
+        shownEpoch = core.sceneActorRegistry.Epoch();
+        shownGeneration = core.loadedMotionGeneration;
+    }
 
     void Abandon()
     {
@@ -100,6 +110,7 @@ namespace PhotographyMask {
 
     void Update(GakuMotion::Core& core, const auto& manualMasks)
     {
+        SyncShown(core);
         auto& actors = core.sceneActorRegistry;
         if (masks.empty() && (!core.hideUnboundPhotographyActors || core.KnownActorCount() < 2)) return;
         if (epoch != actors.Epoch() && !RestoreAll()) return;
@@ -123,7 +134,7 @@ namespace PhotographyMask {
         // Restore newly bound actors before checking the visible anchor.
         for (auto it = masks.begin(); it != masks.end();)
         {
-            if (actors.Resolve(it->first, epoch) && !core.HasMotionBinding(it->first))
+            if (!shown.contains(it->first) && actors.Resolve(it->first, epoch) && !core.HasMotionBinding(it->first))
             {
                 ++it;
                 continue;
@@ -179,7 +190,7 @@ namespace PhotographyMask {
         warnedEpoch=0;
         for (const auto& actor : actors.Entries())
         {
-            if (manualMasks.contains(actor.token) || core.HasMotionBinding(actor.token) || !CameraBridge::IsAlive(actor.actor)) continue;
+            if (shown.contains(actor.token) || manualMasks.contains(actor.token) || core.HasMotionBinding(actor.token) || !CameraBridge::IsAlive(actor.actor)) continue;
             auto& mask = masks[actor.token];
             if (mask.entries.empty()) {
                 if (!Save(actor.actor,actor.instanceId,mask)) {

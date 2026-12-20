@@ -237,6 +237,21 @@ export function PerformanceControls({ stageOnly = false, onLiveChange, tracks, a
       {rail ? createPortal(liveBlock,rail) : liveBlock}
       {!transportOnly && <>
       {onLiveChange && (error || state.notice) && <p role="status" className={hint}>{error || state.notice}</p>}
+      {tracks && state.actors.map(actor => {
+        const target = document.getElementById(`gm-visibility-${actor.key}`)
+        if (!target) return null
+        const action = t(lang, actor.hidden ? 'performance.show' : 'performance.hide')
+        return createPortal(
+          <Button type="button" size="sm" variant="ghost" className="mt-1 h-6 w-full text-xs"
+            disabled={locked || !actor.writable} aria-label={`${action} · ${actor.label || actor.key}`}
+            onPointerDown={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}
+            onClick={event => {
+              event.stopPropagation()
+              void send(actor.group === 'attached' ? 'attached' : 'actor', Number(!actor.hidden), actor.key)
+            }}>
+            {action}
+          </Button>, target, actor.key)
+      })}
       {tracks && createPortal(<TrackAssignments key={songKey + ':' + epoch} state={state} send={send} locked={locked} />,tracks)}
       {state.effects && <PerformanceSettings advanced={advanced} state={state} effects={state.effects} locked={locked}
         send={(key, value) => send('effect', value, key)} />}

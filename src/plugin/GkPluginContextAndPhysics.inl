@@ -368,7 +368,7 @@
 		}
 	}
 	void DispatchEnsemblePhysics(GakuMotion::Core& core, void* actor, int frame,
-		float realDeltaTime, std::chrono::steady_clock::time_point bodyBegin, bool filterSceneForces = false, bool hasUnityFrame = false)
+		float realDeltaTime, std::chrono::steady_clock::time_point bodyBegin, bool filterSceneForces = false, bool hasUnityFrame = false, bool photoStep = false)
 	{
 		auto* track = core.PlayerForActor(actor);
 		if (!track) return;
@@ -462,11 +462,12 @@
 		// PreQuartz sync is internalized unconditionally inside GakuBurstBridge for native injection.
 		const bool alignPose = filterSceneForces && hasUnityFrame && core.config.photographySwingRenderAlignment &&
             track->state == GakuMotion::PlaybackState::Playing && !timelineDiscontinuity && !structuralChange;
+
         if (useV3) native = g_multiBurstBridge.Publish(index, binding->second, ctrl, slot.time, frame,
 			false, slot.sleeveDiagnostics, filterSceneForces && core.effects.suppressWind, alignPose,
-			core.player.state == GakuMotion::PlaybackState::Preview && !core.player.scrubbing);
+			core.player.state == GakuMotion::PlaybackState::Preview && !core.player.scrubbing, photoStep);
 		else if (legacyOwner) native = g_burstBridge.Publish(binding->second, ctrl, slot.time, frame,
-			false, slot.sleeveDiagnostics, filterSceneForces && core.effects.suppressWind, alignPose);
+			false, slot.sleeveDiagnostics, filterSceneForces && core.effects.suppressWind, alignPose, photoStep);
 		const std::string multiUnavailableReason = g_multiBurstBridge.reason.empty()
 			? std::string("fallback_legacy_bridge_master_only")
 			: ("fallback_legacy_bridge_master_only (" + g_multiBurstBridge.reason + ")");

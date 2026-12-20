@@ -1015,8 +1015,8 @@ void MotionTick(void*, float)
 				for (const auto& actor:registry.Entries()) {
 					const bool hidden=RosterVisibility::masks.contains(actor.token) || PhotographyMask::masks.contains(actor.token);
 					panel.actors.push_back({std::to_string(actor.token), GakuMotion::ResolveSceneActorDisplayName(actor),
-						hidden && RosterVisibility::attachedOnly.contains(actor.token) ? "attached" : "actor",
-						hidden, panel.writable && !PhotographyMask::masks.contains(actor.token)});
+						RosterVisibility::masks.contains(actor.token) && RosterVisibility::attachedOnly.contains(actor.token) ? "attached" : "actor",
+						hidden, panel.writable});
 				}
 				for (const auto& prop:LiveTimelineProps::selection.actorProps) {
 					const auto key=GakuMotion::ActorPropKey(prop);

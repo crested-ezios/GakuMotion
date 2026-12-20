@@ -56,7 +56,12 @@ namespace RosterVisibility
         }
         // A manual snapshot must never record the temporary photography mask.
         if (!PhotographyMask::RestoreAll()) return;
-        if (panelCommand ? panel.Is("restoreActors") : key=='0') { Restore(); return; }
+        if (panelCommand ? panel.Is("restoreActors") : key=='0') {
+            PhotographyMask::SyncShown(core);
+            if (Restore() && core.hideUnboundPhotographyActors)
+                for (const auto& actor : registry.Entries()) PhotographyMask::shown.insert(actor.token);
+            return;
+        }
         size_t index=0;
         if (panelCommand) {
             while (index<registry.Entries().size() && std::to_string(registry.Entries()[index].token)!=panel.key) ++index;
@@ -64,6 +69,11 @@ namespace RosterVisibility
         if (index>=registry.Entries().size()) return;
         const auto& entry=registry.Entries()[index];
         auto old=masks.find(entry.token);
+        PhotographyMask::SyncShown(core);
+        if (core.hideUnboundPhotographyActors && panelCommand && panel.Is("actor")) {
+            if (panel.value) PhotographyMask::shown.erase(entry.token);
+            else PhotographyMask::shown.insert(entry.token);
+        }
         if (panelCommand && bool(panel.value)==(old!=masks.end())) return;
         if (old!=masks.end())
         {
