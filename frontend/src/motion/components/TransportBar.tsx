@@ -8,7 +8,7 @@ import {
   RiRewindFill,
   RiShuffleFill,
   RiSpeedFill,
-  RiSkipBackFill,
+  RiEyeLine,
   RiStopFill,
 } from '@remixicon/react'
 import { Button } from '@/components/ui/button'
@@ -263,7 +263,7 @@ export function TransportBar() {
                 disabled={!hasClip || !supports('player.seekFrame') || scrubActive}
                 onClick={() => void motionStore.seekFrame('0')}
               >
-                <RiSkipBackFill className="size-[18px]" />
+                <RiEyeLine className="size-4" />
               </Button>
             </IconTooltip>
             <IconTooltip label={t(lang, 'transport.stopTooltip')}>
