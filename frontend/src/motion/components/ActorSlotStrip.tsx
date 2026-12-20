@@ -10,6 +10,7 @@ const CARD_GAP_PX = 8
 
 export function ActorSlotStrip() {
   const lang = useMotionLanguage()
+  const stopped = useMotionStore(s => s.player.state === 'stopped')
   const formation = useMotionStore((state) => state.formation)
   const portraitCache = useMotionStore((state) => state.portraitCache)
   const capabilities = useMotionStore((state) => state.capabilities)
@@ -318,12 +319,12 @@ export function ActorSlotStrip() {
                     }
                     return
                   }
-                  if (canSelect) void motionStore.selectFormationSlot(slot.slotIndex)
+                  if (canSelect) void motionStore.selectFormationSlot(slot.slotIndex, true)
                 }}
                 onKeyDown={(event) => {
                   if ((event.key === 'Enter' || event.key === ' ') && canSelect) {
                     event.preventDefault()
-                    void motionStore.selectFormationSlot(slot.slotIndex)
+                    void motionStore.selectFormationSlot(slot.slotIndex, true)
                   }
                 }}
                 style={{ touchAction: "none", width: `${cardWidth}px` }}
@@ -351,8 +352,8 @@ export function ActorSlotStrip() {
                   </span>
                   {slot.occupied && (
                     <span className={cn('truncate rounded px-1 py-0.5 text-micro font-medium leading-none',
-                      slot.hasTrackMotion ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground')}>
-                      {t(lang, slot.hasTrackMotion ? 'motion.boundTrack' : 'motion.freeSlot')}
+                      !stopped && slot.hasTrackMotion ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground')}>
+                      {t(lang, !stopped && slot.hasTrackMotion ? 'motion.boundTrack' : 'motion.freeSlot')}
                     </span>
                   )}
                 </div>

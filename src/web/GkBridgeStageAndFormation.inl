@@ -167,7 +167,32 @@ namespace GakuMotion::webpanel
 		if (slotIndex >= core_.formation.slotCount)
 			return CmdResult::Err("invalid_params", "slotIndex is out of range");
 		if (const auto guard = MutationGuardLocked(); !guard.ok) return guard;
-		core_.QueueFormationSelectSlot(static_cast<int>(slotIndex));
+		if (params.Find("operation"))
+		{
+			std::string operation, motion, song;
+			int64_t token{}, epoch{};
+			if (!StringParam(params,"operation",operation) ||
+				(operation!="assign" && operation!="selectAssign" && operation!="align") ||
+				!StringParam(params,"motion",motion) || !StringParam(params,"song",song) ||
+				!IntParam(params,"token",token) || !IntParam(params,"epoch",epoch) || slotIndex==0)
+				return CmdResult::Err("invalid_params","invalid track operation");
+			const auto& slot=core_.formation.slots[slotIndex];
+			if (!core_.performancePanel.writable || !core_.formation.active || !slot.occupied ||
+				core_.player.state==PlaybackState::Stopped || song.empty() || song!=core_.loadedMotionKey ||
+				token<=0 || uint64_t(token)!=slot.actorToken || uint64_t(epoch)!=core_.formation.actorEpoch)
+				return CmdResult::Err("stale","角色或动作已变化，请重新选择");
+			Core::GuiCommand cmd{Core::GuiAction::FormationApplyTrack};
+			cmd.candidateIndex=int(slotIndex);
+			cmd.actorToken=slot.actorToken;
+			cmd.actorEpoch=core_.formation.actorEpoch;
+			cmd.loadedGeneration=core_.loadedMotionGeneration;
+			cmd.sceneSession=core_.injectionSession;
+			cmd.key=motion;
+			cmd.flag=operation=="selectAssign";
+			cmd.alignOnly=operation=="align";
+			core_.QueueGui(std::move(cmd));
+		}
+		else core_.QueueFormationSelectSlot(static_cast<int>(slotIndex));
 		forceDomainRefresh_.store(true, std::memory_order_release);
 		return CmdResult::Ok();
 	}

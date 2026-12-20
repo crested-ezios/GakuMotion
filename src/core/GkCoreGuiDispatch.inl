@@ -255,6 +255,16 @@ namespace GakuMotion
 			case GuiAction::RestoreCameraSkybox:
 				stageManager.ForceRestoreCameraClear(nullptr);
 				break;
+			case GuiAction::FormationApplyTrack:
+				if (cmd.loadedGeneration != loadedMotionGeneration || cmd.sceneSession != injectionSession ||
+					cmd.actorEpoch != formation.actorEpoch || !performancePanel.writable ||
+					captureSuspended || injectionPolicy.Read().captureDepth || VisualHandoff::Requested() ||
+					!HasSlot(cmd.candidateIndex) || formation.slots[cmd.candidateIndex].actorToken != cmd.actorToken)
+					break;
+				if (cmd.flag) SelectSlot(cmd.candidateIndex);
+				if (!ApplySecondaryTrack(cmd.candidateIndex, cmd.key, cmd.alignOnly))
+					performancePanel.notice = "未能分配动作或对齐站位，请检查分轨和当前角色";
+				break;
 			case GuiAction::FormationSelectSlot:
 				SelectSlot(cmd.candidateIndex);
 				break;

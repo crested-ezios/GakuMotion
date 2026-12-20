@@ -1,3 +1,4 @@
+import { alignableSlots, matchingTrack } from '../trackAssignment'
 import { AlbumCover } from './AlbumCover'
 import { createPortal } from 'react-dom'
 import * as React from 'react'
@@ -21,21 +22,13 @@ const body = 'space-y-3 px-3.5 py-3'
 
 type Send = (action: PerformanceAction, value?: number, key?: string, motion?: string) => Promise<void>
 
-// Match only sibling clips with the same stem and a numeric or alphabetic suffix.
-export function siblingTrack(name: string, index: number) {
-  const match = name.match(/^(.*?)([ _.-]+)(\d+|[A-Za-z])$/)
-  if (!match) return null
-  const suffix = match[3]
-  if (/^\d+$/.test(suffix)) return match[1] + match[2] + String(Number(suffix) + index).padStart(suffix.length, '0')
-  const code = suffix.charCodeAt(0) + index
-  if (code > (suffix === suffix.toLowerCase() ? 122 : 90)) return null
-  return match[1] + match[2] + String.fromCharCode(code)
-}
+export { siblingTrack } from '../trackAssignment'
 
 function TrackAssignments({ state, send, locked }: { state: PerformanceState; send: Send; locked: boolean }) {
   const lang = useMotionLanguage()
   const formation = useMotionStore(s => s.formation)
   const library = useMotionStore(s => s.library.entries)
+  const stopped = useMotionStore(s => s.player.state === 'stopped')
   const key = useMotionStore(s => s.loaded.motionKey)
   const [draft, setDraft] = React.useState<Record<string, string>>({})
   const [offset, setOffset] = React.useState<Record<string, number>>({})
@@ -48,54 +41,37 @@ function TrackAssignments({ state, send, locked }: { state: PerformanceState; se
   const covers = useMotionStore(s => s.coverCache)
   const current = slots.find(s => s.slotIndex === formation.selectedSlotIndex)
   if (!current) return null
-  const matches: Record<string, string> = {}
-  if (song) {
-    const parent = (path: string) => path.replaceAll('\\', '/').split('/').slice(0, -1).join('/')
-    slots.forEach(slot => {
-      const i = slot.slotIndex
-      if (!i) return
-      const name = siblingTrack(song.title, i)
-      if (!name) return
-      const results = library.filter(m => m.hasMotion && m.title === name && parent(m.directory) === parent(song.directory))
-      if (results.length === 1) matches[String(slot.slotIndex)] = results[0].id
-    })
-  }
-  const align = () => {
-    if (!song) return
-    const anchor = slots[0].offset
-    const origin = song.positions.find(p => p.slot === slots[0].sourceSlotIndex + 1)
-    if (!origin) return
-    const angle = (anchor.yawDegrees - origin.yawDegrees) * Math.PI / 180
-    for (const slot of slots.slice(1)) {
-      const pos = song.positions.find(p => p.slot === slot.sourceSlotIndex + 1)
-      if (!pos) continue
-      const x = pos.x - origin.x, z = pos.z - origin.z
-      void motionStore.setFormationSlotOffset(slot.slotIndex, {
-        x: anchor.x + x * Math.cos(angle) + z * Math.sin(angle),
-        y: anchor.y + pos.y - origin.y,
-        z: anchor.z + z * Math.cos(angle) - x * Math.sin(angle),
-        yawDegrees: anchor.yawDegrees + pos.yawDegrees - origin.yawDegrees,
-      })
+  const matches = song ? slots.filter(slot => matchingTrack(song, library, slot) !== null) : []
+  const alignable = song ? alignableSlots(song, slots) : []
+  const apply = async (targets: typeof slots, operation: 'assign' | 'align') => {
+    for (const slot of targets) {
+      if (!await motionStore.applyTrack(slot.slotIndex, operation, slot.actorToken, key, formation.actorEpoch)) break
+      if (operation === 'assign') {
+        setDraft(prev => { const next = { ...prev }; delete next[slot.slotIndex]; return next })
+        setOffset(prev => { const next = { ...prev }; delete next[slot.slotIndex]; return next })
+      }
     }
   }
   const solo = !formation.active && current.slotIndex === 0
-  const disabled = locked || !key || (!formation.active && !solo)
+  const disabled = locked || stopped || !key || (!formation.active && !solo)
   return (
     <div className="mt-3 border-t pt-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
       <span className="text-xs font-semibold">动作分轨 · {current.slotIndex+1} 号位 · {current.displayName || current.character}</span>
       <div className={row}>
-        <Button size="sm" variant="outline" disabled={disabled || !Object.keys(matches).length}
-          onClick={() => setDraft(matches)}>{t(lang, 'performance.auto')}</Button>
-        <Button size="sm" variant="outline" disabled={disabled || !song || song.positions.length < 2 ||
-          !slots.every(s => song.positions.some(p => p.slot === s.sourceSlotIndex + 1))} onClick={align}>
+        <Button size="sm" variant="outline" disabled={disabled || !matches.length}
+          title={!matches.length ? '没有可分配的空闲角色或匹配分轨' : undefined}
+          onClick={() => void apply(matches, 'assign')}>{t(lang, 'performance.auto')}</Button>
+        <Button size="sm" variant="outline" disabled={disabled || !alignable.length}
+          title={!alignable.length ? '主角色与副角色没有对应的原曲站位' : undefined}
+          onClick={() => void apply(alignable, 'align')}>
           {t(lang, 'performance.align')}
         </Button>
       </div></div>
       {[current].map(slot => {
         const token = String(slot.actorToken)
         const binding = state.tracks.find(track => track.token === token)
-        const unbound = !slot.hasTrackMotion
+        const unbound = stopped || !slot.hasTrackMotion
         const motion = draft[slot.slotIndex] ?? binding?.motion ?? ''
         const delay = offset[slot.slotIndex] ?? binding?.delay ?? 0
         const name = slot.displayName || slot.character || token

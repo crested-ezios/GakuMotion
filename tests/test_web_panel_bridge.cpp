@@ -2080,6 +2080,33 @@ static void TestM4PortraitsAndFormation()
 		"handback reported without changing the preference");
 	Check(!f.Ok(f.Req("formation.swapSlots", "{\"fromSlotIndex\":0,\"toSlotIndex\":99}")),
 		"formation.swapSlots rejects out-of-range index");
+	f.core.currentMotionIndex=0;
+	f.core.loadedMotionKey="grp";
+	f.core.player.controller.SetTargetActor(&a1);
+	f.core.player.clip.total_frames=150;
+	f.core.player.state=PlaybackState::Preview;
+	f.core.performancePanel.writable=true;
+	auto& formation=f.core.formation;
+	const std::string align=R"({"slotIndex":1,"operation":"align","motion":"","song":"grp","token":)" +
+		std::to_string(formation.slots[1].actorToken) + ",\"epoch\":" + std::to_string(formation.actorEpoch) + "}";
+	Check(f.Ok(f.Req("formation.selectSlot",align)), "queue alignment for current actor");
+	++f.core.loadedMotionGeneration;
+	f.core.ProcessPendingGuiCommands();
+	Check(formation.slots[1].offset.x==0.75f,"ignore alignment queued before reload");
+	Check(f.Ok(f.Req("formation.selectSlot",align)), "accept fresh alignment");
+	f.core.ProcessPendingGuiCommands();
+	Check(formation.slots[1].offset.x==0.5f, "align without selecting or binding");
+	Check(f.Req("state.get").find("\"hasTrackMotion\":true")!=std::string::npos,"preview shows bound master");
+	f.bridge->OnUiTick();
+	f.events.clear();
+	f.core.StopPerformance();
+	f.bridge->OnUiTick();
+	Check(!f.Ok(f.Req("formation.selectSlot",align)) &&
+		f.Req("state.get").find("\"hasTrackMotion\":true")==std::string::npos,
+		"unload hides cached tracks and rejects automatic assignment");
+	Check(std::any_of(f.events.begin(), f.events.end(), [](const auto& event) {
+		return event.find("formation.changed")!=std::string::npos && event.find("\"hasTrackMotion\":true")==std::string::npos;
+	}),"unload refreshes binding badges without a roster change");
 }
 
 static void TestAsyncTrackCoverCache()

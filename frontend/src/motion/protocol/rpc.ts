@@ -109,7 +109,7 @@ export interface MotionMethods {
   'actors.selectTarget': { params: { token: number; epoch: number }; result: Record<string, never> }
   'actors.getPortrait': { params: { character?: string; token?: number }; result: ActorPortraitResult }
   'formation.hideUnbound': { params: { value: boolean }; result: Record<string, never> }
-  'formation.selectSlot': { params: { slotIndex: number }; result: Record<string, never> }
+  'formation.selectSlot': { params: { slotIndex: number; operation?: 'assign' | 'align' | 'selectAssign'; token?: number; epoch?: number; motion?: string; song?: string }; result: Record<string, never> }
   'formation.swapSlots': { params: { fromSlotIndex: number; toSlotIndex: number }; result: Record<string, never> }
   'formation.setSlotOffset': {
     params: { slotIndex: number; x: number; y: number; z: number; yawDegrees?: number }

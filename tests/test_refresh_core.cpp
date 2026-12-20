@@ -3189,6 +3189,17 @@ static void TestGroupSongLibrary()
         c.SetPerformanceOption("armReset",1);
         Check(c.config.forearmSlots[1].degrees==45,"legacy forearm reset");
         Check(!c.SetSlotSource(1,0), "cannot reuse primary for secondary");
+		const auto& positions = c.motions[grpIdx].positions;
+		Check(c.SetSlotOffset(0,{2,1,3},positions[0].yawDegrees + 90) &&
+			c.ApplySecondaryTrack(1,"",false) && c.HasMotionBinding(token) &&
+			c.PlayerForActor(&b)->currentMotionSlot==2 &&
+			Near(c.formation.slots[1].offset.x,2 + positions[1].z - positions[0].z) &&
+			Near(c.formation.slots[1].offset.z,3 - positions[1].x + positions[0].x),
+			"one click binds the embedded second track and rotates around the master");
+		Check(c.SetSlotOffset(1,{4,0,0},0) && c.ApplySecondaryTrack(1,"",false) &&
+			Near(c.formation.slots[1].offset.x,4), "selection preserves manual placement");
+		Check(c.ApplySecondaryTrack(1,"",true) && Near(c.formation.slots[1].offset.x,2 + positions[1].z - positions[0].z),
+			"explicit alignment restores the original formation");
 		Check(c.formation.active && c.BindPanelTrack(token,{"solo_song",0.25f,false}),
 			"panel attaches a different library motion");
 		Check(!cameraFrame(&a,true,42) && cameraFrame(&b,false,42),

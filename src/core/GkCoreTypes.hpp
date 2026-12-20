@@ -77,7 +77,7 @@ namespace GakuMotion
 			MountCustomStage, UnloadCustomStage, RestoreCameraSkybox,
 			SeekFrame, StepFrame, ReloadMotion, DeleteFiles, StageLoadReplacement, SelectTarget,
 			Control, ControlV1, StudioSettings, StudioReset,
-			FormationSelectSlot, FormationSwapSlots, FormationSetSlotOffset,
+			FormationApplyTrack, FormationSelectSlot, FormationSwapSlots, FormationSetSlotOffset,
 			FormationResetSlotOffset, FormationSaveSlotOffset, FormationSetSlotSource
 		};
 
@@ -103,6 +103,7 @@ namespace GakuMotion
 			int64_t frame{0};
 			uint64_t loadedGeneration{0}, sceneSession{0}, libraryRevision{0};
 			uint64_t scrubCommitId{0};
+			bool alignOnly{false};
 			uint64_t actorToken{0}, actorEpoch{0};
 			control_v0::Command controlCommand{};
 			uint64_t controlTicket{0};

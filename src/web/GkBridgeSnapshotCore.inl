@@ -198,7 +198,7 @@ namespace GakuMotion::webpanel
 		{
 			const auto& s = fm.slots[i];
 			if (i) slotsJson += ",";
-			const bool hasTrackMotion = s.occupied && core_.HasMotionBinding(s.actorToken);
+			const bool hasTrackMotion = core_.player.state != PlaybackState::Stopped && s.occupied && core_.HasMotionBinding(s.actorToken);
 			std::string boundFile;
 			if (hasTrackMotion) {
 				const auto track = core_.formationTracks.find(s.actorToken);

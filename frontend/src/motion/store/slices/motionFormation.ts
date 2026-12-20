@@ -1,3 +1,4 @@
+import { matchingTrack } from '../../trackAssignment'
 import { cameraControlModeIndex } from '../../cameraMode'
 import { t } from '../../i18n'
 import {
@@ -150,7 +151,31 @@ export function createMotionFormationSlice(ctx: StoreContext): SliceBundle<Retur
         }
       },
 
-      selectFormationSlot: async (slotIndex: number): Promise<void> => {
+      applyTrack: async (slotIndex: number, operation: 'assign' | 'align' | 'selectAssign',
+        token: number, song: string, epoch: number): Promise<boolean> => {
+        const state = ctx.getState()
+        const entry = state.library.entries.find(m => m.id === song)
+        const slot = state.formation.slots.find(s => s.slotIndex === slotIndex && s.actorToken === token)
+        if (!entry || !slot || state.loaded.motionKey !== song || state.formation.actorEpoch !== epoch ||
+            state.player.state === 'stopped' || !state.formation.active) return false
+        const motion = operation === 'align' ? '' : matchingTrack(entry, state.library.entries, slot)
+        if (motion === null) return false
+        try {
+          await ctx.client().request('formation.selectSlot', { slotIndex, operation, token, song, epoch, motion })
+          ctx.set({ actionError: null })
+          return true
+        } catch (error) {
+          ctx.reportActionError(error)
+          return false
+        }
+      },
+
+      selectFormationSlot: async (slotIndex: number, autoAssign = false): Promise<void> => {
+        if (autoAssign) {
+          const { formation, loaded } = ctx.getState()
+          const slot = formation.slots.find(s => s.slotIndex === slotIndex)
+          if (slot && await actions.applyTrack(slotIndex, 'selectAssign', slot.actorToken, loaded.motionKey, formation.actorEpoch)) return
+        }
         try {
           await ctx.client().request('formation.selectSlot', { slotIndex })
           ctx.set({

@@ -257,6 +257,36 @@
 			choiceSong = loadedMotionKey;
 		}
 
+		bool ApplySecondaryTrack(int index, const std::string& motion, bool alignOnly)
+		{
+			if (!formation.active || index <= 0 || !HasSlot(index) || player.state == PlaybackState::Stopped)
+				return false;
+			const auto& anchor = formation.slots.front();
+			const auto& slot = formation.slots[index];
+			const auto* song = CurrentMotion();
+			if (!anchor.occupied || !slot.occupied || !song || song->name != loadedMotionKey) return false;
+			if (!alignOnly)
+			{
+				// A selection must never replace a manual binding or move it again.
+				if (HasMotionBinding(slot.actorToken)) return true;
+				if (!BindPanelTrack(slot.actorToken, {motion, 0, false})) return false;
+				if (!motion.empty()) return true;
+			}
+			const auto position = [&](int source) {
+				return std::find_if(song->positions.begin(), song->positions.end(),
+					[source](const auto& p) { return p.slot == source + 1; });
+			};
+			const auto origin = position(anchor.sourceSlotIndex);
+			const auto target = position(slot.sourceSlotIndex);
+			if (origin == song->positions.end() || target == song->positions.end()) return !alignOnly;
+			const float yaw = anchor.yawDegrees - origin->yawDegrees;
+			const float angle = yaw * 0.01745329252f;
+			const float x = target->x - origin->x, z = target->z - origin->z;
+			return SetSlotOffset(index, {anchor.offset.x + x * std::cos(angle) + z * std::sin(angle),
+				anchor.offset.y + target->y - origin->y,
+				anchor.offset.z + z * std::cos(angle) - x * std::sin(angle)}, yaw + target->yawDegrees);
+		}
+
 		bool BindPanelTrack(uint64_t token, TrackChoice next)
 		{
 			CheckTrackSession();
