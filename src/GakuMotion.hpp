@@ -1,4 +1,5 @@
 #pragma once
+#include "PerformanceHandoff.hpp"
 #include "GkVisualHandoff.hpp"
 
 #include "GkMotionData.hpp"
@@ -87,7 +88,11 @@ namespace GakuMotion
 
 		struct PerformanceOptions
 		{
-			bool photoDof{true}, liveDof{true}, paraffin{true}, suppressWind{};
+			bool resetSkin{true}, initialize{}, lockAxis{}, clockTrial{}, wristRequested{};
+            int armSlot{};
+            std::string history, wrist;
+            std::unordered_map<uint64_t,std::chrono::steady_clock::time_point> resetAfter;
+            bool photoDof{true}, liveDof{true}, paraffin{true}, suppressWind{};
 			bool muteBgm{true}, muteVoice{true}, autoProps{true};
 			bool dofReady{}, paraffinReady{}, windHeld{}, forceSupported{};
 			unsigned graphs{}, faults{}, sources{};
@@ -153,6 +158,13 @@ namespace GakuMotion
 		Vector3 stagePlacementAnchorPos{0.0f, 0.0f, 0.0f};
 		Quaternion stagePlacementAnchorRot{0.0f, 0.0f, 0.0f, 1.0f};
 		uint64_t stagePlacementAnchorRevision{0};
+		PerformanceHandoff::Claim performanceClaim;
+		uint32_t (*fnReleaseStage)(uint32_t){};
+		bool AcquirePerformance() {
+			const auto wanted = player.state == PlaybackState::Stopped ? 0u :
+				PerformanceHandoff::Pose | (camera.settings.enabled ? PerformanceHandoff::Camera : 0u);
+			return performanceClaim.Acquire(wanted, fnReleaseStage);
+		}
 		bool (*fnQueryStagePlacementAnchor)(Vector3& outPos, Quaternion& outRot, uint64_t& outRevision){nullptr};
 
 		void RefreshStagePlacementAnchor() noexcept

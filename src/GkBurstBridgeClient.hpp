@@ -304,7 +304,7 @@ namespace GakuMotion
 				return Fail("companion_observer_fault");
 			if (result != GBB_OK && result != GBB_PENDING) return Fail("companion_publish_rejected");
 			if (status.injection_fault || status.state == GBB_STATE_FAULTED) return Fail("companion_faulted");
-			if (result==GBB_OK && nativeGraphInput) nativeGraphInput(packet,status);
+			NotifyNativeGraph(packet,status,result);
 			if (status.state == GBB_STATE_INJECTING && status.injected && status.writes && status.actor == b.actor)
 			{
 				const auto now = std::chrono::steady_clock::now();

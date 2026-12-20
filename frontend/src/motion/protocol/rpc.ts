@@ -57,11 +57,11 @@ export interface PerformanceRow {
 }
 export type PerformanceEffects = Record<
   'dof' | 'dofReady' | 'paraffin' | 'paraffinReady' | 'wind' | 'forceSupported' | 'windHeld' |
-  'graph' | 'alignment' | 'autoProps' | 'bgm' | 'voice' | 'se' | 'lighting' | 'sampled' | 'arms', boolean> &
+  'graph' | 'alignment' | 'autoProps' | 'bgm' | 'voice' | 'se' | 'lighting' | 'sampled' | 'arms' | 'initialize' | 'resetSkin' | 'clockTrial' | 'lockAxis', boolean> &
   Record<'key' | 'fill' | 'rim' | 'keyX' | 'keyY' | 'rimX' | 'rimY' | 'weight' |
     'keyColor' | 'fillColor' | 'rimColor' | 'swing' | 'matches' | 'failures' | 'graphs' |
-    'faults' | 'sources' | 'audioTime' | 'audioDuration' | 'backend', number> &
-  Record<'audioStatus' | 'report' | 'lightingNotice', string>
+    'faults' | 'sources' | 'audioTime' | 'audioDuration' | 'backend' | 'armSlot' | 'slotCount' | 'share' | 'axis' | 'aux', number> &
+  Record<'audioStatus' | 'report' | 'lightingNotice' | 'history' | 'wrist', string>
 export type PerformanceState = Record<'live' | 'viewing' | 'active' | 'paused' | 'repeat' | 'wide' | 'busy' | 'writable' | 'enabled', boolean> & {
   revision: number
   time: number
@@ -73,7 +73,7 @@ export type PerformanceState = Record<'live' | 'viewing' | 'active' | 'paused' |
   props: PerformanceRow[]
   notice: string
 }
-export type PerformanceAction = 'effect' | 'step' | 'bind' | 'detach' | 'takeover' | 'pause' | 'seek' | 'wide' | 'repeat' | 'lead' |
+export type PerformanceAction = 'clockTrial' | 'effect' | 'step' | 'bind' | 'detach' | 'takeover' | 'pause' | 'seek' | 'wide' | 'repeat' | 'lead' |
   'actor' | 'attached' | 'restoreActors' | 'scan' | 'prop' | 'group' | 'allProps'
 
 export interface MotionMethods {
@@ -125,6 +125,7 @@ export interface MotionMethods {
   'camera.set': { params: { settings: CameraSettings }; result: Record<string, never> }
   'camera.save': { params: void; result: Record<string, never> }
   'stage.set': { params: { settings: StageSettings }; result: Record<string, never> }
+  'settings.folders': { params: { op: 'list' | 'add' | 'remove'; path?: string }; result: { folders: string[] } }
   'settings.setPhysics': { params: { backend: number }; result: Record<string, never> }
   'shell.setTextInputActive': { params: { active: boolean }; result: Record<string, never> }
   'appearance.get': { params: void; result: MotionAppearance }

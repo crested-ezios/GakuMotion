@@ -3,6 +3,7 @@
 #endif
 #include "GkLiveViewingGate.hpp"
 #include "GkLiveAudio.hpp"
+#include "GkSwingCheckpointReport.hpp"
 #include "GkLiveWindLeasePolicy.hpp"
 #include "GkDofRenderGate.hpp"
 #include "GkCaptureGuard.hpp"
@@ -99,7 +100,6 @@ namespace
 #endif
 
 #include "GkStageRuntime.hpp"
-#include "plugin/GkNativeActorGraph.inl"
 #include "GkActorGroundShadow.hpp"
 #include "GkNativeAudio.hpp"
 #include "GkGroundShadowProbe.hpp"
@@ -117,6 +117,7 @@ namespace
 #include "GkSceneOwnerRuntime.hpp"
 #include "GkPhotographyEnsembleProbeRuntime.inl"
 #include "GkStudioRuntime.hpp"
+#include "plugin/GkNativeActorGraph.inl"
 #include "GkModelRendererMask.hpp"
 #include "plugin/GkPhotographyMask.inl"
 #include "plugin/GkRosterVisibility.inl"
@@ -209,6 +210,7 @@ namespace
 #include "plugin/GkPluginRuntimeReady.inl"
 #include "plugin/GkPluginSceneActors.inl"
 #include "plugin/GkPluginActorTickHelpers.inl"
+#include "GkLiveArmSnapshot.hpp"
 #include "plugin/GkPluginActorTick.inl"
 
 extern "C" GAKU_PLUGIN_EXPORT int GakuMotion_GetPhysicsDiagnostics(

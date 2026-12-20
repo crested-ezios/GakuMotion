@@ -121,3 +121,7 @@ See deps/GakuAudio/LICENSE and THIRD_PARTY_NOTICES.md (deps/GakuAudio in binary 
 Adapted src/GkLiveWindLeasePolicy.hpp, GkLiveWindOverride.hpp, GkDofRenderGate.hpp, GkLiveAudio.hpp, GkCameraBridge.hpp, GkLiveAspectPreview.hpp, GakuMotion.hpp, GkCsharpImport.hpp and interop/GakuMotion.VmdImporter.Native/NativeExports.cs for beta scene ownership, camera effect gates, audio transport and validated per-slot source formation. The beta Web controls and paired arm-angle measurements are independently implemented.
 
 The automatic visibility logic in src/plugin/GkPhotographyMask.inl adapts src/GkActorModelVisibility.hpp and src/GkModelRendererMask.hpp from the same 54yq 83fe53e MIT fork above, using beta actor identities, renderer fallback and restoration.
+
+The same 54yq/GakuMotion 83fe53e MIT sources above supply src/GkSwingCheckpointReport.hpp (historical report parser) and the initialization pattern in src/GkMotionPlayer.hpp. Arm, clock, motion directory and placement controls adapt the behavior of src/GkWebPanelFork.inl, src/GakuMotion.hpp and src/GakuMotionPlugin.cpp using beta RPC, per-slot tracks and native graph leases. No game assets were imported.
+
+src/GkLiveArmSnapshot.hpp is adapted from the same MIT fork and revision, using the current roster, actor graph status, bounded sampling and beta transform helpers.

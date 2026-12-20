@@ -1,3 +1,4 @@
+import { LayoutEditor } from './LayoutEditor'
 import * as React from 'react'
 import {
   RiFlaskFill,
@@ -218,9 +219,16 @@ function PreviewToolbar({
     mock?.getCapabilityProfile() ?? 'full',
   )
   const entries = useMotionStore((state) => state.library.entries)
+  const sceneName = useMotionStore(s => s.stage.sceneName)
   if (!mock) return null
   return (
     <div className="ml-auto flex flex-wrap items-center gap-2" data-testid="preview-toolbar">
+      <label className="flex items-center gap-1 text-xs">模拟场景
+        <select className="h-6 rounded border bg-background px-1.5 text-xs text-foreground" aria-label="模拟场景"
+          value={sceneName} onChange={e => mock.setPreviewScene(e.target.value)}>
+          <option value="Live">Live</option><option value="摄影棚 A">摄影棚 A</option>
+        </select>
+      </label>
       <PreviewFontStats appearance={appearance} lang={language} />
       <label className="flex items-center gap-1 text-xs">
         <span className="text-muted-foreground">{t(language, 'preview.theme')}</span>
@@ -474,6 +482,14 @@ export default function MotionApp() {
   const capabilities = useMotionStore((state) => state.capabilities)
   const textInputSupported = capabilities.includes('shell.setTextInputActive')
   const standalonePreview = isStandalonePreview()
+  const draftStarted = React.useRef(false)
+  React.useEffect(() => {
+    if (import.meta.env.MODE !== 'preview' || !ready || draftStarted.current) return
+    draftStarted.current=true
+    motionStore.setPage('motion')
+    const song = motionStore.getState().library.entries[0]
+    if (song) void motionStore.selectMotion(song.id,false)
+  }, [ready])
   const mainScrollRef = React.useRef<HTMLDivElement>(null)
 
   React.useEffect(() => {
@@ -507,7 +523,7 @@ export default function MotionApp() {
         <BootScreen error={error ?? (ready ? t(language, 'app.disconnected') : null)} canReconnect={ready} lang={language} />
       ) : (
         <TooltipProvider delayDuration={250}>
-          <div className="relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
+          <div className="gm-shell relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
             {bridgeKind === 'mock' && (
               <Alert variant="warning" className="rounded-none border-x-0 border-t-0 py-1.5" data-testid="mock-banner">
                 <RiFlaskFill className="size-4" />
@@ -518,11 +534,11 @@ export default function MotionApp() {
                       : t(language, 'app.mockBannerDev')}
                   </span>
                   {standalonePreview && (
-                    <PreviewToolbar
+                    <details className="gm-preview-options"><summary className="cursor-pointer">模拟设置</summary><div className="flex flex-wrap gap-2 py-1"><PreviewToolbar
                       appearance={appearance ?? { theme: 0, uiScale: 1 }}
                       language={language}
                       injectionAllowed={permission.injectionAllowed}
-                    />
+                    /></div></details>
                   )}
                 </AlertDescription>
               </Alert>
@@ -532,8 +548,9 @@ export default function MotionApp() {
                 <div className="flex min-h-0 flex-1 overflow-hidden">
                   <MotionSidebar />
                   <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
+                    {standalonePreview && bridgeKind === 'mock' && <LayoutEditor page={page} />}
                     <MotionStatusBar />
-                    <div ref={mainScrollRef} className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
+                    <div ref={mainScrollRef} className="gm-content min-h-0 flex-1 overflow-y-auto px-6 py-4">
                       <MotionErrorBoundary
                         scope="page"
                         resetKey={page}

@@ -181,8 +181,8 @@ export const LibraryRow = React.memo(function LibraryRow({
       className={cn(
         'group relative flex h-[var(--gaku-row-height,56px)] select-none items-center gap-3.5 rounded-lg px-3 text-left transition-colors duration-150',
         selected
-          ? 'bg-card shadow-[0_2px_8px_rgba(0,0,0,0.06)] dark:shadow-[0_2px_10px_rgba(0,0,0,0.28)]'
-          : 'hover:bg-card hover:shadow-[0_2px_8px_rgba(0,0,0,0.06)] dark:hover:shadow-[0_2px_10px_rgba(0,0,0,0.28)]',
+          ? 'bg-primary/10 ring-1 ring-inset ring-primary/25'
+          : 'hover:bg-accent/60'
       )}
     >
       {/* 状态 / 序号：仅响应 Hover（click 后主动 blur，避免鼠标移开后停留在暂停按钮） */}

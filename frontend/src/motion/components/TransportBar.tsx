@@ -127,7 +127,7 @@ export function TransportBar() {
         />
 
         {/* Main 3-Zone Player Bar */}
-        <div className="flex min-h-[72px] items-center justify-between gap-4 px-5 py-2.5">
+        <div className="gm-transport flex min-h-[68px] items-center justify-between gap-4 px-5 py-2.5">
           {/* Left: Album cover + Title + Status */}
           <div className="flex min-w-0 flex-1 items-center gap-3">
             {currentEntry ? (
@@ -185,7 +185,7 @@ export function TransportBar() {
           </div>
 
           {/* Center: PlayMode hot-toggle + Rewind + Play/Pause + Fast-Forward + Preview First Frame */}
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="gm-controls flex shrink-0 items-center gap-1.5">
             <IconTooltip label={t(lang, 'transport.playModeTooltip', { mode: currentPlayModeLabel })}>
               <Button
                 type="button"
@@ -251,6 +251,7 @@ export function TransportBar() {
               </Button>
             </IconTooltip>
 
+            <span aria-hidden="true" className="mx-1 h-4 w-px bg-border" />
             <IconTooltip label={t(lang, 'transport.previewFirstFrameTooltip')}>
               <Button
                 type="button"

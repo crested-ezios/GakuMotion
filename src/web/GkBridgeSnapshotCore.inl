@@ -199,6 +199,14 @@ namespace GakuMotion::webpanel
 			const auto& s = fm.slots[i];
 			if (i) slotsJson += ",";
 			const bool hasTrackMotion = s.occupied && core_.HasMotionBinding(s.actorToken);
+			std::string boundFile;
+			if (hasTrackMotion) {
+				const auto track = core_.formationTracks.find(s.actorToken);
+				boundFile = fm.active && track != core_.formationTracks.end() && track->second
+					? track->second->loadedMotionFile : core_.player.loadedMotionFile;
+				const auto separator = boundFile.find_last_of("/\\");
+				if (separator != std::string::npos) boundFile.erase(0, separator + 1);
+			}
 			slotsJson += "{\"slotIndex\":" + JNum(s.slotIndex) +
 				",\"occupied\":" + JBool(s.occupied) +
 				",\"actorToken\":" + JNum(static_cast<double>(s.actorToken)) +
@@ -208,6 +216,7 @@ namespace GakuMotion::webpanel
 				",\"displayName\":" + JString(s.displayName) +
 				",\"isOverflow\":" + JBool(s.isOverflow) +
 				",\"hasTrackMotion\":" + JBool(hasTrackMotion) +
+				",\"boundMotionFile\":" + JString(boundFile) +
 				",\"sourceSlotIndex\":" + JNum(s.sourceSlotIndex) +
 				",\"placementDirty\":" + JBool(s.placementDirty) +
 				",\"hasActorBoneOverrides\":" + JBool(s.hasActorBoneOverrides) +

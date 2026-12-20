@@ -322,9 +322,47 @@ namespace StageInterop
 		}
 	}
 
+	uint32_t ReleaseStage(uint32_t mask)
+	{
+		using namespace PerformanceHandoff;
+		if (!ProtectionOnUnityThread()) return 0;
+		Service peer{};
+		return Query(GakuMotion::host::api, Stage, peer) ? peer.release(mask) : mask;
+	}
+
+	uint32_t ReleaseMotion(uint32_t mask) noexcept
+	{
+		using namespace PerformanceHandoff;
+		if (!Valid(mask) || !ProtectionOnUnityThread() || !g_runtimeReady.load()) return 0;
+		try {
+			auto& core = GakuMotion::Core::Instance();
+			std::unique_lock lock(core.stateMutex, std::try_to_lock);
+			if (!lock) return 0;
+			core.performanceClaim.held &= ~mask;
+			if ((mask & Pose) && core.player.state != GakuMotion::PlaybackState::Stopped)
+				core.StopPerformance();
+			if (mask & Camera) {
+				// With no running clip the camera cannot tick. Keep the preference
+				// for the next explicit playback. Camera-only transfers leave pose running.
+				if (core.player.state != GakuMotion::PlaybackState::Stopped && core.camera.settings.enabled) {
+					auto next = core.camera.settings;
+					next.enabled = false;
+					core.ApplyCameraSettings(next, false);
+				}
+				if (core.camera.owned || core.camera.captureRestorePending) core.camera.Release(true);
+				if (core.camera.owned || core.camera.captureRestorePending) mask &= ~Camera;
+			}
+			GakuMotion::host::Info("[GakuMotion][PerformanceHandoff] released=%u", mask);
+			return mask;
+		} catch (...) { return 0; }
+	}
+
 	GakuStatus PublishMotionInput()
 	{
 		const auto& host = GakuMotion::host::api;
+		const PerformanceHandoff::Service handoff{1, sizeof(PerformanceHandoff::Service), ReleaseMotion};
+		const auto status = host.registerService(host.hostContext, PerformanceHandoff::Motion, sizeof(handoff), &handoff);
+		if (status != GAKU_OK) GakuMotion::host::Warn("[GakuMotion] performance handoff unavailable (%d)", status);
 		const GakuStageMotionInputV1 service{
 			kGakuStageMotionInputVersion, sizeof(GakuStageMotionInputV1), ReadMotionInput
 		};

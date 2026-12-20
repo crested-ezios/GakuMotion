@@ -133,7 +133,7 @@ export function createInitialMockState(capabilityProfile: MockCapabilityProfile)
       followTargetError: '',
       notice: '',
     },
-    stage: { settings: { ...DEFAULT_STAGE_SETTINGS }, sceneName: '摄影棚 A', statusNotice: '就绪' },
+    stage: { settings: { ...DEFAULT_STAGE_SETTINGS }, sceneName: import.meta.env.MODE === 'preview' ? 'Live' : '摄影棚 A', statusNotice: '就绪' },
     stageNodes: seedStageNodes(),
     facial: { weights: { ...DEFAULT_FACIAL_WEIGHTS }, notice: '' },
     position: { offset: { x: 0, y: 0, z: 0 }, notice: '' },

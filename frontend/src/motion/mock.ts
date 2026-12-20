@@ -330,6 +330,11 @@ export class MotionMockBridgeClient implements MotionBridgeClient {
     this.emit('permission.changed', { ...this.state.permission })
   }
 
+  setPreviewScene(sceneName: string): void {
+    this.state.stage.sceneName = sceneName
+    this.emit('stage.changed', { ...this.state.stage })
+  }
+
   setAppearance(theme: number, uiScale: number): void {
     this.state.appearanceState = { ...this.state.appearanceState, theme, uiScale, language: this.state.language }
     this.emit('appearance.changed', { ...this.state.appearanceState })

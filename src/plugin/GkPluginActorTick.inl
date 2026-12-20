@@ -9,6 +9,7 @@ static void MotionActorTickImpl(void* activeActor, float deltaTime, const char*&
 	std::lock_guard<std::recursive_mutex> stateLock(core.stateMutex);
 	phase = "refresh-context";
 	RefreshProtectedContext();
+    if (core.effects.clockTrial) PerformanceEffects::TryTrialActor(activeActor);
 	auto& player = core.player;
 	if (activeActor && !g_bodyShadowProbeAttempted)
 	{
@@ -224,7 +225,8 @@ static void MotionActorTickImpl(void* activeActor, float deltaTime, const char*&
     {
         const int index = core.formation.active ? core.SlotIndexForActor(activeActor) : 0;
         auto& ctrl = ensembleProbeTrack->controller;
-        ctrl.sampleArmRotation = core.config.sleeveMuscleDiagnostics;
+        ensembleProbeTrack->initializeBeforeMotion=core.effects.initialize;
+        ctrl.sampleArmRotation = core.config.sleeveMuscleDiagnostics || core.effects.wristRequested;
         ctrl.wristTwistShare = ctrl.forearmAxisAdjustmentDeg = 0.f;
         if (index >= 0 && size_t(index) < core.config.forearmSlots.size())
         {
@@ -237,10 +239,52 @@ static void MotionActorTickImpl(void* activeActor, float deltaTime, const char*&
 	phase = "late-update";
 	auto auxProbeFrame = AuxPoseProbe::Begin(core, activeActor, unityFrame);
 	EyeGazeProbe::Before(activeActor);
+    static uint64_t snapshotId{};
+    static auto nextArmSample=std::chrono::steady_clock::time_point{};
+    const auto sampleNow=std::chrono::steady_clock::now();
+    const bool armSnapshot=ensembleProbeTrack && core.TrackForSlot(core.effects.armSlot)==ensembleProbeTrack &&
+        player.state!=GakuMotion::PlaybackState::Stopped &&
+        (core.effects.wristRequested || core.config.sleeveMuscleDiagnostics) && sampleNow>=nextArmSample;
+    if (armSnapshot) {
+        nextArmSample=sampleNow+std::chrono::seconds(2);
+        LiveArmSnapshot::Record(activeActor,++snapshotId,"before_mmd_pose",core);
+    }
 	if (player.controller.targetActor || core.formation.active)
 		GakuMotion::OnLateUpdate(activeActor, anim, nullptr, dtToPass, isNewPhysicalFrame,
 		                        s_cameraFrameDelta, s_cameraPhysicalFrame);
 	EyeGazeProbe::After(activeActor);
+    if (armSnapshot && core.PlayerForActor(activeActor)==ensembleProbeTrack)
+        LiveArmSnapshot::Record(activeActor,snapshotId,"after_mmd_pose",core);
+    if (core.effects.wristRequested && ensembleProbeTrack && core.TrackForSlot(core.effects.armSlot)==ensembleProbeTrack &&
+        ensembleProbeTrack==core.PlayerForActor(activeActor) && ensembleProbeTrack->controller.footPoseWriteStamp.serial!=ensembleProbePoseBefore) {
+        const auto& ctrl=ensembleProbeTrack->controller;
+        std::string result="Slot "+std::to_string(core.effects.armSlot+1)+" · "+std::to_string(player.currentTime)+" s";
+        const char* names[]={"Upper L","Upper R","Forearm L","Forearm R","Wrist L","Wrist R"};
+        for (int j=0;j<6;++j) {
+            result+="\n"+std::string(names[j])+" ";
+            if (ctrl.armDeltaDegrees[j]<0) {result+="—";continue;}
+            result+="Δ "+std::to_string(ctrl.armDeltaDegrees[j])+"°  xyzw";
+            for (float q:ctrl.armLocal[j]) result+=" "+std::to_string(q);
+        }
+        core.effects.wrist=result;
+        core.effects.wristRequested=false;
+        if (g_hostContext.logInfo) g_hostContext.logInfo("[GakuMotion][Wrist] %s",result.c_str());
+    }
+    if (!core.effects.resetAfter.empty()) {
+        const auto* record=core.sceneActorRegistry.Find(activeActor);
+        if (record) {
+            auto& pending=core.effects.resetAfter;
+            auto due=pending.find(record->token);
+            if (due!=pending.end() && std::chrono::steady_clock::now()>=due->second) {
+                pending.erase(due);
+                if (anim && core.effects.resetSkin && core.HasMotionBinding(record->token) &&
+                    core.InjectionAllowed() && !core.captureSuspended && !core.ensembleRestoreUnconfirmed &&
+                    player.state!=GakuMotion::PlaybackState::Stopped && !core.injectionPolicy.Read().captureDepth &&
+                    !ActorGraphRuntime::ResetMotionSkin(activeActor,anim))
+                    core.performancePanel.notice="当前角色不支持站位物理重置";
+            }
+        }
+    }
 #ifdef GKMOTION_ENABLE_SLEEVE_VOLUME_TRIAL
 	phase = "sleeve-volume";
 	SleeveVolumeTrial::Tick(core, activeActor, unityFrame);

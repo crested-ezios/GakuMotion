@@ -73,6 +73,30 @@ namespace GakuMotion
 		// ---- 声明式状态（-1 / 空 表示「未设置」，不覆盖运行时既有值） ----
 		std::string selectedMotion;
 		std::vector<std::string> motionFolders;
+        void ReadFolderList() {
+            if (path.empty()) return;
+            jsonlite::Value list; std::string error;
+            auto file=MotionPathFromUtf8(path).parent_path()/"motion-folders.json";
+            std::error_code ec;
+            const bool legacy=!std::filesystem::exists(file,ec);
+            if (ec) return;
+            if (legacy) file=file.parent_path()/"folder_library.json";
+            if (!std::filesystem::exists(file,ec) || ec || !jsonlite::ParseFile(MotionPathToUtf8(file),list,error)) return;
+            if (legacy) {
+                const auto* folders=list.Find("folders");
+                if (!folders || !folders->IsArray()) return;
+                auto copy=*folders; list=std::move(copy);
+            }
+            if (!list.IsArray() || list.Size()>32) return;
+            std::vector<std::string> roots=legacy ? motionFolders : std::vector<std::string>{};
+            for (const auto& item:list.arrayItems) {
+                if (!item.IsString() || !MotionPathFromUtf8(item.stringValue).is_absolute()) return;
+                if (roots.size()<32 && std::none_of(roots.begin(),roots.end(),[&](const auto& existing) {
+                    return MotionPathEqualsUtf8(existing,item.stringValue);
+                })) roots.push_back(item.stringValue);
+            }
+            motionFolders=std::move(roots);
+        }
 		// 兼容旧配置键；产品运行时始终使用 C# NativeAOT，不启动 Python。
 		std::string importBackend{"csharp"};
 		bool autoPlayOnSelect{false};

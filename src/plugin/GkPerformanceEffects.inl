@@ -68,8 +68,37 @@ namespace PerformanceEffects {
             GroundShadowProbeBootstrap::MethodPointer(method),reinterpret_cast<void*>(&ParaffinDetour),
             reinterpret_cast<void**>(&originalParaffin));
     }
-    inline bool Modified() { return dofCamera.load() || skipParaffin.load() || LiveWindOverride::lease.active; }
+    // A short, opt-in trial on one freshly observed Live actor, never a roster takeover.
+    inline ActorGraphRuntime::NativeActorGraph trial;
+    inline std::chrono::steady_clock::time_point trialUntil{};
+    inline uintptr_t trialOwner{};
+    inline int trialScene{};
+    inline bool StopTrial() {
+        auto& c=Core::Instance();
+        if (!c.effects.clockTrial) return true;
+        if (!trial.Release()) return false;
+        c.effects.clockTrial=false;
+        trial={};
+        return true;
+    }
+    inline void TryTrialActor(void* actor) {
+        auto& c=Core::Instance();
+        if (!c.effects.clockTrial || trial.owned || trial.originalSuspended || trial.builderPin || !actor || !StageLoader::componentGo ||
+            !g_sceneOwner.Valid() || g_sceneOwner.presenterIdentity!=trialOwner ||
+            g_sceneOwner.sceneHandle!=trialScene || !c.performancePanel.paused ||
+            c.injectionPolicy.Read().captureDepth || !capture::LiveAutoPhotoIdle() ||
+            !CameraBridge::IsAlive(actor)) return;
+        auto* go=StageLoader::Invoke(StageLoader::componentGo,actor);
+        if (!go || StageLoader::SceneOfFreshGo(go)!=trialScene) return;
+        double now=std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (!ActorGraphRuntime::Bind(actor,trial) || trial.clock.Read(trial.clock.playing,true)!=0 || !trial.Start(actor,now)) {
+            c.performancePanel.notice="角色图未确认暂停或不可用";
+            StopTrial();
+        }
+    }
+    inline bool Modified() { return Core::Instance().effects.clockTrial || dofCamera.load() || skipParaffin.load() || LiveWindOverride::lease.active; }
     inline bool Release() {
+        if (!StopTrial()) return false;
         dofCamera=nullptr;
         skipParaffin=false;
         auto& lease=LiveWindOverride::lease;

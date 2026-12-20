@@ -116,6 +116,13 @@ static void TestEffects()
 {
     BeginTest("performance_settings");
     auto c = std::make_unique<GakuMotion::Core>();
+    Check(c->ValidEffect("aux",4) && !c->ValidEffect("aux",5) && !c->ValidEffect("aux",0.5),"aux modes");
+    Check(!c->ValidEffect("axis",91) && !c->ValidEffect("share",1.01),"bounded arm controls");
+    c->SetPerformanceOption("lockAxis",1);
+    Check(!c->ValidEffect("axis",15),"axis lock");
+    c->SetPerformanceOption("lockAxis",0);
+    c->SetPerformanceOption("initialize",1);
+    Check(c->effects.initialize && c->ValidEffect("axis",-90),"rebind and unlock");
     Check(!c->ValidEffect("keyColor",-1) && !c->ValidEffect("keyColor",1.2), "invalid colors");
     Check(!c->ValidEffect("weight",1.01) && !c->ValidEffect("rimX",181), "bounded light");
     Check(!c->ValidEffect("unknown",1) && !c->ValidEffect("audioSeek",0), "invalid commands");
@@ -3170,6 +3177,12 @@ static void TestGroupSongLibrary()
             return c.formationCameraTicked;
         };
         Check(cameraFrame(&a,true,41),"solo camera does not wait for an unbound second actor");
+        c.SetPerformanceOption("armSlot",1);
+        c.SetPerformanceOption("axis",25);
+        Check(c.config.forearmSlots.size()==2 && c.config.forearmSlots[0].degrees==0 &&
+            c.config.forearmSlots[1].degrees==25,"forearm calibration scoped to slot");
+        c.SetPerformanceOption("armReset",1);
+        Check(c.config.forearmSlots[1].degrees==45,"legacy forearm reset");
         Check(!c.SetSlotSource(1,0), "cannot reuse primary for secondary");
 		Check(c.formation.active && c.BindPanelTrack(token,{"solo_song",0.25f,false}),
 			"panel attaches a different library motion");
@@ -3675,6 +3688,30 @@ int main(int argc, char** argv)
  TestSceneIsolation();
  {
  BeginTest("Linked folders");
+ {
+    auto instance=std::make_unique<GakuMotion::Core>();
+    auto& c=*instance;
+    const auto tmp=std::filesystem::temp_directory_path()/("gm_folder_verify_"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(tmp/"external");
+    std::filesystem::create_directories(tmp/"managed");
+    c.configRoot=GakuMotion::MotionPathToUtf8(tmp);
+    c.config.path=c.configRoot+"/control.json";
+    c.motionsRoot=c.configRoot+"/managed";
+    const auto path=GakuMotion::MotionPathToUtf8(tmp/"external");
+    std::ofstream(tmp/"folder_library.json")<<"{\"folders\":[\""<<GakuMotion::jsonlite::EscapeString(path)<<"\"]}";
+    c.config.ReadFolderList();
+    Check(c.config.motionFolders.size()==1,"legacy folders loaded once");
+    std::string why;
+    Check(!c.ChangeMotionFolder(path,true,why),"reject duplicate");
+    Check(c.ChangeMotionFolder(path,false,why),"unlink existing root");
+    c.WaitForLibraryRefresh();
+    c.config.ReadFolderList();
+    Check(c.config.motionFolders.empty() && std::filesystem::exists(tmp/"external"),"unlink persists without deletion");
+    Check(c.ChangeMotionFolder(path,true,why),"link existing directory");
+    c.WaitForLibraryRefresh();
+    c.config.motionFolders.clear(); c.config.ReadFolderList();
+    Check(c.config.motionFolders.size()==1,"folder selection persisted");
+ }
  using namespace GakuMotion;
  Check(FolderCacheKey("a")!=FolderCacheKey("b"),"distinct paths");
  Check(ScanFolderMotions({}).files.empty(),"disabled by default");

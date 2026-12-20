@@ -163,6 +163,7 @@ export interface StageSlotState {
   displayName: string
   isOverflow: boolean
   hasTrackMotion: boolean
+  boundMotionFile?: string
   sourceSlotIndex: number
   placementDirty: boolean
   hasActorBoneOverrides: boolean

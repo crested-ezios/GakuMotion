@@ -214,6 +214,7 @@ namespace GakuMotion
 		captureSuspended = false;
 		captureResumeReason = "gm_stopped";
 		stageStoppedByTransport = true;
+		performanceClaim = {};
 		player.Stop();
 		for (auto& kv : formationTracks) if (kv.second) kv.second->Stop();
 		formationFrameWrittenActors.clear();

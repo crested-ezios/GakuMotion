@@ -10,42 +10,113 @@ import { MOCK_COVER_PNG, MOCK_KNOWN_IDOL_CODES, buildMockFormation } from '../se
 
 export function createSceneHandlers(ctx: MockHandlerContext): MockHandlerMap {
   const { state } = ctx
+  const folders = new Set<string>()
+  const arms = new Map<number, { share: number; axis: number }>()
+  let clockEnd = 0
+  const preview = import.meta.env.MODE === 'preview'
   const panel: import('../../protocol/rpc').PerformanceState = {
-    revision: 1, live: true, viewing: true, active: false, enabled: false, paused: false,
-    repeat: false, wide: false, time: 12, duration: 143, lead: 1, busy: false, writable: false, notice: '',
+    revision: 1, live: true, viewing: true, active: preview, enabled: preview, paused: preview,
+    repeat: false, wide: false, time: 12, duration: 143, lead: 1, busy: false, writable: preview, notice: '',
     actors: state.formation.slots.filter(s => s.occupied).map(s => ({
       key: String(s.actorToken), label: s.displayName, group: 'actor', hidden: false, writable: true,
     })),
     tracks: [], props: [],
     effects: {
+      initialize: false, resetSkin: true, clockTrial: false, lockAxis: false,
+      armSlot: 0, slotCount: state.formation.slots.length, share: 0, axis: 0, aux: 0, history: '', wrist: '',
       dof: true, dofReady: true, paraffin: true, paraffinReady: true, wind: false,
       forceSupported: true, windHeld: false, graph: true, alignment: false, autoProps: true,
       bgm: true, voice: true, se: false, lighting: false, sampled: false, arms: false,
       key: 0.4, fill: 0.035, rim: 0.25, keyX: -15, keyY: 25, rimX: 35, rimY: 15,
       weight: 1, keyColor: 16777215, fillColor: 16777215, rimColor: 16777215,
-      swing: 0, matches: 0, failures: 0, graphs: 0, faults: 0, sources: 0,
-      audioTime: 0, audioDuration: 0, backend: 2, audioStatus: '', report: '', lightingNotice: '',
+      swing: 0, matches: 0, failures: 0, graphs: 0, faults: 0, sources: preview ? 2 : 0,
+      audioTime: preview ? 12 : 0, audioDuration: preview ? 143 : 0, backend: 2, audioStatus: '', report: '', lightingNotice: '',
     },
   }
   return {
-    'performance.get': () => structuredClone(panel),
+    'settings.folders': ({ op, path }) => {
+      if (typeof path === 'string' && op === 'add') folders.add(path)
+      if (typeof path === 'string' && op === 'remove') folders.delete(path)
+      return { folders: [...folders] }
+    },
+    'performance.get': () => {
+      const live = !preview || state.stage.sceneName === 'Live'
+      if (panel.live !== live) {
+        panel.revision++
+        panel.live = live
+        panel.active = false
+        panel.viewing = live
+        panel.paused = true
+        panel.writable = !live
+        panel.time = 0
+        if (panel.effects) panel.effects.sources = 0
+      }
+      if (panel.effects) {
+        panel.effects.slotCount = state.formation.slots.length
+        panel.effects.clockTrial = performance.now() < clockEnd
+        if (clockEnd && !panel.effects.clockTrial) { panel.notice = '模拟时钟试验已结束'; clockEnd = 0 }
+      }
+      return structuredClone(panel)
+    },
     'performance.control': ({ action, value, key, revision, motion }) => {
       if (revision !== panel.revision) throw new BridgeError('stale_token', 'Scene changed')
+      panel.notice = ''
+      if (action === 'clockTrial') {
+        clockEnd = value ? performance.now() + 3000 : 0
+        panel.notice = value ? '模拟时钟试验 · 3 s' : '模拟时钟试验已停止'
+      }
       if (action === 'effect' && panel.effects && typeof key === 'string') {
         const e = panel.effects
-        if (key === 'sample') { e.sampled = true; e.lighting = true }
+        if (key === 'armSlot' || key === 'moveSlot') {
+          const to = Number(value)
+          if (key === 'moveSlot' && to !== e.armSlot && state.formation.slots[to]) {
+            const slots = [...state.formation.slots]
+            slots.splice(to, 0, ...slots.splice(e.armSlot, 1))
+            const tokens = new Map(state.formation.slots.map((s,i) => [String(s.actorToken), String(slots[i].actorToken)]))
+            panel.tracks = panel.tracks.map(t => ({ ...t, token: tokens.get(t.token) ?? t.token }))
+            state.formation.slots = state.formation.slots.map((s,i) => ({
+              ...s, actorToken: slots[i].actorToken, actorInstanceId: slots[i].actorInstanceId,
+              displayName: slots[i].displayName, shortName: slots[i].shortName, character: slots[i].character,
+            }))
+            state.formation.revision++
+            ctx.emitFormation()
+          }
+          e.armSlot = to
+          Object.assign(e, arms.get(to) ?? { share: 0, axis: 0 }, { wrist: '' })
+        }
+        else if (key === 'wrist') e.wrist = '模拟数据 · 位置 ' + (e.armSlot + 1) + '\nWrist L  Δ 3.2°    Wrist R  Δ 2.7°'
+        else if (key === 'history') e.history = '模拟数据 · Swing\ndynamic  12 / 16    static  8 / 8\nchain     4 / 4      failures  0'
+        else if (key === 'alignVmd') panel.notice = '模拟预览 · 实际站位对齐需要游戏内 VMD 源文件'
+        else if (key === 'audioSeek') e.audioTime = Number(value)
+        else if (key === 'resetLight') Object.assign(e, { key: 0.4, fill: 0.035, rim: 0.25, weight: 1, keyX: -15, keyY: 25, rimX: 35, rimY: 15, keyColor: 16777215, fillColor: 16777215, rimColor: 16777215, sampled: false })
+        else if (key === 'armReset') { e.axis = 45; e.share = 0 }
+        else if (key === 'autoDof') e.dof = true
+        else if (key === 'sample') { e.sampled = true; e.lighting = true }
         else if (key === 'diagnose') e.report = 'Preview · Swing ' + e.swing
         else if (Object.hasOwn(e, key)) Object.assign(e, { [key]: typeof e[key as keyof typeof e] === 'boolean' ? !!value : value })
+        arms.set(e.armSlot, { share: e.share, axis: e.axis })
       }
       if (action === 'takeover') {
         panel.active = panel.writable = Boolean(value)
         panel.viewing = !panel.active
+        if (panel.active) panel.paused = true
+        if (panel.effects) {
+          panel.effects.sources = panel.active ? 2 : 0
+          panel.effects.audioDuration = panel.duration
+          panel.effects.audioTime = panel.time
+        }
         if (!panel.active) {
           panel.props = []
           panel.actors.forEach(row => { row.hidden = false })
         }
       }
       if (action === 'bind' || action === 'detach') {
+        const slot = state.formation.slots.find(s => String(s.actorToken) === key)
+        if (slot) {
+          slot.hasTrackMotion = action === 'bind'
+          state.formation.revision++
+          ctx.emitFormation()
+        }
         panel.tracks = panel.tracks.filter(track => track.token !== key)
         panel.tracks.push({ token: String(key), delay: Number(value), motion: String(motion ?? ''), detached: action === 'detach' })
       }
@@ -196,6 +267,10 @@ export function createSceneHandlers(ctx: MockHandlerContext): MockHandlerMap {
         facialWeights: { ...a.facialWeights },
         hasActorBoneOverrides: a.hasActorBoneOverrides,
         physicsBackend: a.physicsBackend,
+      }
+      for (const track of panel.tracks) {
+        if (track.token === String(a.actorToken)) track.token = String(b.actorToken)
+        else if (track.token === String(b.actorToken)) track.token = String(a.actorToken)
       }
       state.formation = {
         ...state.formation,

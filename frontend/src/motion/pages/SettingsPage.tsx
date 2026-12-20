@@ -1,3 +1,4 @@
+import { LibraryFolders } from '../components/LibraryFolders'
 import { useState } from 'react'
 import { RiFolderOpenFill } from '@remixicon/react'
 import {
@@ -159,11 +160,11 @@ export function SettingsPage() {
   const rebakeStatus = importProgress?.stage === 'REBAKE' ? importProgress : previousRebakeResult
 
   return (
-    <div className="mx-auto max-w-4xl space-y-4" data-testid="settings-page">
+    <div className="mx-auto max-w-4xl space-y-4" data-gm-group="settings" data-testid="settings-page">
       <h1 className="text-title font-semibold tracking-tight text-foreground">{t(lang, 'settings.title')}</h1>
 
       {/* Physics & Runtime */}
-      <PropertySection
+      <PropertySection moduleId="engine"
         title={t(lang, 'settings.physicsSectionTitle')}
         badge={!physicsSupported ? <PendingBadge /> : undefined}
       >
@@ -203,7 +204,7 @@ export function SettingsPage() {
       </PropertySection>
 
       {/* Keyboard Shortcuts (Progressive disclosure) */}
-      <CollapsiblePropertySection
+      <CollapsiblePropertySection moduleId="shortcuts"
         title={t(lang, 'settings.shortcutsTitle')}
         defaultOpen
         summary={t(lang, 'settings.shortcutsSummary', {
@@ -259,8 +260,9 @@ export function SettingsPage() {
         </div>
       </CollapsiblePropertySection>
 
+      {capabilities.includes('settings.folders') && <LibraryFolders />}
       {/* Workspace & Developer Options */}
-      <PropertySection title={t(lang, 'settings.workspaceTitle')}>
+      <PropertySection moduleId="workspace" title={t(lang, 'settings.workspaceTitle')}>
         <PropertyRow
           label={t(lang, 'settings.motionsRoot')}
           description={<code className="font-mono text-xs">{motionsRoot || 'gakumas-local/motions'}</code>}

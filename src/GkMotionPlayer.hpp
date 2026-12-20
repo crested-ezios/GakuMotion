@@ -67,7 +67,9 @@ namespace GakuMotion
 	{
 	public:
 		PlaybackState state{PlaybackState::Stopped};
-		MotionClip clip;
+		bool initializationPending{};
+        bool initializeBeforeMotion{};
+        MotionClip clip;
 		IdolController controller;
 
 		float currentTime{0.0f};
@@ -425,6 +427,7 @@ namespace GakuMotion
 			currentMotionSlot = normalizedSlot;
 			additionalPerformanceDuration = 0.0f;
 			clip = std::move(nextClip);
+            initializationPending=true;
 			loadedMotionFile = motionFile;
 			// Reload even when absent/invalid: another song's trim must not leak.
 			controller.LoadRootHeightCalibration(resolvedSlotDir + "/root_height_calibration.json", clip);
@@ -857,7 +860,13 @@ namespace GakuMotion
 					binding->second.talks[slot].Suppress(actor, slot, controller.faceApi);
 
 			// Defensive muting of official animation
-			if (actorBound && (animator || playableDirector))
+			if (actorBound && initializationPending) {
+                void* target=animator ? animator : binding->second.cachedAnimator;
+                if (initializeBeforeMotion && target && controller.fnAnimatorRebind)
+                    controller.fnAnimatorRebind(target);
+                initializationPending=false;
+            }
+            if (actorBound && (animator || playableDirector))
 			{
 				controller.DefensiveMute(actor, animator, playableDirector);
 			}

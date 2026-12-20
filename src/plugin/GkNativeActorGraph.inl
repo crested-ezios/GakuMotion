@@ -504,6 +504,8 @@ struct Lease {
     double lastWrite{};
     bool disabled{};
     unsigned stallTicks{};
+    double lastPublish{};
+    bool confirmed{};
     int seek{};
 };
 inline std::recursive_mutex leasesMutex;
@@ -544,9 +546,12 @@ inline bool Bind(void* actor, NativeActorGraph& graph) {
     return Read(method,src.sourcePlayer,src.source) && graph.clock.Bind(src,actor);
 }
 
-inline void Published(const GbbFrame& packet,const GbbStatus& status) {
+inline void Published(const GbbFrame& packet,const GbbStatus& status,bool pending) {
     auto& core=GakuMotion::Core::Instance();
     auto* actor=packet.actor;
+    if (pending && (!StudioRuntime::Current().allowed || core.performancePanel.active ||
+        !core.PlayerForActor(actor) || core.injectionPolicy.Read().captureDepth ||
+        core.ensembleRestoreUnconfirmed || GakuMotion::VisualHandoff::Requested())) return;
     if (!actor || !packet.animator || !packet.bone_count || !core.config.independentActorGraph ||
         !core.InjectionAllowed() || core.captureSuspended || core.player.scrubbing ||
         core.player.state==GakuMotion::PlaybackState::Stopped) return;
@@ -563,6 +568,7 @@ inline void Published(const GbbFrame& packet,const GbbStatus& status) {
     }
     if (lease.disabled) return;
     const double now=std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    lease.lastPublish=now;
     const bool starting=!graph.owned;
     bool ok=true;
     if (starting) {
@@ -571,8 +577,13 @@ inline void Published(const GbbFrame& packet,const GbbStatus& status) {
         lease.sequence=status.sequence;
         lease.stallTicks=0;
         ok=Bind(actor,graph) && graph.Start(actor,now);
+        if (ok && g_hostContext.logInfo) g_hostContext.logInfo(
+            "[GakuMotion][ActorGraph] empty_track=1 motion_clips=0 pending=%d bones=%u",int(pending),packet.bone_count);
     } else {
         if (status.actor==actor && status.injected && status.writes && status.sequence!=lease.sequence) {
+            if (!lease.confirmed && g_hostContext.logInfo) g_hostContext.logInfo(
+                "[GakuMotion][ActorGraph] native_confirmed=1 writes=%u",status.writes);
+            lease.confirmed=true;
             lease.sequence=status.sequence;
             lease.lastWrite=now;
             lease.stallTicks=0;
@@ -604,7 +615,8 @@ inline void Tick(GakuMotion::Core& core) {
     for (auto it=leases.begin();it!=leases.end();) {
         auto* actor=it->first;
         auto& lease=it++->second;
-        if (!active || !core.PlayerForActor(actor)) {
+        const double now=std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (!active || !core.PlayerForActor(actor) || (!lease.disabled && now-lease.lastPublish>2.0)) {
             if (!Release(actor)) g_capturePhysicsUnconfirmed=true;
         } else if (lease.disabled && (lease.graph.owned || lease.graph.originalSuspended)) {
             if (!lease.graph.Release()) g_capturePhysicsUnconfirmed=true;

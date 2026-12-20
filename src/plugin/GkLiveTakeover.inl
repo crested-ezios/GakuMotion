@@ -30,6 +30,13 @@ namespace LiveRuntime
         const bool request = same && panel.Is("takeover") && (panel.value != 0) != bool(token);
         const bool toggle = (down && !held) || request;
         held = down;
+        const auto trialNow=std::chrono::steady_clock::now();
+        if (core.effects.clockTrial && (!same || shutdown || toggle || !panel.paused || !panel.viewing ||
+            trialNow>=PerformanceEffects::trialUntil || panel.dispatch || core.injectionPolicy.Read().captureDepth ||
+            !GakuMotion::capture::LiveAutoPhotoIdle() || !g_activeSceneVerified || !sample.livePresenter)) {
+            if (!PerformanceEffects::StopTrial()) return Context::Unknown;
+            panel.notice="角色时钟试验已结束";
+        }
         if (token && (owner.ReplacedBy({true,token,handle,true,OwnerRole::Live,false}) ||
             (!owner.Valid() && SceneOwnerRuntime::ConfirmedUnloaded(handle))))
         {
@@ -46,6 +53,15 @@ namespace LiveRuntime
         LiveTransport::Tick(sample,LiveRuntimeAccess(),shutdown || toggle || token || !policy.captureHooksReady ||
             policy.captureDepth || !GakuMotion::capture::LiveAutoPhotoIdle());
 #endif
+        if (same && panel.Is("clockTrial") && panel.value && !token && !shutdown && !toggle &&
+            panel.viewing && panel.paused && policy.captureHooksReady && !policy.captureDepth &&
+            GakuMotion::capture::LiveAutoPhotoIdle() && !GakuMotion::VisualHandoff::Requested()) {
+            PerformanceEffects::trialOwner=owner.presenterIdentity;
+            PerformanceEffects::trialScene=owner.sceneHandle;
+            PerformanceEffects::trialUntil=trialNow+std::chrono::seconds(3);
+            core.effects.clockTrial=true;
+            panel.notice="角色时钟试验 · 3 s";
+        }
         if (!token && (!toggle || shutdown || !(core.config.liveEnableTakeover || panelSession))) return Context::Unknown;
         if (!policy.captureHooksReady || policy.captureDepth || !GakuMotion::capture::LiveAutoPhotoIdle())
             return Context::Unknown;

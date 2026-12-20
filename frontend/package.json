@@ -11,6 +11,7 @@
     "build:offline": "powershell -NoProfile -ExecutionPolicy Bypass -File ./build.ps1 -Dependencies Skip",
     "preview": "vite preview",
     "preview:build": "vite build --mode preview",
+    "preview:html": "npm run preview:build && node scripts/preview-html.mjs",
     "preview:serve": "vite build --mode preview && vite preview --outDir dist-preview --port 4173 --open /?preview=1",
     "typecheck": "tsc -b --noEmit",
     "test": "vitest run",

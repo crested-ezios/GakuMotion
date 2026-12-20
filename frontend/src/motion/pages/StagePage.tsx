@@ -1,3 +1,4 @@
+import { PerformanceControls } from '../components/PerformanceControls'
 import * as React from 'react'
 import {
   RiPaletteFill,
@@ -48,6 +49,7 @@ export function StagePage() {
   const rawNodes = useMotionStore((state) => state.stageNodes)
   const safeNodes = Array.isArray(rawNodes) ? rawNodes : []
   const supported = useMotionStore((state) => state.capabilities.includes('stage.set'))
+  const hasEffects = useMotionStore(s => s.capabilities.includes('performance.get') && s.capabilities.includes('performance.control'))
   const scanSupported = useMotionStore((state) => state.capabilities.includes('stage.scan'))
   const [scanning, setScanning] = React.useState(false)
   const [nodeFilter, setNodeFilter] = React.useState('')
@@ -79,11 +81,11 @@ export function StagePage() {
   }, [safeNodes, nodeFilter, lang])
 
   return (
-    <div className="mx-auto max-w-5xl space-y-4" data-testid="stage-page">
+    <div className="mx-auto max-w-5xl space-y-4" data-gm-group="stage" data-testid="stage-page">
       <h1 className="text-title font-semibold tracking-tight text-foreground">{t(lang, 'stage.title')}</h1>
 
       {/* Stage Context Overview */}
-      <PropertySection title={t(lang, 'stage.overviewTitle')}>
+      <PropertySection moduleId="scene" title={t(lang, 'stage.overviewTitle')}>
         <PropertyRow label={t(lang, 'stage.currentScene')}>
           <span className="rounded-[4px] border border-border bg-muted/60 px-2 py-0.5 text-xs text-foreground">
             {stage.sceneName ? localizeStageSceneName(lang, stage.sceneName) : t(lang, 'stage.defaultScene')}
@@ -113,8 +115,10 @@ export function StagePage() {
         )}
       </PropertySection>
 
+      {hasEffects && <PerformanceControls stageOnly />}
+
       {/* Stage Visual Controls */}
-      <PropertySection
+      <PropertySection moduleId="visual"
         title={t(lang, 'stage.visualTitle')}
         badge={!supported ? <PendingBadge /> : undefined}
       >
@@ -205,7 +209,7 @@ export function StagePage() {
       </PropertySection>
 
       {/* Advanced Scene Nodes */}
-      <CollapsiblePropertySection
+      <CollapsiblePropertySection moduleId="nodes"
         title={t(lang, 'stage.advancedNodesTitle')}
         badge={!supported ? <PendingBadge /> : undefined}
         summary={safeNodes.length > 0 ? t(lang, 'stage.nodesScanned', { count: safeNodes.length }) : t(lang, 'stage.nodesUnscanned')}

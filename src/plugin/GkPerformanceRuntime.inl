@@ -1,5 +1,31 @@
 // Unity-thread application of settings. The web bridge only reads copied values.
 namespace PerformanceEffects {
+    inline std::string History(const Core& c) {
+        try {
+            if (c.diagnosticsRoot.empty()) return "未设置诊断目录";
+            std::filesystem::path latest;
+            for (const auto& f:std::filesystem::directory_iterator(MotionPathFromUtf8(c.diagnosticsRoot))) {
+                if (!f.is_regular_file() || !f.path().filename().wstring().starts_with(L"live_native_observe_") ||
+                    f.path().extension()!=L".json" || f.file_size()>32*1024*1024) continue;
+                if (latest.empty() || f.last_write_time()>std::filesystem::last_write_time(latest)) latest=f.path();
+            }
+            jsonlite::Value root; std::string err;
+            if (latest.empty() || !jsonlite::ParseFile(MotionPathToUtf8(latest),root,err)) return "未找到可读的 Swing 历史报告";
+            const auto r=ParseSwingCheckpointReport(root);
+            if (!r.parsed) return "报告版本不匹配或缺少列表实例";
+            std::string report=MotionPathToUtf8(latest.filename())+" · clock="+std::to_string(r.clockLayout);
+            const char* names[]={"dynamic","static","breast","chain"};
+            int i=0;
+            for (const auto& row:r.lists) {
+                report+="\n"+std::string(names[i++])+": ";
+                if (!row.seen) { report+="—";continue; }
+                report+=std::to_string(row.count)+"/"+std::to_string(row.capacity)+" stride="+std::to_string(row.stride)+
+                    " samples="+std::to_string(row.samples)+" failures="+std::to_string(row.failures)+" changes="+std::to_string(row.changes)+
+                    " stable="+std::to_string(row.stable)+" layout="+std::to_string(row.layout)+" "+row.container+" "+row.payload;
+            }
+            return report;
+        } catch (...) {return "无法读取 Swing 历史报告";}
+    }
     inline void Inspect(Core& c, bool log) {
         auto& e=c.effects;
         e.graphs=e.faults=0;
@@ -31,9 +57,10 @@ namespace PerformanceEffects {
             e.report="Live "+std::to_string(p.time)+" s · Motion "+std::to_string(c.player.currentTime)+
                 " s · Graph "+std::to_string(e.graphs)+" · Swing "+std::to_string(e.swing)+
                 " · matched "+std::to_string(e.matches)+" · failed "+std::to_string(e.failures)+" · "+e.audioStatus;
-            if (c.config.sleeveMuscleDiagnostics && c.player.controller.sampleArmRotation) {
-                e.report+=" · Arm Δ° UL/UR/FL/FR";
-                for (float angle:c.player.controller.armDeltaDegrees)
+            auto* selected=c.TrackForSlot(e.armSlot);
+            if (selected && c.config.sleeveMuscleDiagnostics && selected->controller.sampleArmRotation) {
+                e.report+=" · Arm Δ° UL/UR/FL/FR/WL/WR";
+                for (float angle:selected->controller.armDeltaDegrees)
                     e.report+=angle<0 ? " —" : " "+std::to_string(int(std::round(angle)));
             }
             if (g_hostContext.logInfo) g_hostContext.logInfo("[GakuMotion][Performance] scene=%d %s",p.scene,e.report.c_str());
@@ -42,6 +69,11 @@ namespace PerformanceEffects {
     inline void Tick(Core& c) {
         auto& p=c.performancePanel;
         auto& e=c.effects;
+        if (e.clockTrial && p.live && !p.active && p.paused && p.viewing) {
+            double seconds{};
+            if (trial.RootTime(seconds)) p.notice="Graph "+std::to_string(seconds)+" s · Live "+std::to_string(p.time)+" s";
+            return;
+        }
         const bool live=p.live && p.active && !LiveTransport::aspectSession.exited;
         if (!p.writable || (p.live && !live) || !g_sceneOwner.Valid() || !c.InjectionAllowed() ||
             c.captureSuspended || c.injectionPolicy.Read().captureDepth || VisualHandoff::Requested()) {
@@ -51,7 +83,8 @@ namespace PerformanceEffects {
         }
         const bool command=p.Is("effect") && c.ValidEffect(p.key,p.value);
         if (command) {
-            if (p.key=="alignVmd") {
+            if (p.key=="history") e.history=History(c);
+            else if (p.key=="alignVmd") {
                 const bool ok=p.song==c.loadedMotionKey && p.formationRevision==c.formation.revision && Align(c);
                 p.notice=ok ? "已按原始 VMD 对齐" : "对齐未应用，请检查角色绑定、原始 VMD 和导入信息";
             } else c.SetPerformanceOption(p.key,p.value);

@@ -822,6 +822,7 @@ GakuStatus MotionActivate(const GakuHostApi* host, void** pluginState)
 	const auto stageInputPublished = StageInterop::PublishMotionInput();
 	if (stageInputPublished != GAKU_OK)
 		MotionLogWarn("[GakuMotion] GakuStage motion input unavailable (%d).", stageInputPublished);
+	GakuMotion::Core::Instance().fnReleaseStage = &StageInterop::ReleaseStage;
 	GakuMotion::Core::Instance().fnQueryStagePlacementAnchor = &StageInterop::ReadStagePlacementAnchor;
 	const auto diagPublished = PublishDiagnosticsApi();
 	if (diagPublished != GAKU_OK)
@@ -931,7 +932,11 @@ void MotionTick(void*, float)
 				panel.sessionEnabled=false;
 				panel.viewing=panel.repeat=panel.wide=false;
 				panel.time=panel.duration=0;
-				core.effects.sources=0;
+				core.effects.resetAfter.clear();
+                core.effects.armSlot=0;
+                core.effects.wristRequested=false;
+                core.effects.wrist.clear();
+                core.effects.sources=0;
 				core.effects.audioTime=core.effects.audioDuration=0;
 				core.effects.report.clear();
 				core.effects.paraffin=true;
@@ -1008,10 +1013,10 @@ void MotionTick(void*, float)
 				panel.actors.clear();
 				panel.props.clear();
 				for (const auto& actor:registry.Entries()) {
-					const bool hidden=RosterVisibility::masks.contains(actor.token);
+					const bool hidden=RosterVisibility::masks.contains(actor.token) || PhotographyMask::masks.contains(actor.token);
 					panel.actors.push_back({std::to_string(actor.token), GakuMotion::ResolveSceneActorDisplayName(actor),
 						hidden && RosterVisibility::attachedOnly.contains(actor.token) ? "attached" : "actor",
-						hidden, panel.writable});
+						hidden, panel.writable && !PhotographyMask::masks.contains(actor.token)});
 				}
 				for (const auto& prop:LiveTimelineProps::selection.actorProps) {
 					const auto key=GakuMotion::ActorPropKey(prop);

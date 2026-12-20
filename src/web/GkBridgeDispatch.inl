@@ -393,7 +393,15 @@ namespace GakuMotion::webpanel
 				};
 				#define MOTION_OPTION(k,v) add(#k,JBool(v))
 				#define MOTION_NUMBER(k,v) add(#k,JNum(double(v)))
-				MOTION_OPTION(dof,p.live?e.liveDof:e.photoDof); MOTION_OPTION(dofReady,e.dofReady);
+				MOTION_OPTION(initialize,e.initialize); MOTION_OPTION(resetSkin,e.resetSkin);
+                MOTION_OPTION(lockAxis,e.lockAxis); MOTION_OPTION(clockTrial,e.clockTrial);
+                MOTION_NUMBER(aux,core_.player.controller.auxDriveMode);
+                MOTION_NUMBER(armSlot,e.armSlot); MOTION_NUMBER(slotCount,core_.formation.slots.size());
+                const auto& arms=core_.config.forearmSlots;
+                MOTION_NUMBER(share,e.armSlot<int(arms.size())?arms[e.armSlot].share:0);
+                MOTION_NUMBER(axis,e.armSlot<int(arms.size())?arms[e.armSlot].degrees:0);
+                add("history",JString(e.history)); add("wrist",JString(e.wrist));
+                MOTION_OPTION(dof,p.live?e.liveDof:e.photoDof); MOTION_OPTION(dofReady,e.dofReady);
 				MOTION_OPTION(paraffin,e.paraffin); MOTION_OPTION(paraffinReady,e.paraffinReady);
 				MOTION_OPTION(wind,e.suppressWind); MOTION_OPTION(forceSupported,e.forceSupported);
 				MOTION_OPTION(windHeld,e.windHeld); MOTION_OPTION(graph,core_.config.independentActorGraph);
@@ -436,7 +444,7 @@ namespace GakuMotion::webpanel
 				return CmdResult::Err("stale","场景或名单已变化");
 			if (!p.pending.empty() && p.Fresh()) return CmdResult::Err("busy","上一条操作尚未完成");
 			const bool effect=action=="effect";
-			if (effect && !core_.ValidEffect(key,value))
+			if (effect && (key=="clockTrial" || !core_.ValidEffect(key,value)))
 				return CmdResult::Err("invalid_params","演出设置无效或来源已变化");
 			const bool binding=action=="bind" || action=="detach";
 			std::string motion;
@@ -447,7 +455,7 @@ namespace GakuMotion::webpanel
 				return CmdResult::Err("invalid_params","编队或曲目已变化");
 			const bool actor = binding || action=="actor" || action=="attached" || action=="restoreActors";
 			const bool prop = action=="scan" || action=="prop" || action=="group" || action=="allProps";
-			const bool transport = action=="step" || action=="pause" || action=="seek" || action=="repeat" || action=="wide" || action=="lead";
+			const bool transport = action=="clockTrial" || action=="step" || action=="pause" || action=="seek" || action=="repeat" || action=="wide" || action=="lead";
 			if (!effect && !actor && !prop && !transport && action!="takeover")
 				return CmdResult::Err("invalid_params","unknown performance command");
 			if (!effect && !binding && (action=="step" ? (std::abs(value)!=30 && std::abs(value)!=60) : action=="seek" ? value<0 || value>p.duration : action=="lead" ? value<0.5 || value>3 : value!=0 && value!=1))
@@ -479,7 +487,24 @@ namespace GakuMotion::webpanel
 		}
 
 		// Settings / shell / appearance ---------------------------------------
-		if (method == "settings.setPhysics")
+		if (method=="settings.folders") {
+            std::lock_guard<std::recursive_mutex> lock(core_.stateMutex);
+            std::string op,path,error;
+            if (!StringParam(params,"op",op)) return CmdResult::Err("invalid_params","missing op");
+            if (op!="list") {
+                if (const auto guard=MutationGuardLocked(); !guard.ok) return guard;
+                if ((op!="add" && op!="remove") || !StringParam(params,"path",path))
+                    return CmdResult::Err("invalid_params","invalid folder operation");
+                if (!core_.ChangeMotionFolder(path,op=="add",error)) return CmdResult::Err("failed",error);
+            }
+            std::string result="[";
+            for (const auto& dir:core_.config.motionFolders) {
+                if (result.size()>1) result+=",";
+                result+=JString(dir);
+            }
+            return CmdResult::Ok("{\"folders\":"+result+"]}");
+        }
+        if (method == "settings.setPhysics")
 		{
 			int64_t backend = -1;
 			if (!IntParam(params, "backend", backend) || backend < 0 || backend > 2)

@@ -180,7 +180,7 @@ namespace GakuMotion
 			const Quaternion& rVmd = vmdRotations[i];
 			const Quaternion& rRestRel = (i < b.restRotations.size()) ? b.restRotations[i] : Quaternion::Identity();
 			const int hid = clip.bones[i].humanoid_id;
-            const bool sampleArm = sampleArmRotation && hid>=13 && hid<=16 && fnGetLocalRotation;
+            const bool sampleArm = sampleArmRotation && hid>=13 && hid<=18 && fnGetLocalRotation;
             float beforeArm[4]{};
             if (sampleArm) fnGetLocalRotation(trans,beforeArm);
 			Quaternion rTarget = Quaternion::Identity();
@@ -282,6 +282,7 @@ namespace GakuMotion
 			if (mainRotationWritten && sampleArm) {
                 float after[4]{}, dot=0, a=0, b2=0;
                 fnGetLocalRotation(trans,after);
+                std::copy_n(after,4,armLocal[hid-13].begin());
                 for (int j=0;j<4;++j) {
                     dot+=beforeArm[j]*after[j];
                     a+=beforeArm[j]*beforeArm[j];

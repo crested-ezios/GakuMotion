@@ -31,6 +31,7 @@ namespace GakuMotion
 			config.ClearCommands();
 			return;
 		}
+		if (!AcquirePerformance()) return;
 		if (player.state != PlaybackState::Stopped && !PrepareInjection())
 		{
 			if (experimentalSoleIk.enabled) ClearSoleIk();
@@ -302,7 +303,7 @@ namespace GakuMotion
 
 	inline void Core::OnLookAtUpdate(void* lookAtController, void* cameraTransform)
 	{
-		if (!InjectionAllowed() || player.state == PlaybackState::Stopped || !PrepareInjection()) return;
+		if (!InjectionAllowed() || player.state == PlaybackState::Stopped || !AcquirePerformance() || !PrepareInjection()) return;
 		lookAt.Update(lookAtController, cameraTransform);
 	}
 } // namespace GakuMotion

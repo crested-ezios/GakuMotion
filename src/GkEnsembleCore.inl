@@ -1265,6 +1265,8 @@
 			};
 			slot.yawDegrees = std::remainder(yawDegrees, 360.0f);
 			slot.placementDirty = true;
+            if (effects.resetSkin && slot.actorToken && player.state!=PlaybackState::Stopped)
+                effects.resetAfter[slot.actorToken]=std::chrono::steady_clock::now()+std::chrono::milliseconds(180);
 
 			if (slotIndex == 0 && !formation.active)
 			{

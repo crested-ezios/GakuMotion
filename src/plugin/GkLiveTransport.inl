@@ -171,7 +171,7 @@ namespace LiveTransport
         held=key;
         auto& p = GakuMotion::Core::Instance().performancePanel;
         const bool same = p.owner == sample.owner.presenterIdentity && p.scene == scene;
-        const bool command = same && (p.Is("step") || p.Is("pause") || p.Is("seek") || p.Is("repeat") || p.Is("lead") || p.Is("wide"));
+        const bool command = same && (p.Is("clockTrial") || p.Is("step") || p.Is("pause") || p.Is("seek") || p.Is("repeat") || p.Is("lead") || p.Is("wide"));
         const auto now = std::chrono::steady_clock::now();
         const bool poll = p.Polling() && now >= p.nextSample;
         if (blocked) p.viewing = false;

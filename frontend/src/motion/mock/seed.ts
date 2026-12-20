@@ -147,6 +147,7 @@ export function buildMockFormation(
       displayName: actor?.displayName ?? '',
       isOverflow,
       hasTrackMotion,
+      boundMotionFile: 'motion.vmd',
       sourceSlotIndex: isOverflow ? 0 : i,
       placementDirty: false,
       hasActorBoneOverrides: false,

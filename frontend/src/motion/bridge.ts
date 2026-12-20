@@ -20,7 +20,7 @@ let client: MotionBridgeClient | null = null
 // production build outside WebView2 has no bridge and shows an unavailable screen.
 export function getMotionBridge(): MotionBridgeClient | null {
   if (!client) {
-    if (isWebView2Available()) client = new MotionWebView2Client()
+    if (import.meta.env.MODE !== 'preview' && isWebView2Available()) client = new MotionWebView2Client()
     else if (import.meta.env.DEV || import.meta.env.MODE === 'preview') {
       const scenario = new URLSearchParams(window.location.search).get('rebake')
       client = new MotionMockBridgeClient({ rebakeScenario: scenario === 'failures' ? 'failures' : undefined })

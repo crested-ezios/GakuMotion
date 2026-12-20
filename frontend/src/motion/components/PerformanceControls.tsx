@@ -1,3 +1,5 @@
+import { AlbumCover } from './AlbumCover'
+import { createPortal } from 'react-dom'
 import * as React from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -43,7 +45,9 @@ function TrackAssignments({ state, send, locked }: { state: PerformanceState; se
     ['', t(lang, 'performance.follow')],
     ...library.filter(m => m.hasMotion && m.id !== key).map(m => [m.id, m.title || m.id]),
   ]), [library, key, lang])
-  if (slots.length < 2) return null
+  const covers = useMotionStore(s => s.coverCache)
+  const current = slots.find(s => s.slotIndex === formation.selectedSlotIndex)
+  if (!current) return null
   const matches: Record<string, string> = {}
   if (song) {
     const parent = (path: string) => path.replaceAll('\\', '/').split('/').slice(0, -1).join('/')
@@ -53,7 +57,7 @@ function TrackAssignments({ state, send, locked }: { state: PerformanceState; se
       const name = siblingTrack(song.title, i)
       if (!name) return
       const results = library.filter(m => m.hasMotion && m.title === name && parent(m.directory) === parent(song.directory))
-      if (results.length === 1) matches[String(slot.actorToken)] = results[0].id
+      if (results.length === 1) matches[String(slot.slotIndex)] = results[0].id
     })
   }
   const align = () => {
@@ -76,7 +80,9 @@ function TrackAssignments({ state, send, locked }: { state: PerformanceState; se
   }
   const disabled = locked || !key || !formation.active
   return (
-    <CollapsiblePropertySection title={t(lang, 'performance.track')} summary={String(slots.length)} bodyClassName={body}>
+    <div className="mt-3 border-t pt-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+      <span className="text-xs font-semibold">动作分轨 · {current.slotIndex+1} 号位 · {current.displayName || current.character}</span>
       <div className={row}>
         <Button size="sm" variant="outline" disabled={disabled || !Object.keys(matches).length}
           onClick={() => setDraft(matches)}>{t(lang, 'performance.auto')}</Button>
@@ -84,32 +90,38 @@ function TrackAssignments({ state, send, locked }: { state: PerformanceState; se
           !slots.every(s => song.positions.some(p => p.slot === s.sourceSlotIndex + 1))} onClick={align}>
           {t(lang, 'performance.align')}
         </Button>
-      </div>
-      {Object.keys(draft).length > 0 && <p className={hint}>{t(lang, 'performance.preview')}</p>}
-      {slots.map(slot => {
+      </div></div>
+      {[current].map(slot => {
         const token = String(slot.actorToken)
         const binding = state.tracks.find(track => track.token === token)
-        const unbound = binding?.detached ?? (slot.slotIndex !== 0)
-        const motion = draft[token] ?? binding?.motion ?? ''
-        const delay = offset[token] ?? binding?.delay ?? 0
+        const unbound = !slot.hasTrackMotion
+        const motion = draft[slot.slotIndex] ?? binding?.motion ?? ''
+        const delay = offset[slot.slotIndex] ?? binding?.delay ?? 0
         const name = slot.displayName || slot.character || token
-        return <div key={token} className="space-y-2 border-t border-border pt-2">
-          <div className={row}>
-            <Button size="sm" variant={slot.slotIndex === formation.selectedSlotIndex ? 'secondary' : 'ghost'}
-              onClick={() => void motionStore.selectFormationSlot(slot.slotIndex)}>
-              {slot.slotIndex + 1} · {name}
-            </Button>
-            {unbound && <span className={hint}>{t(lang, 'performance.none')}</span>}
+        const active = binding?.motion ? library.find(m => m.id === binding.motion) : song
+        const path = slot.boundMotionFile
+          ? [active?.title, slot.boundMotionFile].filter(Boolean).join(' · ')
+          : (active?.title || binding?.motion || '当前动作')
+        return <div key={token} className="space-y-2 pt-1">
+          <div className="flex min-w-0 items-center gap-2 text-xs">
+            <span className={unbound ? hint : 'shrink-0 text-primary'}>{unbound ? '未接管' : '已接管'}</span>
+            {!unbound && <span className="break-all text-muted-foreground">{path}</span>}
           </div>
-          <div className={row}>
+          {(motion !== (binding?.motion ?? '') || delay !== (binding?.delay ?? 0)) && <p className={hint}>{t(lang, 'performance.preview')}</p>}
+          <div className="gm-track-bind">
             <Select items={options} value={motion} disabled={disabled}
-              onValueChange={v => { if (v !== null) setDraft(prev => ({ ...prev, [token]: String(v) })) }}>
-              <SelectTrigger aria-label={name + ' ' + t(lang, 'performance.bind')} className="h-8 min-w-32 flex-1 text-xs"><SelectValue /></SelectTrigger>
-              <SelectContent>{Object.entries(options).map(([id, label]) => <SelectItem key={id} value={id}>{String(label)}</SelectItem>)}</SelectContent>
+              onValueChange={v => { if (v !== null) setDraft(prev => ({ ...prev, [slot.slotIndex]: String(v) })) }}>
+              <SelectTrigger aria-label={name + ' ' + t(lang, 'performance.bind')} className="h-8 min-w-0 flex-1 text-xs"><SelectValue>{options[motion] || motion}</SelectValue></SelectTrigger>
+              <SelectContent>{Object.entries(options).map(([id, label]) => <SelectItem key={id} value={id}>
+                <span className="flex min-w-0 items-center gap-2 py-1">
+                  <span className="size-8 shrink-0 overflow-hidden rounded border"><AlbumCover src={covers[id || key]} /></span>
+                  <span className="flex min-w-0 flex-col"><span className="truncate text-sm font-medium">{String(label)}</span>
+                  <span className="truncate text-xs text-muted-foreground">{id ? library.find(m=>m.id===id)?.subtitle || id : song?.title}</span></span>
+                </span></SelectItem>)}</SelectContent>
             </Select>
             <DragFloat ariaLabel={name + ' ' + t(lang, 'performance.delay')} label={t(lang, 'performance.delay')} unit="s"
               value={delay} min={-60} max={60} disabled={disabled} step={0.01} decimals={2}
-              onCommit={v => setOffset(prev => ({ ...prev, [token]: v }))} />
+              onCommit={v => setOffset(prev => ({ ...prev, [slot.slotIndex]: v }))} />
             <Button size="sm" variant="outline" disabled={disabled || (!motion && slot.slotIndex >= formation.trackPositionCount)} onClick={() => void send('bind', delay, token, motion)}>
               {t(lang, 'performance.bind')}
             </Button>
@@ -118,11 +130,11 @@ function TrackAssignments({ state, send, locked }: { state: PerformanceState; se
           </div>
         </div>
       })}
-    </CollapsiblePropertySection>
+    </div>
   )
 }
 
-export function PerformanceControls({ transportOnly = false, fallback = null }: { transportOnly?: boolean; fallback?: React.ReactNode }) {
+export function PerformanceControls({ stageOnly = false, onLiveChange, tracks, advanced, rail, transportOnly = false, fallback = null }: { stageOnly?: boolean; onLiveChange?: (live: boolean) => void; tracks?: HTMLElement | null; advanced?: HTMLElement | null; rail?: HTMLElement | null; transportOnly?: boolean; fallback?: React.ReactNode }) {
   const lang = useMotionLanguage()
   const songKey = useMotionStore(s => s.loaded.motionKey)
   const epoch = useMotionStore(s => s.formation.actorEpoch)
@@ -175,9 +187,17 @@ export function PerformanceControls({ transportOnly = false, fallback = null }: 
       await poll()
     }
   }
+  React.useLayoutEffect(() => {
+    onLiveChange?.(state?.live === true)
+  }, [state?.live, onLiveChange])
   if (!state) return transportOnly ? fallback : error ? <p role="alert" className={hint}>{error}</p> : null
   const busy = pending || state.busy
   const locked = busy || !state.writable
+  if (stageOnly) return <>
+    {error && <p role="alert" className={hint}>{error}</p>}
+    {state.effects && <PerformanceSettings stageOnly state={state} effects={state.effects} locked={locked}
+      send={(key, value) => send('effect', value, key)} />}
+  </>
   const native = state.viewing && !state.active
   if (transportOnly && (!state.live || (!native && !state.active))) return fallback
   const groups = new Map<string, PerformanceState['props']>()
@@ -185,9 +205,8 @@ export function PerformanceControls({ transportOnly = false, fallback = null }: 
     if (!groups.has(prop.group)) groups.set(prop.group, [])
     groups.get(prop.group)!.push(prop)
   }
-  return (
-    <>
-      {state.live && <PropertySection title={t(lang, 'performance.live')} bodyClassName={body} divided={false}
+  const liveBlock = <>
+      {state.live && <PropertySection moduleId={transportOnly ? undefined : "live"} title={t(lang, 'performance.live')} bodyClassName={body} divided={false}
         actions={<Button size="sm" variant={state.active ? 'outline' : 'default'}
           disabled={busy || (!native && !state.active)}
           onClick={() => void send('takeover', Number(!state.active))}>
@@ -204,6 +223,10 @@ export function PerformanceControls({ transportOnly = false, fallback = null }: 
                 disabled={busy} value={[lead ?? state.lead]} onValueChange={([v]) => setLead(v)}
                 onValueCommit={([v]) => { setLead(undefined); void send('lead', v) }} />
               <span className={hint}>{(lead ?? state.lead).toFixed(1)} s</span>
+              <Button variant="outline" size="sm" disabled={busy || !state.paused}
+                onClick={() => void send('clockTrial', Number(!state.effects?.clockTrial))}>
+                {state.effects?.clockTrial ? '■' : '▷'} {lang === 'en' ? 'Actor clock' : lang === 'ja' ? 'クロック試験' : '角色时钟试验'} · 3s
+              </Button>
               <Label className="ml-auto flex items-center gap-2"><Checkbox disabled={busy} checked={state.wide}
                 onCheckedChange={v => void send('wide', Number(v))} />{t(lang, 'performance.wide')}</Label>
             </div>
@@ -212,11 +235,16 @@ export function PerformanceControls({ transportOnly = false, fallback = null }: 
         {(state.active || native) && <p className={hint}>{t(lang, 'performance.session')}</p>}
       </PropertySection>}
       {(error || state.notice) && <p role="status" className={hint}>{error || state.notice}</p>}
+    </>
+  return (
+    <>
+      {rail ? createPortal(liveBlock,rail) : liveBlock}
       {!transportOnly && <>
-      {state.effects && <PerformanceSettings state={state} effects={state.effects} locked={locked}
+      {onLiveChange && (error || state.notice) && <p role="status" className={hint}>{error || state.notice}</p>}
+      {tracks && createPortal(<TrackAssignments key={songKey + ':' + epoch} state={state} send={send} locked={locked} />,tracks)}
+      {state.effects && <PerformanceSettings advanced={advanced} state={state} effects={state.effects} locked={locked}
         send={(key, value) => send('effect', value, key)} />}
-      <TrackAssignments key={songKey + ':' + epoch} state={state} send={send} locked={locked} />
-      <CollapsiblePropertySection title={t(lang, 'performance.actors')} summary={String(state.actors.length)} bodyClassName={body}>
+      {advanced && createPortal(<div className="order-2"><CollapsiblePropertySection title="角色与道具显隐" summary={String(state.actors.length)} bodyClassName={body}>
         {!state.writable && <p className={hint}>{t(lang, 'performance.actorHint')}</p>}
         {state.actors.map((actor, i) => (
           <div className={row} key={actor.key}>
@@ -231,8 +259,7 @@ export function PerformanceControls({ transportOnly = false, fallback = null }: 
         ))}
         <Button size="sm" variant="outline" disabled={locked || !state.actors.some(a => a.hidden)}
           onClick={() => void send('restoreActors')}>{t(lang, 'performance.all')}</Button>
-      </CollapsiblePropertySection>
-      <CollapsiblePropertySection title={t(lang, 'performance.props')} summary={String(state.props.length)} bodyClassName={body}>
+        <h4 className="border-t pt-3 text-sm font-semibold">{t(lang, 'performance.props')}</h4>
         {!state.active && <p className={hint}>{t(lang, 'performance.hint')}</p>}
         <div className={row}>
           <Button size="sm" variant="outline" disabled={locked || !state.active} onClick={() => void send('scan')}>{t(lang, 'performance.scan')}</Button>
@@ -259,7 +286,7 @@ export function PerformanceControls({ transportOnly = false, fallback = null }: 
             </div>)}
           </div>
         })}
-      </CollapsiblePropertySection>
+      </CollapsiblePropertySection></div>,advanced)}
       </>}
     </>
   )

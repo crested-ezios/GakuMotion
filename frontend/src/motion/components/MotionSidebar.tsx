@@ -42,7 +42,7 @@ export function MotionSidebar() {
         className={cn(
           'relative h-10 w-full justify-start gap-3 rounded-lg px-3 text-base transition-colors',
           active
-            ? 'bg-sidebar-accent font-semibold text-sidebar-accent-foreground'
+            ? 'bg-primary/10 font-semibold text-primary'
             : 'font-normal text-sidebar-foreground/85 hover:bg-foreground/[0.06] hover:text-sidebar-foreground',
         )}
       >
@@ -71,12 +71,12 @@ export function MotionSidebar() {
 
   return (
     <nav
-      className="flex w-[212px] shrink-0 flex-col bg-sidebar px-3 py-3"
+      className="flex w-[192px] shrink-0 flex-col overflow-y-auto border-r border-border/60 bg-sidebar px-3 py-3"
       aria-label={t(lang, 'nav.mainAria')}
       data-testid="motion-sidebar"
     >
       {/* Brand header — original ImGui Light / Dark wordmark */}
-      <div className="mb-3.5 flex items-center px-2 pt-0.5">
+      <div className="mb-4 flex items-center gap-1 border-b border-border/60 pb-3">
         <img
           src={isLightTheme ? wordmarkLight : wordmarkDark}
           alt="GakuMotion"
@@ -100,7 +100,7 @@ export function MotionSidebar() {
       </div>
 
       {/* Music & Stage workspace */}
-      <div className="px-2.5 pb-1.5 text-xs font-medium tracking-wider text-muted-foreground/80">
+      <div className="px-2.5 pb-1.5 text-xs font-medium tracking-wider text-muted-foreground">
         {t(lang, 'nav.workspace')}
       </div>
       <div className="flex flex-col gap-1">
@@ -115,7 +115,7 @@ export function MotionSidebar() {
       </div>
 
       {/* System & developer bottom rail */}
-      <div className="mt-auto space-y-1 pt-2">
+      <div className="mt-auto space-y-1 border-t border-border/60 pt-3">
         {renderItem('settings', t(lang, 'nav.settings'), RiSettings3Fill)}
         {developerMode && renderItem('developer', t(lang, 'nav.developer'), RiFlaskFill)}
       </div>

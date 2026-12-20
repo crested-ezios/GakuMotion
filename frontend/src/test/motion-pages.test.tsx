@@ -111,6 +111,14 @@ describe('DeveloperPage', () => {
 })
 
 describe('SettingsPage', () => {
+  it('adds and unlinks library folders without deleting a motion', async () => {
+    render(<SettingsPage />)
+    const input = await screen.findByRole('textbox', { name: '外部曲库' })
+    fireEvent.change(input, { target: { value: 'G:/Songs' } })
+    await userEvent.click(screen.getByRole('button', { name: '添加目录' }))
+    await userEvent.click(await screen.findByRole('button', { name: '移除 G:/Songs' }))
+    await waitFor(() => expect(screen.queryByText('G:/Songs')).toBeNull())
+  })
   it('displays reported physics per occupied slot and clears unverified results', async () => {
     const base = motionStore.getState().formation
     const slot = base.slots[0]
@@ -261,14 +269,14 @@ describe('MotionPage', () => {
   it('pauses when stepping native Live, changes the time grid and validates microsecond jumps', async () => {
     const user = userEvent.setup()
     render(<MotionPage />)
-    await user.click(screen.getByRole('tab', { name: 'Live 与编队' }))
+    await user.click(await screen.findByRole('button', { name: 'Live 接管' }))
     await user.click(await screen.findByRole('button', { name: '下一帧' }))
     await screen.findByRole('button', { name: '继续' })
     await screen.findByText('12016667 µs')
-    await user.click(screen.getByRole('tab', { name: '角色与站位' }))
+    await user.click(screen.getByRole('button', { name: '动作编辑' }))
     expect(screen.getByTestId('actor-slot-strip')).toBeVisible()
     expect(screen.queryByRole('button', { name: '下一帧' })).toBeNull()
-    await user.click(screen.getByRole('tab', { name: 'Live 与编队' }))
+    await user.click(await screen.findByRole('button', { name: 'Live 接管' }))
     await user.click(screen.getByRole('button', { name: '30 fps' }))
     await user.click(screen.getByRole('button', { name: '上一帧' }))
     await user.click(await screen.findByText('11983333 µs'))
@@ -303,16 +311,19 @@ describe('MotionPage', () => {
     render(<MotionPage />)
     const user = userEvent.setup()
     const click = async (name: string) => user.click(await screen.findByRole('button', { name }))
-    await user.click(screen.getByRole('tab', { name: 'Live 与编队' }))
+    await user.click(await screen.findByRole('button', { name: 'Live 接管' }))
     await click('暂停')
     await screen.findByRole('button', { name: '继续' })
     await click('接管动作')
     await screen.findByRole('button', { name: '归还原 Live' })
-    await user.click(screen.getByText('场景道具'))
+    await click('动作编辑')
+    await user.click(screen.getByText('高级动作设置'))
+    await user.click(await screen.findByText('角色与道具显隐'))
     await click('扫描道具')
     expect(await screen.findByText('Penlight A')).toBeInTheDocument()
     await click('隐藏整组')
     await click('恢复整组')
+    await click('Live 接管')
     await click('归还原 Live')
     await screen.findByRole('button', { name: '接管动作' })
     expect(screen.queryByText('Penlight A')).not.toBeInTheDocument()
@@ -354,13 +365,14 @@ describe('MotionPage', () => {
     const user = userEvent.setup()
     const { container } = render(<MotionPage />)
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
-    expect(screen.getByRole('heading', { level: 1, name: '动作设置' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: '动作编辑' })).toBeInTheDocument()
     for (const heading of container.querySelectorAll('section h3')) {
       expect(heading.querySelector('svg')).toBeNull()
     }
     expect(screen.getByTestId('actor-slot-strip')).toBeInTheDocument()
     expect(screen.getByText('1号位')).toBeInTheDocument()
     await user.click(screen.getByText('高级动作设置'))
+    await user.click(screen.getByText('角色模型调整'))
     expect(screen.getByTestId('bone-section')).toBeInTheDocument()
     expect(screen.getAllByText('待迁移').length).toBeGreaterThan(0)
   })
@@ -486,8 +498,9 @@ describe('MotionPage', () => {
     const selectCountBefore = spy.mock.calls.filter((c) => c[0] === 'formation.selectSlot').length
     fireEvent.pointerDown(card0, { button: 0, clientX: 40, clientY: 50 })
     fireEvent.pointerMove(window, { clientX: 200, clientY: 50 })
-    expect(card0.className).toContain('opacity-50')
-    expect(card1.className).toContain('ring-primary/60')
+    expect(card0.className).not.toContain('opacity-50')
+    expect(document.querySelector('.actor-ghost')?.textContent).toBe(card0.textContent)
+    expect(card1.className).toContain('bg-primary/20')
     fireEvent.pointerUp(window, { button: 0, clientX: 200, clientY: 50 })
     fireEvent.click(card0)
 
@@ -501,13 +514,14 @@ describe('MotionPage', () => {
         ),
       ).toBe(true),
     )
-    expect(spy.mock.calls.filter((c) => c[0] === 'formation.selectSlot').length).toBe(selectCountBefore)
+    await waitFor(() => expect(spy.mock.calls.filter(c => c[0] === 'formation.selectSlot')
+      .slice(selectCountBefore).map(c => c[1])).toEqual([{slotIndex: 1}]))
 
     // Subsequent real click after drag macrotask still works normally
     await new Promise((resolve) => setTimeout(resolve, 10))
     await user.click(card0)
     await waitFor(() =>
-      expect(spy.mock.calls.filter((c) => c[0] === 'formation.selectSlot').length).toBe(selectCountBefore + 1),
+      expect(spy.mock.calls.filter((c) => c[0] === 'formation.selectSlot').length).toBe(selectCountBefore + 2),
     )
   })
 })

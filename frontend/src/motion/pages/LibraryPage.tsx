@@ -276,7 +276,7 @@ export function LibraryPage() {
   return (
     <div
       className="flex h-full flex-col gap-3"
-      data-testid="library-page"
+      data-gm-group="library" data-testid="library-page"
       onClick={() => motionStore.selectLibrary(null)}
     >
       <LibraryToolbar
@@ -294,7 +294,7 @@ export function LibraryPage() {
       {/* Implicit Borderless List (horizontal padding prevents left/right card shadow clipping) */}
       {library.entries.length === 0 ? (
         <div
-          className="flex flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-dashed bg-card/40 p-8 text-center"
+          data-gm-module="songs" className="flex flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-dashed bg-card/40 p-8 text-center"
           onClick={(event) => event.stopPropagation()}
         >
           <p className="text-sm font-medium text-foreground">{t(lang, 'library.emptyTitle')}</p>
@@ -305,7 +305,7 @@ export function LibraryPage() {
         </div>
       ) : visibleEntries.length === 0 ? (
         <div
-          className="flex flex-1 flex-col items-center justify-center gap-2 rounded-lg border border-dashed bg-card/40 p-8 text-center"
+          data-gm-module="songs" className="flex flex-1 flex-col items-center justify-center gap-2 rounded-lg border border-dashed bg-card/40 p-8 text-center"
           onClick={(event) => event.stopPropagation()}
         >
           <p className="text-sm text-muted-foreground">{t(lang, 'library.noMatches')}</p>
@@ -328,7 +328,7 @@ export function LibraryPage() {
           className="-mx-2 min-h-0 flex-1 overflow-y-auto px-2"
           onScroll={handleTableScroll}
           onClick={() => motionStore.selectLibrary(null)}
-          data-testid="library-table-scroll"
+          data-gm-module="songs" data-testid="library-table-scroll"
         >
           {/* Minimal Implicit Header */}
           <div

@@ -33,6 +33,7 @@ export const PHASE1_METHODS: MotionMethodName[] = [
   'position.set',
   'position.save',
   'stage.set',
+  'settings.folders',
   'settings.setPhysics',
   'shell.setTextInputActive',
   'appearance.get',

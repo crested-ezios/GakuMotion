@@ -167,18 +167,37 @@ export function ActorSlotStrip() {
 
   const startCardPointerDrag = React.useCallback(
     (event: React.PointerEvent<HTMLDivElement>, fromSlot: number, occupied: boolean) => {
-      if (!occupied || event.button !== 0) return
+      if (!occupied || event.button !== 0 || !capabilities.includes('formation.swapSlots')) return
       dragCleanupRef.current?.()
 
       const startX = event.clientX
       const startY = event.clientY
       let moved = false
+      const source = cardRefs.current.get(fromSlot)
+      if (!source) return
+      const bounds = source.getBoundingClientRect()
+      let ghost: HTMLElement | null = null
+      const settle = (index: number) => {
+        if (!ghost) return
+        const el = ghost
+        ghost = null
+        const to = cardRefs.current.get(index)?.getBoundingClientRect() ?? bounds
+        const cur = el.getBoundingClientRect()
+        if (!el.animate || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) { el.remove(); return }
+        const animation = el.animate([
+          { transform: el.style.transform, opacity: 1 },
+          { transform: 'translate3d(' + (to.left-bounds.left) + 'px,' + (to.top-bounds.top) + 'px,0)', opacity: 0.3 }
+        ], { duration: Math.min(240,140+Math.abs(to.left-cur.left)/4), easing: 'ease-out' })
+        animation.onfinish = animation.oncancel = () => el.remove()
+        if (index!==fromSlot) source.animate([{ transform:'translateX('+(to.left-bounds.left)+'px)',opacity:0.3 },{transform:'translateX(0)',opacity:1}],{duration:225,easing:'ease-out'})
+      }
 
       const cleanup = () => {
         window.removeEventListener('pointermove', onPointerMove)
         window.removeEventListener('pointerup', onPointerUp)
         window.removeEventListener('pointercancel', onCancel)
         window.removeEventListener('blur', onCancel)
+        settle(fromSlot)
         document.body.style.cursor = ''
         setDraggingSlot(null)
         setDragOverSlot(null)
@@ -188,28 +207,40 @@ export function ActorSlotStrip() {
       }
 
       const onPointerMove = (moveEvent: PointerEvent) => {
+        if (moveEvent.pointerId !== event.pointerId) return
         const dx = moveEvent.clientX - startX
         const dy = moveEvent.clientY - startY
         if (!moved) {
           if (Math.hypot(dx, dy) < 5) return
           moved = true
+          ghost = source.cloneNode(true) as HTMLElement
+          for (const key of ['data-testid','data-slot-index','tabindex','role']) ghost.removeAttribute(key)
+          ghost.setAttribute('aria-hidden','true')
+          ghost.classList.add('actor-ghost')
+          Object.assign(ghost.style,{left:bounds.left+'px',top:bounds.top+'px',width:bounds.width+'px',height:bounds.height+'px'})
+          document.body.append(ghost)
           setDraggingSlot(fromSlot)
           document.body.style.cursor = 'grabbing'
         }
+        if (ghost) ghost.style.transform = 'translate3d('+dx+'px,'+dy+'px,0) scale(1.045)'
         const hit = hitTestSlot(moveEvent.clientX, moveEvent.clientY, moveEvent.target)
         setDragOverSlot(hit)
       }
 
       const onPointerUp = (upEvent: PointerEvent) => {
+        if (upEvent.pointerId !== event.pointerId) return
         const wasMoved = moved
         const targetSlot = wasMoved
           ? hitTestSlot(upEvent.clientX, upEvent.clientY, upEvent.target)
           : null
+        settle(targetSlot ?? fromSlot)
         cleanup()
         if (wasMoved) {
           scheduleClickUnsuppress()
           if (targetSlot !== null && targetSlot !== fromSlot) {
-            void motionStore.swapFormationSlots(fromSlot, targetSlot)
+            void motionStore.swapFormationSlots(fromSlot, targetSlot).then(() => {
+              if (!motionStore.getState().actionError) return motionStore.selectFormationSlot(targetSlot)
+            })
           }
         }
       }
@@ -226,7 +257,7 @@ export function ActorSlotStrip() {
       window.addEventListener('pointercancel', onCancel)
       window.addEventListener('blur', onCancel)
     },
-    [hitTestSlot, scheduleClickUnsuppress],
+    [hitTestSlot, scheduleClickUnsuppress, capabilities],
   )
 
   const canSelect = capabilities.includes('formation.selectSlot')
@@ -259,10 +290,9 @@ export function ActorSlotStrip() {
           {slots.map((slot) => {
             const selected = slot.slotIndex === formation.selectedSlotIndex
             const charKey = slot.character.trim().toLowerCase()
-            const portraitUri = charKey ? portraitCache[charKey] ?? null : null
+            const portraitUri = import.meta.env.MODE !== 'preview' && charKey ? portraitCache[charKey] ?? null : null
             const actorName = slot.shortName || slot.displayName || (slot.character ? slot.character : t(lang, 'app.unnamedActor'))
             const slotTitle = t(lang, 'import.slotName', { slot: slot.slotIndex + 1 })
-            const isDragging = draggingSlot === slot.slotIndex
             const isDragTarget = dragOverSlot === slot.slotIndex && draggingSlot !== slot.slotIndex
 
             return (
@@ -296,7 +326,7 @@ export function ActorSlotStrip() {
                     void motionStore.selectFormationSlot(slot.slotIndex)
                   }
                 }}
-                style={{ width: `${cardWidth}px` }}
+                style={{ touchAction: "none", width: `${cardWidth}px` }}
                 className={cn(
                   'group relative flex shrink-0 select-none flex-col overflow-hidden rounded-lg border transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                   !slot.occupied ? 'border-dashed' : 'border-solid',
@@ -304,10 +334,9 @@ export function ActorSlotStrip() {
                     ? cn('bg-card', draggingSlot !== null ? 'cursor-grabbing' : 'cursor-grab')
                     : 'cursor-pointer bg-muted/25 hover:bg-muted/40',
                   selected
-                    ? 'border-primary ring-2 ring-primary/30 shadow-sm'
-                    : 'border-border hover:border-primary/50',
-                  isDragging && 'opacity-50 scale-[0.98]',
-                  isDragTarget && 'ring-2 ring-primary/60 bg-primary/5',
+                    ? 'border-border bg-primary/10'
+                    : 'border-border hover:bg-muted/60',
+                  isDragTarget && 'bg-primary/20',
                 )}
               >
                 {/* Header bar with slot label & overflow badge */}
@@ -341,7 +370,7 @@ export function ActorSlotStrip() {
                     ) : (
                       <div className="flex flex-col items-center justify-center gap-1 text-muted-foreground">
                         <div className="flex size-10 items-center justify-center rounded-full border border-border/70 bg-background/80">
-                          <RiUser3Line className="size-5 text-primary/70" />
+                          {import.meta.env.MODE === 'preview' ? <span className="actor-monogram" style={{background:['#974d6a','#325995','#5b508a','#13776f'][Number(slot.actorToken)%4]}}>{actorName.slice(0,1)}</span> : <RiUser3Line className="size-5 text-primary/70" />}
                         </div>
                       </div>
                     )

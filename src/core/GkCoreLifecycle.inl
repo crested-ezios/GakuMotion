@@ -45,6 +45,7 @@ namespace GakuMotion
 		config.path = configRoot + "/control.json";
 		const bool createdConfig = config.EnsureFileExists();
 		config.Poll(0.0f, /*forceReload=*/true);
+        config.ReadFolderList();
 		if (!config.lastError.empty())
 		{
 			LogWarn("[GakuMotion][Config] control file parse failed: " + config.lastError);
@@ -57,6 +58,7 @@ namespace GakuMotion
 		if (std::filesystem::exists(MotionPathFromUtf8(playlistPath))) playlist.Load(playlistPath, playlistNotice);
 		player.loop = playlist.mode == PlaylistMode::SingleLoop;
 		RefreshMotionLibrary();
+        if (!config.motionFolders.empty()) BeginLibraryRefresh();
 
 		// 4. 初始曲目：优先取控制文件声明，其次取列表第一个
 		if (!config.selectedMotion.empty())
