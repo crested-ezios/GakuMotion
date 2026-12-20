@@ -151,7 +151,7 @@ export function buildMockFormation(
       sourceSlotIndex: isOverflow ? 0 : i,
       placementDirty: false,
       hasActorBoneOverrides: false,
-      physicsBackend: actor ? '原生' : '',
+      physicsBackend: actor ? 'native' : '',
       offset,
       facialWeights: { ...DEFAULT_FACIAL_WEIGHTS },
     })

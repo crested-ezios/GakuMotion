@@ -32,6 +32,7 @@ describe('MotionApp shell', () => {
     expect(screen.getByTestId('motion-sidebar').querySelector('img[alt="GakuMotion"] + button')).toBeTruthy()
     expect(screen.getByTestId('motion-status-bar')).toBeInTheDocument()
     expect(screen.getByTestId('transport-bar')).toBeInTheDocument()
+    expect(screen.getByText('跟随主角色')).toBeVisible()
     for (const label of ['曲库', '动作', '镜头', '舞台', '设置']) {
       expect(screen.getByRole('button', { name: label })).toBeInTheDocument()
     }
@@ -164,7 +165,16 @@ describe('MotionApp shell', () => {
   })
 })
 
-import { PerformanceSettings } from '@/motion/components/PerformanceSettings'
+import { PerformanceSettings, physicsMode } from '@/motion/components/PerformanceSettings'
+
+it('only reports confirmed native writes as active', () => {
+  expect(physicsMode('native')).toBe('native')
+  expect(physicsMode('native pending: native_pending')).toBe('pending')
+  expect(physicsMode('native pending: native_pending_stale')).toBe('failed')
+  expect(physicsMode('native unavailable: context_publish_rejected result=-4')).toBe('failed')
+  expect(physicsMode('fallback: native_pending')).toBe('builtin')
+  expect(physicsMode('')).toBe('idle')
+})
 
 it('routes only the requested effect and hides Live controls in photography', async () => {
   const panel = await bridge.request('performance.get', {})
@@ -173,6 +183,7 @@ it('routes only the requested effect and hides Live controls in photography', as
   const view = render(<PerformanceSettings {...props} state={{ ...panel, active: true }} />)
   expect(screen.queryByText(/Paraffin/)).toBeNull()
   expect(screen.getByText('过滤场景风力')).toBeVisible()
+  expect(screen.getByTestId('physics-runtime')).not.toHaveTextContent('原生物理已生效')
   expect(screen.queryByText('游戏音频')).toBeNull()
   view.rerender(<PerformanceSettings {...props} stageOnly state={{ ...panel, active: true, effects: props.effects }} />)
   await userEvent.click(screen.getByRole('checkbox', { name: '固定光照' }))

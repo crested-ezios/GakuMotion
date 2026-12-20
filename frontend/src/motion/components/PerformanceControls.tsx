@@ -78,7 +78,8 @@ function TrackAssignments({ state, send, locked }: { state: PerformanceState; se
       })
     }
   }
-  const disabled = locked || !key || !formation.active
+  const solo = !formation.active && current.slotIndex === 0
+  const disabled = locked || !key || (!formation.active && !solo)
   return (
     <div className="mt-3 border-t pt-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -119,10 +120,12 @@ function TrackAssignments({ state, send, locked }: { state: PerformanceState; se
                   <span className="truncate text-xs text-muted-foreground">{id ? library.find(m=>m.id===id)?.subtitle || id : song?.title}</span></span>
                 </span></SelectItem>)}</SelectContent>
             </Select>
-            <DragFloat ariaLabel={name + ' ' + t(lang, 'performance.delay')} label={t(lang, 'performance.delay')} unit="s"
+            {!solo && <DragFloat ariaLabel={name + ' ' + t(lang, 'performance.delay')} label={t(lang, 'performance.delay')} unit="s"
               value={delay} min={-60} max={60} disabled={disabled} step={0.01} decimals={2}
-              onCommit={v => setOffset(prev => ({ ...prev, [slot.slotIndex]: v }))} />
-            <Button size="sm" variant="outline" disabled={disabled || (!motion && slot.slotIndex >= formation.trackPositionCount)} onClick={() => void send('bind', delay, token, motion)}>
+              onCommit={v => setOffset(prev => ({ ...prev, [slot.slotIndex]: v }))} />}
+            <Button size="sm" variant="outline" disabled={disabled || (solo && !motion) || (!motion && slot.slotIndex >= formation.trackPositionCount)}
+              onClick={() => solo ? void motionStore.selectMotion(motion, motionStore.getState().player.state === 'playing')
+                : void send('bind', delay, token, motion)}>
               {t(lang, 'performance.bind')}
             </Button>
             <Button size="sm" variant="ghost" disabled={disabled || unbound || slot.slotIndex === 0}

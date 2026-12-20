@@ -209,6 +209,7 @@ export function normalizeStageSlot(raw: unknown, idx: number): StageSlotState {
     displayName: asStr(obj.displayName),
     isOverflow: asBool(obj.isOverflow, false),
     hasTrackMotion: asBool(obj.hasTrackMotion, false),
+    boundMotionFile: asStr(obj.boundMotionFile),
     sourceSlotIndex: asNum(obj.sourceSlotIndex, 0),
     placementDirty: asBool(obj.placementDirty, false),
     hasActorBoneOverrides: asBool(obj.hasActorBoneOverrides, false),

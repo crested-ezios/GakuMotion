@@ -113,6 +113,10 @@ export function createSceneHandlers(ctx: MockHandlerContext): MockHandlerMap {
       if (action === 'bind' || action === 'detach') {
         const slot = state.formation.slots.find(s => String(s.actorToken) === key)
         if (slot) {
+          if (slot.slotIndex === 0 && action === 'bind' && motion) {
+            const entry = state.entries.find(item => item.id === motion)
+            if (entry) ctx.loadEntry(entry, state.player.state === 'playing')
+          }
           slot.hasTrackMotion = action === 'bind'
           state.formation.revision++
           ctx.emitFormation()

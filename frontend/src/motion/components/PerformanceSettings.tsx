@@ -1,3 +1,4 @@
+import { physicsBackendLabel, t } from '../i18n'
 import { createPortal } from 'react-dom'
 import { PropertySection } from './PropertyGroup'
 import { Button } from '@/components/ui/button'
@@ -22,6 +23,16 @@ const row = 'flex flex-wrap items-center gap-2'
 const grid = 'grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-3'
 const hint = 'text-xs text-muted-foreground break-words'
 
+export function physicsMode(value: string) {
+  if (value === 'native') return 'native'
+  if (value.startsWith('fallback:')) return 'builtin'
+  if (value === 'off') return 'off'
+  if (value === 'capture_destroy_unconfirmed') return 'release'
+  if (value.startsWith('native unavailable:') || value.includes('native_pending_stale')) return 'failed'
+  if (value.startsWith('native pending:')) return 'pending'
+  return 'idle'
+}
+
 export function PerformanceSettings({ stageOnly = false, advanced, state, effects: e, locked, send }: Props) {
   const lang = useMotionLanguage()
   const tr = (cn: string, en: string, ja: string, tw = cn) =>
@@ -43,6 +54,22 @@ export function PerformanceSettings({ stageOnly = false, advanced, state, effect
   function tSlot(i: number) { return tr('位置', 'Slot', '位置') + ' ' + (i + 1) }
   const report = (text: string) => text && <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted/60 p-3 font-mono text-xs leading-relaxed">{text}</pre>
   const selected = useMotionStore(s => s.formation.selectedSlotIndex)
+  const actor = useMotionStore(s => s.formation.slots.find(slot => slot.slotIndex === Math.max(0, selected)))
+  const stopped = useMotionStore(s => !s.loaded.motionKey || s.player.state === 'stopped')
+  const bound = actor?.occupied && actor.hasTrackMotion
+  const raw = bound && !stopped ? actor.physicsBackend : ''
+  const mode = physicsMode(raw)
+  const actual = !bound ? tr('未接管', 'Unbound', '未接続', '未接管') :
+    mode === 'native' ? tr('原生物理已生效', 'Native physics active', 'ネイティブ物理が有効', '原生物理已生效') :
+    mode === 'builtin' ? physicsBackendLabel(lang, 1) :
+    mode === 'off' ? physicsBackendLabel(lang, 0) :
+    mode === 'release' ? t(lang, 'settings.physicsReleasePending') :
+    mode === 'failed' ? t(lang, 'settings.physicsUnavailable') :
+    mode === 'pending' ? t(lang, 'settings.physicsPending') :
+    tr('尚未运行', 'Idle', '待機中', '尚未運行')
+  const detail = raw.includes('result=-4') ? tr('物理桥接不可用', 'Bridge unavailable', 'ブリッジ利用不可', '物理橋接不可用') :
+    raw.includes('native_pending_stale') ? tr('骨骼写入中断', 'Writes stalled', '書き込み停止', '骨骼寫入中斷') :
+    mode === 'pending' ? tr('等待骨骼写入', 'Awaiting bone writes', '書き込み待ち', '等待骨骼寫入') : ''
   useEffect(() => {
     if (advanced && !locked && selected >= 0 && selected < e.slotCount && selected !== e.armSlot)
       void send('armSlot', selected)
@@ -81,6 +108,14 @@ export function PerformanceSettings({ stageOnly = false, advanced, state, effect
   </>
   return <>
     <PropertySection moduleId="arms" title="角色物理" bodyClassName={body}>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs" data-testid="physics-runtime">
+          <span className="text-muted-foreground">{tSlot(Math.max(0, selected))} · {tr('设定', 'Target', '設定', '設定')} {physicsBackendLabel(lang, e.backend)}</span>
+          <span className="ml-auto inline-flex items-center gap-1.5 font-medium" title={raw}>
+            <span aria-hidden className={'size-1.5 rounded-full ' + (mode === 'native' ? 'bg-emerald-500' : mode === 'failed' || mode === 'release' ? 'bg-warning' : mode === 'builtin' ? 'bg-primary' : 'bg-muted-foreground')} />
+            {actual}
+          </span>
+          {detail && <span className={hint}>{detail}</span>}
+        </div>
         {toggle('wind', tr('过滤场景风力', 'Filter scene forces', 'シーンの風を除外', '過濾場景風力'), native ? !e.forceSupported : !state.active)}
     </PropertySection>
     {advanced && createPortal(<>

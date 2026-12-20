@@ -176,7 +176,8 @@ export function TransportBar() {
                 )}
                 {!supports('player.scrubBegin') && <PendingBadge />}
               </div>
-              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+                <span className="shrink-0 text-micro">{lang === 'en' ? 'Follow lead' : lang === 'ja' ? 'メインに追従' : lang === 'zh-TW' ? '跟隨主角色' : '跟随主角色'}</span>
                 <span className="truncate">
                   {currentSubtitle || (hasClip ? t(lang, 'transport.loadedState') : '')}
                 </span>

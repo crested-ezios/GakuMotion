@@ -234,6 +234,7 @@ static void RunActorPhysicsAndProbes(
 				g_capturePhysicsUnconfirmed |= !fallbackClean || !bridgeClean;
 			}
 			if (g_physicsActor) ClearSecondaryPhysics();
+			for (auto& slot:core.formation.slots) slot.physicsBackend.clear();
 		}
 		else if (frame != g_physicsFrame || g_physicsActor != activeActor)
 		{
@@ -290,6 +291,9 @@ static void RunActorPhysicsAndProbes(
 			const int actual = SelectSecondaryPhysicsBackend(requested, native, filterSceneForces);
 			if (g_physicsActual == 1 && actual != 1) g_fallbackPhysics.Restore(player.controller);
 			g_physicsActual = actual;
+			const int soloSlot=core.SlotIndexForActor(activeActor);
+			if (core.HasSlot(soloSlot))
+				core.formation.slots[soloSlot].physicsBackend=PhysicsStatus(requested,actual,pending,reason);
 			SyncFallbackAnimatorMute(player.controller, activeActor, binding->second, actual == 1 && !pending);
 			if (g_physicsActual == 1)
 			{

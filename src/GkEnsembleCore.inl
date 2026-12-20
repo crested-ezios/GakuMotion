@@ -297,6 +297,22 @@
 						[&](const auto& pair){ return pair.first != token && !pair.second.detached &&
 							pair.second.motion == next.motion; })) return false;
 				}
+				// Slot one owns audio, camera and transport. Keep explicit secondary
+				// choices across this switch only, never across ordinary library loads.
+				if (index==0 && !next.motion.empty() && next.motion!=loadedMotionKey) {
+					const int master=FindPlaylistIndex(motions,next.motion);
+					if (master<0) return false;
+					const auto prior=trackChoices;
+					choiceSong=next.motion;
+					trackChoices[token]={"",next.delay,false};
+					const bool preview=player.state!=PlaybackState::Playing && player.state!=PlaybackState::Paused;
+					if (!SelectMotionByIndex(master,false,preview)) {
+						choiceSong=loadedMotionKey;
+						trackChoices=prior;
+						return false;
+					}
+					return HasMotionBinding(token);
+				}
 				trackChoices[token]=next;
 				if (!ConfigureFormationTrackForSlot(slot,CurrentMotion(),false))
 				{

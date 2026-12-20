@@ -3211,6 +3211,12 @@ static void TestGroupSongLibrary()
 			"switching to solo clears secondary and never duplicates master");
 		c.CheckTrackSession();
 		Check(c.trackChoices.empty(), "song change clears panel assignments");
+		Check(c.BindPanelTrack(primary,{"group_song",0.25f,false}) &&
+			c.loadedMotionKey=="group_song" && c.currentMotionIndex==grpIdx &&
+			c.player.currentMotionDir==c.motions[grpIdx].dir && c.PlayerForActor(&a) &&
+			Near(c.PlayerForActor(&a)->timing.motion.offsetSeconds,0.25f) &&
+			c.player.state==PlaybackState::Paused && !c.PlayerForActor(&b),
+			"primary binding switches master playback without auto-binding secondary");
 	}
 
 	// Concurrent UpdateTrackInfoJsonPositionPlacement stress (4 threads x 25 iterations = 100 updates)

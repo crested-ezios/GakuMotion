@@ -338,6 +338,13 @@
 		return requested == 2 && (reason == "native_pending" || reason == "native_pending_stale" ||
 			reason == "body_binding_pending" || reason == "body_binding_clear_unconfirmed" || reason == "discovering");
 	}
+	std::string PhysicsStatus(int requested,int actual,bool pending,const std::string& reason)
+	{
+		if (actual==2) return "native";
+		if (actual==1) return "fallback: "+reason;
+		if (!requested) return "off";
+		return (pending ? "native pending: " : "native unavailable: ")+reason;
+	}
 	int SelectSecondaryPhysicsBackend(int requested, bool native, bool photography)
 	{
 		if (requested != 2) return requested == 1 ? 1 : 0;
@@ -507,8 +514,7 @@
 				filterSceneForces ? 1 : 0, static_cast<int>(sizeof(bridgeStatus.detail)), bridgeStatus.detail);
 			slot.pausedSampleBackend = slot.actual;
 		}
-		core.formation.slots[index].physicsBackend = actual == 2 ? "native" : actual == 1 ? "fallback: " + reason :
-			requested == 0 ? "off" : pending ? "native pending: " + reason : "native unavailable: " + reason;
+		core.formation.slots[index].physicsBackend = PhysicsStatus(requested,actual,pending,reason);
 		if (slot.reason != reason)
 		{
 			slot.reason = reason;
