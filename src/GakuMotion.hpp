@@ -618,7 +618,7 @@ namespace GakuMotion
 		// 曲目目录若携带 aux_replay.json（官方实机录制的辅助骨逐帧局部四元数）则挂载为真值源。
 		// 文件不存在属正常情况，不报错、不刷日志噪音。
 		void TryLoadAuxGroundTruth(const std::string& motionDirectory);
-		bool SelectMotionByIndex(int index, bool autoPlay = false, bool forcePreview = false);
+		bool SelectMotionByIndex(int index, bool autoPlay = false, bool forcePreview = false, bool keepAutoHide = false);
 		// 上一曲 / 下一曲（delta = ±1）。若当前正在播放，则无缝续播新曲目。
 		// source 仅用于诊断日志（"hotkey" / "gui" / "config"），便于实机定位
 		// 「谁触发了切换」这类问题（参见 handoff：暂停后幽灵切换）。

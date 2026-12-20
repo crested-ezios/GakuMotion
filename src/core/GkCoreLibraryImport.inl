@@ -259,7 +259,7 @@ namespace GakuMotion
 		cameraNotice = result;
 	}
 
-	inline bool Core::SelectMotionByIndex(int index, bool autoPlay, bool forcePreview)
+	inline bool Core::SelectMotionByIndex(int index, bool autoPlay, bool forcePreview, bool keepAutoHide)
 	{
 		if (libraryRebakeActive)
 		{
@@ -301,6 +301,8 @@ namespace GakuMotion
 			return false;
 		}
 
+		// Release automatic masks on the next photography tick before editing the new cast.
+		if (!keepAutoHide) hideUnboundPhotographyActors = false;
 		currentMotionIndex = index;
 		loadedMotionKey = entry.name;
 		loadedMotionEntry = entry;

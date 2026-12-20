@@ -71,7 +71,7 @@ namespace GakuMotion
 				{
 					player.finished = false;
 					const int next = playlist.Next(motions, currentMotionIndex);
-					if (next >= 0) SelectMotionByIndex(next, true);
+					if (next >= 0) SelectMotionByIndex(next, true, false, /*keepAutoHide=*/true);
 					else StopPerformance();
 					return;
 				}
@@ -256,7 +256,7 @@ namespace GakuMotion
 		{
 			player.finished = false;
 			const int next = playlist.Next(motions, currentMotionIndex);
-			if (next >= 0) SelectMotionByIndex(next, true);
+			if (next >= 0) SelectMotionByIndex(next, true, false, /*keepAutoHide=*/true);
 			else NotifyMotionPlaying(false);
 		}
 

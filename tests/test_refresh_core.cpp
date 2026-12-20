@@ -2705,9 +2705,14 @@ static void TestPlaylistLifecycle(const std::string& repoRoot)
 	const int last = index;
 	Check(core.playlist.Next(core.motions, index) != last, "shuffle does not repeat at round boundary");
 	core.player.fnPlayAudio = FakePlayAudio;
-	core.SelectMotionByIndex(0, true);
+	core.hideUnboundPhotographyActors = true;
+	Check(!core.SelectMotionByIndex(-1) && core.hideUnboundPhotographyActors, "invalid selection preserves visibility policy");
+	Check(core.SelectMotionByIndex(0, false, true) && !core.hideUnboundPhotographyActors, "preview releases unbound actors");
+	core.hideUnboundPhotographyActors = true;
+	Check(core.SelectMotionByIndex(0, true, false, true) && core.hideUnboundPhotographyActors, "playlist preserves explicit masking");
 	core.player.Pause();
 	core.SelectMotionByIndex(1, false);
+	Check(!core.hideUnboundPhotographyActors, "paused switch releases unbound actors");
 	g_playCalls = 0;
 	Check(core.player.state == PlaybackState::Paused, "switching songs while paused preserves pause state");
 	core.player.Resume();
