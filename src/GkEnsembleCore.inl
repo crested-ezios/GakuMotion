@@ -287,6 +287,20 @@
 				anchor.offset.z + z * std::cos(angle) - x * std::sin(angle)}, yaw + target->yawDegrees);
 		}
 
+		bool BindEditorTrack(uint64_t token, TrackChoice next)
+		{
+			const bool preview = !next.detached && player.state == PlaybackState::Stopped;
+			if (preview && (!player.clip.total_frames || !PrepareInjection())) return false;
+			if (!BindPanelTrack(token, next)) return false;
+			if (preview && player.state == PlaybackState::Stopped)
+			{
+				stageStoppedByTransport = false;
+				player.Seek(0.f);
+				SyncFormationTracksToPlayer();
+			}
+			return !preview || player.state != PlaybackState::Stopped;
+		}
+
 		bool BindPanelTrack(uint64_t token, TrackChoice next)
 		{
 			CheckTrackSession();

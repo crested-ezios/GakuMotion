@@ -2311,7 +2311,7 @@ namespace GakuMotion::autotools
 				if (i) slotsJson += ",";
 				const bool occupied = (s.occupied != 0);
 				const bool hasTrack = occupied && s.reserved!=0;
-                const bool bound = hasTrack && s.actorToken!=0;
+                const bool bound = st.playback != 0 && hasTrack && s.actorToken!=0;
                 const bool built = hasTrack;
                 const std::string sourceMode = !occupied ? "empty" : hasTrack ?
                     "slot_"+std::to_string(s.reserved) : motionLoaded ? "unbound" : "unloaded";

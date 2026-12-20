@@ -4,6 +4,9 @@
 #include "GkNativeGraphInput.hpp"
 #include "GkIdolController.hpp"
 #include "GkNativeSwingRenderPose.hpp"
+#include <algorithm>
+#include <cmath>
+#include <memory>
 #include <deque>
 #include <chrono>
 #include <string>
@@ -19,6 +22,13 @@ public:
     struct Slot {
         GbbContext token{}; void* actor{};
         NativeSwingRenderHistory renderHistory;
+        struct PreviewSample {
+            GbbFrame previous{};
+            unsigned count{};
+            float maxRotation{}, maxPosition{};
+            int rotationBone{-1}, positionBone{-1};
+        };
+        std::unique_ptr<PreviewSample> preview;
         bool faulted{}, outstanding{};
         uint64_t sequence{}, generation{};
         int minimumFrame{-1};
@@ -137,7 +147,7 @@ public:
         reason="discovering"; return true;
     }
     bool Publish(size_t index,const IdolBoneBinding& binding,const IdolController& ctrl,float time,int frame,
-        bool quartz=false,bool diagnostics=false,bool filterSceneForces=false,bool alignPose=false) {
+        bool quartz=false,bool diagnostics=false,bool filterSceneForces=false,bool alignPose=false,bool preview=false) {
         if (!Ensure()) return false;
         if (slots_.size() <= index) slots_.resize(index + 1);
         auto& slot=slots_[index]; if (slot.faulted) return false;
@@ -177,6 +187,32 @@ public:
             pose.transform=binding.boneTransforms[i]; pose.humanoid_id=binding.boneHids[i];
             ctrl.fnGetLocalRotation(pose.transform,&pose.local_rotation.x);
             ctrl.fnGetLocalPosition(pose.transform,&pose.local_position.x);
+        }
+        // Compare consecutive submitted poses only while the preview clock is stationary.
+        if (!preview || !config_.log) slot.preview.reset();
+        else {
+            if (!slot.preview) slot.preview=std::make_unique<Slot::PreviewSample>();
+            auto& sample=*slot.preview;
+            const auto& last=sample.previous;
+            if (last.bone_count!=packet.bone_count || last.clip_time!=time || last.actor!=packet.actor) sample={};
+            else if (sample.count < 120) for (uint32_t i=0;i<packet.bone_count;++i) {
+                const auto& a=last.bones[i]; const auto& b=packet.bones[i];
+                if (a.transform!=b.transform) continue;
+                const auto& p=a.local_position; const auto& q=b.local_position;
+                const auto& u=a.local_rotation; const auto& v=b.local_rotation;
+                const float dist=(p.x-q.x)*(p.x-q.x)+(p.y-q.y)*(p.y-q.y)+(p.z-q.z)*(p.z-q.z);
+                const float rot=1.f-std::abs(u.x*v.x+u.y*v.y+u.z*v.z+u.w*v.w);
+                if (rot>sample.maxRotation) {sample.maxRotation=rot;sample.rotationBone=b.humanoid_id;}
+                if (dist>sample.maxPosition) {sample.maxPosition=dist;sample.positionBone=b.humanoid_id;}
+            }
+            if (sample.count < 120) sample.previous=packet;
+            if (sample.count < 120 && ++sample.count==120) {
+                char msg[256]{};
+                std::snprintf(msg,sizeof(msg),"[PreviewPose] slot=%zu frame=%d clip=%.3f bones=%u max_deg=%.4f hid=%d max_mm=%.4f hid=%d",
+                    index,frame,time,unsigned(packet.bone_count),114.591559*std::acos(std::clamp(1.f-sample.maxRotation,0.f,1.f)),
+                    sample.rotationBone,1000.f*std::sqrt(sample.maxPosition),sample.positionBone);
+                config_.log(config_.log_context,0,msg);
+            }
         }
         if (!slot.outstanding) slot.minimumFrame=frame;
         slot.outstanding=true;

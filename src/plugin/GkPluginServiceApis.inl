@@ -980,7 +980,7 @@ void MotionTick(void*, float)
 				if (panel.song==core.loadedMotionKey && panel.formationRevision==core.formation.revision)
 					for (const auto& entry:registry.Entries())
 						if (std::to_string(entry.token)==panel.key)
-							ok=core.BindPanelTrack(entry.token,{panel.motion,float(panel.value),panel.Is("detach")});
+							ok=core.BindEditorTrack(entry.token,{panel.motion,float(panel.value),panel.Is("detach")});
 				if (!ok) panel.notice="绑定未完成。请检查动作文件、角色及主角色绑定";
 			}
 			if (panel.song!=core.loadedMotionKey || panel.formationRevision!=core.formation.revision) {

@@ -15,10 +15,25 @@ export function siblingTrack(name: string, index: number) {
 export function matchingTrack(song: LibraryEntry, library: LibraryEntry[], slot: StageSlotState): string | null {
   if (!slot.occupied || !slot.slotIndex || slot.hasTrackMotion) return null
   if (song.positions.some(p => p.slot === slot.sourceSlotIndex + 1 && p.hasMotion)) return ''
-  const name = siblingTrack(song.title, slot.slotIndex)
-  if (!name) return null
   const parent = (path: string) => path.replaceAll('\\', '/').split('/').slice(0, -1).join('/')
-  const results = library.filter(m => m.hasMotion && m.title === name && parent(m.directory) === parent(song.directory))
+  const peers = library.filter(m => m.hasMotion && m.id !== song.id && parent(m.directory) === parent(song.directory))
+  const index = slot.slotIndex
+  const name = siblingTrack(song.title, index)
+  let results = peers.filter(m => m.title === name)
+  // A centre/left/right set takes precedence over sequential letters.
+  if (/[ _.-]c$/i.test(song.title)) {
+    const stem = song.title.slice(0, -1)
+    const sides = peers.filter(m => m.title.slice(0, -1) === stem && /[lr]$/i.test(m.title))
+    if (sides.length) results = sides.filter(m => m.title.slice(-1).toUpperCase() === ['C', 'L', 'R'][index])
+  }
+  if (!name) {
+    const numbered = song.title.match(/^(.+?[ _.-](?:Place)?)(\d+)(?:[ _.-].+)?$/i)
+    if (numbered) {
+      const prefix = numbered[1] + String(Number(numbered[2]) + index).padStart(numbered[2].length, '0')
+      results = peers.filter(m => m.title === prefix ||
+        (m.title.startsWith(prefix) && /^[ _.-]/.test(m.title.slice(prefix.length))))
+    }
+  }
   return results.length === 1 ? results[0].id : null
 }
 

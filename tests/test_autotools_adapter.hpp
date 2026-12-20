@@ -957,6 +957,13 @@ static void TestAutoToolsAdapter()
 		      fmSlots->At(1)->StringPath("character", "") == "ttmr" &&
 		      fmSlots->At(1)->StringPath("sourceMode", "") == "slot_2",
 		      "motion.formation slots report character, sourceMode, and built");
+		const auto savedState = core.player.state;
+		core.player.state = PlaybackState::Stopped;
+		const auto stoppedStatus = reg.CallWithSizeRetry("motion.formation");
+		const auto* cached = stoppedStatus.Find("slots");
+		Check(cached && cached->Size()==3 && cached->At(1)->BoolPath("hasTrack",false) &&
+			!cached->At(1)->BoolPath("bound",true), "cached secondary is not performing after unload");
+		core.player.state = savedState;
 
 		const auto selSlot = reg.Call("motion.formation", R"({"action":"select_slot","slot_index":1})");
 		Check(selSlot.BoolPath("ok", false) && selSlot.IntPath("selectedSlotIndex", -1) == 1,

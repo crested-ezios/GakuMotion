@@ -157,11 +157,11 @@ namespace PerformanceEffects {
             ActorStart start{};
             Vector3 source{};
             if (!track->clip.IsLocalDeltaStream() || !ReadActorStart(*track,start) ||
-                !csharp_import::ReadFormationOrigin(track->CurrentSlotDirectory(),source)) return false;
+                !csharp_import::ReadFormationOrigin(track->CurrentSlotDirectory(),source)) continue;
             auto delta=main.world+basis.Rotate(source-origin)-start.world;
             if (track->controller.referenceAnchorActive) delta=start.rotation.Inverse().Rotate(delta);
             const auto offset=s.offset+delta;
-            if (!(std::abs(offset.x)<=256 && std::abs(offset.y)<=256 && std::abs(offset.z)<=256)) return false;
+            if (!(std::abs(offset.x)<=256 && std::abs(offset.y)<=256 && std::abs(offset.z)<=256)) continue;
             plan.push_back({s.slotIndex,offset,main.heading+yaw-start.heading});
         }
         for (const auto& update:plan) c.SetSlotOffset(update.slot,update.offset,update.angle);

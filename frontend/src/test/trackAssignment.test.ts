@@ -25,3 +25,16 @@ it('falls back to a unique sibling only', () => {
   expect(matchingTrack(solo, [next, next], slots[1])).toBeNull()
   expect(matchingTrack(solo, [{ ...next, directory: 'other/two' }], slots[1])).toBeNull()
 })
+
+it('recognizes directional, Place and numbered cast tracks without guessing duplicates', () => {
+  const match = (title: string, names: string[], index: number) => matchingTrack(
+    { ...song, id: 'main', title, positions: [] },
+    names.map(title => ({ ...next, title, id: title })), slots[index])
+  expect(match('Dance_C', ['Dance_L', 'Dance_R'], 1)).toBe('Dance_L')
+  expect(match('Dance_C', ['Dance_L', 'Dance_R'], 2)).toBe('Dance_R')
+  expect(match('Dance_C', ['Dance_R'], 1)).toBeNull()
+  expect(match('Dance_C', ['Dance_D'], 1)).toBe('Dance_D')
+  expect(match('Dance_Place01', ['Dance_Place02'], 1)).toBe('Dance_Place02')
+  expect(match('Dance_01_Aya', ['Dance_02_Bob'], 1)).toBe('Dance_02_Bob')
+  expect(match('Dance_01_Aya', ['Dance_02_Bob', 'Dance_02_Eve'], 1)).toBeNull()
+})

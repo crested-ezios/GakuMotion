@@ -40,10 +40,13 @@ function TrackAssignments({ state, send, locked }: { state: PerformanceState; se
   ]), [library, key, lang])
   const covers = useMotionStore(s => s.coverCache)
   const current = slots.find(s => s.slotIndex === formation.selectedSlotIndex)
+  const [feedback, setFeedback] = React.useState('')
+  React.useEffect(() => { setFeedback('') }, [formation.revision, stopped])
+  React.useEffect(() => { if (stopped) { setDraft({}); setOffset({}) } }, [stopped])
   if (!current) return null
-  const matches = song ? slots.filter(slot => matchingTrack(song, library, slot) !== null) : []
   const alignable = song ? alignableSlots(song, slots) : []
   const apply = async (targets: typeof slots, operation: 'assign' | 'align') => {
+    setFeedback('')
     for (const slot of targets) {
       if (!await motionStore.applyTrack(slot.slotIndex, operation, slot.actorToken, key, formation.actorEpoch)) break
       if (operation === 'assign') {
@@ -52,25 +55,38 @@ function TrackAssignments({ state, send, locked }: { state: PerformanceState; se
       }
     }
   }
+  const autoAssign = () => {
+    if (!song || stopped) {
+      setFeedback('请先在 1 号位绑定主动作，再分配副角色。')
+      return
+    }
+    const targets = slots.filter(slot => matchingTrack(song, library, slot) !== null)
+    if (targets.length) void apply(targets, 'assign')
+    else setFeedback(slots.some(s => s.slotIndex > 0 && !s.hasTrackMotion)
+      ? '没有唯一匹配的分轨，请在下方手动选择动作。' : '没有待分配的副角色。')
+  }
   const solo = !formation.active && current.slotIndex === 0
-  const disabled = locked || stopped || !key || (!formation.active && !solo)
+  const disabled = locked || (!formation.active && !solo)
+  const hasMaster = Boolean(key) && !stopped
+  const primary = current.slotIndex === 0
+  const canFollow = primary ? Boolean(key) : Boolean(song?.positions.some(p =>
+    p.hasMotion && p.slot === current.sourceSlotIndex + 1))
   return (
     <div className="mt-3 border-t pt-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
       <span className="text-xs font-semibold">动作分轨 · {current.slotIndex+1} 号位 · {current.displayName || current.character}</span>
       <div className={row}>
-        <Button size="sm" variant="outline" disabled={disabled || !matches.length}
-          title={!matches.length ? '没有可分配的空闲角色或匹配分轨' : undefined}
-          onClick={() => void apply(matches, 'assign')}>{t(lang, 'performance.auto')}</Button>
-        <Button size="sm" variant="outline" disabled={disabled || !alignable.length}
-          title={!alignable.length ? '主角色与副角色没有对应的原曲站位' : undefined}
-          onClick={() => void apply(alignable, 'align')}>
+        <Button size="sm" variant="outline" disabled={disabled} onClick={autoAssign}>{t(lang, 'performance.auto')}</Button>
+        <Button size="sm" variant="outline" disabled={disabled || !hasMaster || (!alignable.length && !slots.some(s => s.slotIndex > 0 && s.hasTrackMotion))}
+          title={!alignable.length ? '按已绑定的原始 VMD 对齐' : undefined}
+          onClick={() => alignable.length ? void apply(alignable, 'align') : void send('effect', 1, 'alignVmd')}>
           {t(lang, 'performance.align')}
         </Button>
       </div></div>
+      {feedback && <p role="status" className={hint}>{feedback}</p>}
       {[current].map(slot => {
         const token = String(slot.actorToken)
-        const binding = state.tracks.find(track => track.token === token)
+        const binding = stopped ? undefined : state.tracks.find(track => track.token === token)
         const unbound = stopped || !slot.hasTrackMotion
         const motion = draft[slot.slotIndex] ?? binding?.motion ?? ''
         const delay = offset[slot.slotIndex] ?? binding?.delay ?? 0
@@ -84,23 +100,24 @@ function TrackAssignments({ state, send, locked }: { state: PerformanceState; se
             <span className={unbound ? hint : 'shrink-0 text-primary'}>{unbound ? '未接管' : '已接管'}</span>
             {!unbound && <span className="break-all text-muted-foreground">{path}</span>}
           </div>
-          {(motion !== (binding?.motion ?? '') || delay !== (binding?.delay ?? 0)) && <p className={hint}>{t(lang, 'performance.preview')}</p>}
+          {!primary && !key ? <p className={hint}>请先绑定 1 号位的主动作。</p> :
+            (motion !== (binding?.motion ?? '') || delay !== (binding?.delay ?? 0)) && <p className={hint}>已选择，点击“绑定动作”后生效。</p>}
           <div className="gm-track-bind">
-            <Select items={options} value={motion} disabled={disabled}
+            <Select items={options} value={motion} disabled={locked}
               onValueChange={v => { if (v !== null) setDraft(prev => ({ ...prev, [slot.slotIndex]: String(v) })) }}>
-              <SelectTrigger aria-label={name + ' ' + t(lang, 'performance.bind')} className="h-8 min-w-0 flex-1 text-xs"><SelectValue>{options[motion] || motion}</SelectValue></SelectTrigger>
-              <SelectContent>{Object.entries(options).map(([id, label]) => <SelectItem key={id} value={id}>
+              <SelectTrigger aria-label={name + ' ' + t(lang, 'performance.bind')} className="h-8 min-w-0 flex-1 text-xs"><SelectValue>{motion ? options[motion] || motion : primary ? song?.title || '选择主动作' : canFollow ? options[''] : '选择副角色动作'}</SelectValue></SelectTrigger>
+              <SelectContent>{Object.entries(options).map(([id, label]) => <SelectItem key={id} value={id} disabled={!id && !canFollow}>
                 <span className="flex min-w-0 items-center gap-2 py-1">
                   <span className="size-8 shrink-0 overflow-hidden rounded border"><AlbumCover src={covers[id || key]} /></span>
-                  <span className="flex min-w-0 flex-col"><span className="truncate text-sm font-medium">{String(label)}</span>
+                  <span className="flex min-w-0 flex-col"><span className="truncate text-sm font-medium">{!id && primary ? song?.title || String(label) : String(label)}</span>
                   <span className="truncate text-xs text-muted-foreground">{id ? library.find(m=>m.id===id)?.subtitle || id : song?.title}</span></span>
                 </span></SelectItem>)}</SelectContent>
             </Select>
             {!solo && <DragFloat ariaLabel={name + ' ' + t(lang, 'performance.delay')} label={t(lang, 'performance.delay')} unit="s"
               value={delay} min={-60} max={60} disabled={disabled} step={0.01} decimals={2}
               onCommit={v => setOffset(prev => ({ ...prev, [slot.slotIndex]: v }))} />}
-            <Button size="sm" variant="outline" disabled={disabled || (solo && !motion) || (!motion && slot.slotIndex >= formation.trackPositionCount)}
-              onClick={() => solo ? void motionStore.selectMotion(motion, motionStore.getState().player.state === 'playing')
+            <Button size="sm" variant="outline" disabled={disabled || (!motion && !canFollow) || (!primary && !key)}
+              onClick={() => (solo || (primary && !hasMaster)) ? void motionStore.selectMotion(motion || key, motionStore.getState().player.state === 'playing')
                 : void send('bind', delay, token, motion)}>
               {t(lang, 'performance.bind')}
             </Button>

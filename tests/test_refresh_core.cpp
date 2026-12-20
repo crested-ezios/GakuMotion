@@ -3233,6 +3233,12 @@ static void TestGroupSongLibrary()
 			Near(c.PlayerForActor(&a)->timing.motion.offsetSeconds,0.25f) &&
 			c.player.state==PlaybackState::Paused && !c.PlayerForActor(&b),
 			"primary binding switches master playback without auto-binding secondary");
+		c.StopPerformance();
+		Check(!c.BindEditorTrack(token,{"missing",0,false}) && c.player.state==PlaybackState::Stopped,
+			"invalid choice does not resume after unload");
+		Check(c.BindEditorTrack(token,{"solo_song",0,false}) && c.player.state==PlaybackState::Preview &&
+			c.PlayerForActor(&b) && c.PlayerForActor(&b)->state==PlaybackState::Preview,
+			"explicit editor binding after stop restores silent preview");
 	}
 
 	// Concurrent UpdateTrackInfoJsonPositionPlacement stress (4 threads x 25 iterations = 100 updates)
