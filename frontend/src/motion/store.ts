@@ -196,6 +196,7 @@ export class MotionStore {
       bridge.on('permission.changed', (permission) => {
         // Permission loss drops an in-flight scrub without committing it.
         const patch: Partial<MotionAppState> = { permission }
+        if (this.state.page === 'live' && !permission.liveTakeover) patch.page = 'motion'
         if (!permission.injectionAllowed) {
           patch.scrub = { active: false, value: 0 }
           patch.navigationError = null

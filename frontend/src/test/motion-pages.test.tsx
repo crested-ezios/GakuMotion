@@ -6,8 +6,9 @@ import { DeveloperPage } from '@/motion/pages/DeveloperPage'
 import { StagePage } from '@/motion/pages/StagePage'
 import { SettingsPage } from '@/motion/pages/SettingsPage'
 import { PermissionGate } from '@/motion/components/PermissionGate'
-import { liveReading } from '@/motion/components/LiveClock'
-import { siblingTrack } from '@/motion/components/PerformanceControls'
+import { LiveClock, liveReading } from '@/motion/components/LiveClock'
+import { MotionSidebar } from '@/motion/components/MotionSidebar'
+import { PerformanceControls, siblingTrack } from '@/motion/components/PerformanceControls'
 import { MotionPage } from '@/motion/pages/MotionPage'
 import { ImportProgressModal } from '@/motion/components/ImportProgressModal'
 import { setMotionBridge } from '@/motion/bridge'
@@ -278,30 +279,41 @@ describe('MotionPage', () => {
     expect(liveReading(59.9999998, 60, 3600)).toEqual({ frame: 3599, us: 60000000, clock: '01:00.000000' })
   })
 
-  it('keeps the Live tab visible outside Live without allowing takeover', async () => {
-    const panel = await bridge.request('performance.get', {})
-    vi.spyOn(bridge, 'request').mockResolvedValue({ ...panel, live: false, viewing: false, active: false })
-    const user = userEvent.setup()
-    render(<MotionPage />)
-    await user.click(await screen.findByRole('button', { name: 'Live 接管' }))
-    expect(await screen.findByText('等待进入 Live 鉴赏')).toBeVisible()
-    expect(screen.getByRole('button', { name: '接管动作' })).toBeDisabled()
-    expect(screen.queryByRole('button', { name: '下一帧' })).toBeNull()
-    await user.click(screen.getByRole('button', { name: '动作编辑' }))
-    expect(screen.getByRole('button', { name: 'Live 接管' })).toHaveAttribute('aria-pressed', 'false')
+  it('keeps Live out of action editing and hides the sidebar entry until takeover', async () => {
+    render(<><MotionPage /><MotionSidebar /></>)
+    expect(await screen.findByTestId('actor-slot-strip')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Live 接管' })).toBeNull()
+  })
+
+  it('keeps a frozen Live cursor under the pointer across stale samples and sends one seek', async () => {
+    const p = { ...await bridge.request('performance.get', {}), active: true, paused: true, duration: 100 }
+    const send = vi.fn(async () => {})
+    const clock = (time: number) => <LiveClock panel={{ ...p, time }} send={send} busy={false} />
+    const view = render(clock(12))
+    const slider = screen.getByRole('slider')
+    slider.setPointerCapture = vi.fn()
+    slider.getBoundingClientRect = () => new DOMRect(10, 20, 200, 40)
+    fireEvent.pointerDown(slider, { pointerId: 1, button: 0, clientX: 60 })
+    expect(slider).toHaveAttribute('aria-valuenow', '25')
+    fireEvent.pointerMove(slider, { pointerId: 1, clientX: 160 })
+    view.rerender(clock(13))
+    expect(slider).toHaveAttribute('aria-valuenow', '75')
+    expect(send).not.toHaveBeenCalled()
+    fireEvent.pointerUp(slider, { pointerId: 1, clientX: 160 })
+    expect(send).toHaveBeenCalledExactlyOnceWith('seek', 75)
+    view.rerender(clock(14))
+    expect(slider).toHaveAttribute('aria-valuenow', '75')
+    view.rerender(clock(75))
+    view.rerender(clock(76))
+    expect(slider).toHaveAttribute('aria-valuenow', '76')
   })
 
   it('pauses when stepping native Live, changes the time grid and validates microsecond jumps', async () => {
     const user = userEvent.setup()
-    render(<MotionPage />)
-    await user.click(await screen.findByRole('button', { name: 'Live 接管' }))
+    render(<PerformanceControls transportOnly />)
     await user.click(await screen.findByRole('button', { name: '下一帧' }))
     await screen.findByRole('button', { name: '继续' })
     await screen.findByText('12016667 µs')
-    await user.click(screen.getByRole('button', { name: '动作编辑' }))
-    expect(screen.getByTestId('actor-slot-strip')).toBeVisible()
-    expect(screen.queryByRole('button', { name: '下一帧' })).toBeNull()
-    await user.click(await screen.findByRole('button', { name: 'Live 接管' }))
     await user.click(screen.getByRole('button', { name: '30 fps' }))
     await user.click(screen.getByRole('button', { name: '上一帧' }))
     await user.click(await screen.findByText('11983333 µs'))
@@ -323,7 +335,7 @@ describe('MotionPage', () => {
     expect(screen.queryByText('角色显隐')).not.toBeInTheDocument()
     expect(screen.queryByText('场景道具')).not.toBeInTheDocument()
     await userEvent.setup().click(take)
-    expect(await screen.findByRole('button', { name: '归还原 Live' })).toBeEnabled()
+    expect(await screen.findByRole('button', { name: '还原 Live' })).toBeEnabled()
   })
   it('toggles a single actor from the slot footer while automatic hiding is available', async () => {
     const user = userEvent.setup()
@@ -370,15 +382,15 @@ describe('MotionPage', () => {
   })
 
   it('controls native playback, takes over, scans without hiding, toggles a group and releases', async () => {
-    render(<MotionPage />)
+    render(<><MotionPage /><MotionSidebar /><PerformanceControls transportOnly /></>)
     const user = userEvent.setup()
     const click = async (name: string) => user.click(await screen.findByRole('button', { name }))
-    await user.click(await screen.findByRole('button', { name: 'Live 接管' }))
     await click('暂停')
     await screen.findByRole('button', { name: '继续' })
     await click('接管动作')
-    await screen.findByRole('button', { name: '归还原 Live' })
-    await click('动作编辑')
+    await screen.findByRole('button', { name: '还原 Live' })
+    await click('下一帧')
+    expect(screen.queryByRole('button', { name: '继续' })).toBeNull()
     expect(screen.getByRole('heading', { name: '高级动作设置' })).toBeVisible()
     expect(screen.queryByTestId('bone-section')).toBeNull()
     await user.click(await screen.findByText('角色与道具显隐'))
@@ -387,9 +399,13 @@ describe('MotionPage', () => {
     await click('隐藏整组')
     await click('恢复整组')
     await click('Live 接管')
-    await click('归还原 Live')
+    expect(motionStore.getState().page).toBe('live')
+    await click('还原 Live')
+    expect(screen.queryByRole('button', { name: 'Live 接管' })).toBeNull()
+    expect(motionStore.getState().page).toBe('motion')
+    await screen.findByText('12000000 µs')
     await screen.findByRole('button', { name: '接管动作' })
-    expect(screen.queryByText('Penlight A')).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByText('Penlight A')).not.toBeInTheDocument())
   })
 
   it('keeps visibility preference while Actors takes and returns control', () => {

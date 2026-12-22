@@ -44,6 +44,8 @@
 #include <windows.h>
 #include "GkLivePreEndLoop.hpp"
 #include "GkLiveAspectLifecycle.hpp"
+#include "GkRenderEvents.hpp"
+#include "GkLiveAspectProjection.hpp"
 #include <mmsystem.h>
 #include <commdlg.h>
 #include <functional>
@@ -288,6 +290,7 @@ void MotionShutdown(void*)
 	std::lock_guard<std::mutex> lifecycleLock(g_lifecycleMutex);
 	if (!g_pluginInitialized) return;
 	g_runtimeReady.store(false, std::memory_order_release);
+	GakuMotion::render_events::observer.Disconnect();
 	ShutdownAutoToolsAdapter();
 		if (g_webPanelBridge) g_webPanelBridge->Invalidate("plugin-shutdown");
 	GakuMotion::host::UnregisterHotkey(kShowGuiActionId);

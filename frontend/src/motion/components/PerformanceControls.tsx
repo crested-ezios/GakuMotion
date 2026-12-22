@@ -130,7 +130,7 @@ function TrackAssignments({ state, send, locked }: { state: PerformanceState; se
   )
 }
 
-export function PerformanceControls({ cameraOnly = false, stageOnly = false, tracks, advanced, rail, transportOnly = false, fallback = null }: { cameraOnly?: boolean; stageOnly?: boolean; tracks?: HTMLElement | null; advanced?: HTMLElement | null; rail?: HTMLElement | null; transportOnly?: boolean; fallback?: React.ReactNode }) {
+export function PerformanceControls({ cameraOnly = false, stageOnly = false, tracks, advanced, transportOnly = false, fallback = null }: { cameraOnly?: boolean; stageOnly?: boolean; tracks?: HTMLElement | null; advanced?: HTMLElement | null; transportOnly?: boolean; fallback?: React.ReactNode }) {
   const lang = useMotionLanguage()
   const songKey = useMotionStore(s => s.loaded.motionKey)
   const epoch = useMotionStore(s => s.formation.actorEpoch)
@@ -236,15 +236,15 @@ export function PerformanceControls({ cameraOnly = false, stageOnly = false, tra
             </div>
           </>
         )}
-        {(state.active || native) && <p className={hint}>{t(lang, 'performance.session')}</p>}
+        {(state.active || native) && <p className={hint}>{t(lang, state.active ? 'performance.frozen' : 'performance.session')}</p>}
       </PropertySection>
       {(error || state.notice) && <p role="status" className={hint}>{error || state.notice}</p>}
     </>
   return (
     <>
-      {rail ? createPortal(liveBlock,rail) : liveBlock}
+      {transportOnly && liveBlock}
       {!transportOnly && <>
-      {rail && (error || state.notice) && <p role="status" className={hint}>{error || state.notice}</p>}
+      {(error || state.notice) && <p role="status" className={hint}>{error || state.notice}</p>}
       {tracks && state.actors.map(actor => {
         const target = document.getElementById(`gm-visibility-${actor.key}`)
         if (!target) return null

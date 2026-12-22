@@ -5,6 +5,7 @@
 #include "GkExactMethod.hpp"
 #include "GkStageLoadPolicy.hpp"
 #include "GkLiveAspectLifecycle.hpp"
+#include "GkLiveAspectProjection.hpp"
 #include "GkBgmSuppression.hpp"
 #include <array>
 #include <atomic>
@@ -440,6 +441,15 @@ int main()
         using namespace GakuMotion::stage_load;
         OwnerSnapshot owner{true, 7, -62858, true, OwnerRole::Photography};
         GakuMotion::live_takeover::AspectLifecycle aspect;
+        using namespace GakuMotion::live_aspect;
+        for (float zoom : {0.8f,1.5f,3.f}) {
+            Projection lens{};
+            lens[0]=zoom; lens[5]=2.35f*zoom; lens[9]=.2f;
+            Check(ExpandLiveCameraProjection(lens,2.35f,2.35f,16.f/9,0),"native lens expands");
+            Check(std::abs(lens[0]-zoom)<.001f && std::abs(lens[5]-zoom*16/9)<.001f &&
+                lens[9]<.16f,"preserve width and expand vertical lens shift");
+            Check(!ExpandLiveCameraProjection(lens,1.f,2.35f,16.f/9,0),"ignore unrelated camera");
+        }
         aspect.camera=7;
         Check(aspect.Allows(true,false,false,false),"in-Live preview can restore");
         Check(!aspect.Allows(true,false,false,true) && aspect.camera==7,"exit confirmation suspends");

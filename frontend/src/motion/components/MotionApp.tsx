@@ -30,6 +30,7 @@ import { MotionSidebar } from './MotionSidebar'
 import { MotionStatusBar } from './MotionStatusBar'
 import { PermissionGate } from './PermissionGate'
 import { TransportBar } from './TransportBar'
+import { PerformanceControls } from './PerformanceControls'
 import { LibraryPage } from '../pages/LibraryPage'
 import { MotionPage, pendingMotionPanel } from '../pages/MotionPage'
 import { CameraPage } from '../pages/CameraPage'
@@ -147,6 +148,8 @@ function ActivePage() {
       return <CameraPage />
     case 'stage':
       return <StagePage />
+    case 'live':
+      return <PerformanceControls transportOnly />
     case 'settings':
       return <SettingsPage />
     case 'developer':
@@ -562,7 +565,7 @@ export default function MotionApp() {
                     </div>
                   </main>
                 </div>
-                <TransportBar />
+                {page !== 'live' && <TransportBar />}
               </>
             ) : (
               <PermissionGate />

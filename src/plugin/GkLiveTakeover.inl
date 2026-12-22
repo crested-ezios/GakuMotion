@@ -14,6 +14,9 @@ namespace LiveRuntime
     inline std::atomic<bool> active{};
     inline uintptr_t token{};
     inline int handle{};
+    inline float originalTime{};
+    inline bool moved{}, restoring{};
+    inline std::chrono::steady_clock::time_point restoreDeadline{};
     inline bool ownsPause{}, releasing{}, held{};
 
     inline Context Tick(const SceneOwnerRuntime::Observation& sample, const std::string& name, bool shutdown=false)
@@ -43,6 +46,7 @@ namespace LiveRuntime
             active = ownsPause = releasing = false;
             token = 0;
         }
+        LiveTransport::renderOwner = 0;
         if (!g_activeSceneVerified || !owner.Valid() || owner.role != OwnerRole::Live ||
             !sample.livePresenter || (name != "Live" && name.rfind("env_3d_live_",0)!=0))
             return sample.context;
@@ -65,6 +69,7 @@ namespace LiveRuntime
         if (!token && (!toggle || shutdown || !(core.config.liveEnableTakeover || panelSession))) return Context::Unknown;
         if (!policy.captureHooksReady || policy.captureDepth || !GakuMotion::capture::LiveAutoPhotoIdle())
             return Context::Unknown;
+        if (token && (token != owner.presenterIdentity || handle != owner.sceneHandle)) return Context::Unknown;
         auto access = LiveRuntimeAccess();
         void* scene = sample.livePresenter;
         if (!g_liveViewingGate.Allows(g_liveApi,access,scene)) return Context::Unknown;
@@ -73,20 +78,50 @@ namespace LiveRuntime
         panel.time=observed.time;
         panel.duration=observed.duration;
         panel.paused=observed.paused;
+        if (!observed.paused && !SetPaused(g_liveApi,access,scene,true)) return Context::Unknown;
+        panel.paused = true;
         if (!token)
         {
-            if (!observed.paused && !SetPaused(g_liveApi,access,scene,true)) return Context::Unknown;
+            originalTime = observed.time;
+            moved = restoring = false;
             ownsPause = !observed.paused;
             token = owner.presenterIdentity;
             handle = owner.sceneHandle;
             active = true;
         }
-        else if (toggle || shutdown || !(core.config.liveEnableTakeover || panelSession) || !observed.paused) releasing = true;
+        else if (toggle || shutdown || !(core.config.liveEnableTakeover || panelSession)) releasing = true;
+        if (!releasing && same && panel.writable && !GakuMotion::VisualHandoff::Requested() &&
+            (panel.Is("step") || panel.Is("seek")))
+        {
+            const float target = panel.Is("step")
+                ? GakuMotion::live_pre_end::StepTarget(observed.time,observed.duration,int(panel.value))
+                : (std::min)(float(panel.value),std::nextafter(observed.duration,0.f));
+            if (Seek(g_liveApi,access,scene,target)) moved = true;
+            else panel.notice="Live 定位未确认";
+        }
         if (releasing)
         {
             RevokeProtectedInjection();
-            if (g_capturePhysicsUnconfirmed || (ownsPause && observed.paused &&
-                !SetPaused(g_liveApi,access,scene,false))) return Context::Unknown;
+            if (g_capturePhysicsUnconfirmed) return Context::Unknown;
+            if (moved && !restoring) {
+                if (!Seek(g_liveApi,access,scene,originalTime)) {
+                    panel.notice="无法恢复接管前的位置，请重试";
+                    releasing = false;
+                    return Context::Unknown;
+                }
+                restoring = true;
+                restoreDeadline = trialNow + std::chrono::seconds(2);
+                if (!shutdown) return Context::Unknown;
+            }
+            if (restoring && !shutdown && std::abs(observed.time-originalTime) > .005f) {
+                if (trialNow < restoreDeadline) return Context::Unknown;
+                restoring = releasing = false;
+                panel.notice="接管前的位置尚未确认，请再次还原";
+                return Context::Unknown;
+            }
+            if (ownsPause && !SetPaused(g_liveApi,access,scene,false)) return Context::Unknown;
+            panel.paused = !ownsPause;
+            restoring = moved = false;
             active = ownsPause = releasing = false;
             token = 0;
             panel.sessionEnabled = false;

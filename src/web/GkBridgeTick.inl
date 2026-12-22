@@ -485,10 +485,12 @@ namespace GakuMotion::webpanel
 
 			permissionDirty = coldCache ||
 				injectionAllowed != lastPermInjectionAllowed_ ||
+				core_.performancePanel.active != lastLiveTakeover_ ||
 				core_.injectionStatus != lastPermInjectionStatus_;
 			if (permissionDirty)
 			{
 				lastPermInjectionAllowed_ = injectionAllowed;
+				lastLiveTakeover_ = core_.performancePanel.active;
 				lastPermInjectionStatus_ = core_.injectionStatus;
 				permission = PermissionJsonLocked();
 			}

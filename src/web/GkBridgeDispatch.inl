@@ -471,7 +471,9 @@ namespace GakuMotion::webpanel
 						return r.writable && (action=="group" ? r.group : r.key)==key;
 					})) return CmdResult::Err("stale","项目已失效");
 			}
-			else if (!p.live || (transport && (!p.viewing || p.active)) ||
+			else if (!p.live || (transport && (p.active
+                ? (!p.paused || !p.writable || VisualHandoff::Requested() || (action!="seek" && action!="step"))
+                : !p.viewing)) ||
 				(action=="takeover" && (!p.active && !p.viewing)))
 				return CmdResult::Err("not_ready","当前无法操作原生 Live");
 			p.motion=motion; p.pending=action; p.key=key; p.value=value; p.notice.clear();

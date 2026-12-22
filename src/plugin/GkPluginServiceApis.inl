@@ -949,7 +949,7 @@ void MotionTick(void*, float)
 			panel.live=live;
 			panel.active=live && LiveRuntime::active;
 			panel.enabled=core.config.liveEnableTakeover || panel.sessionEnabled;
-			if (panel.Is("takeover") && panel.active!=bool(panel.value)) {
+			if (panel.Is("takeover") && !LiveRuntime::releasing && panel.notice.empty() && panel.active!=bool(panel.value)) {
 				panel.notice="接管状态未确认，请检查鉴赏模式与拍照保护";
 				if (!panel.active) panel.sessionEnabled=false;
 			}

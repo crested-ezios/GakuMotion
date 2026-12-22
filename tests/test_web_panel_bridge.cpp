@@ -1988,6 +1988,18 @@ static void TestPerformancePanel()
 	p.pending.clear();
 	p.active=p.writable=true;
 	Check(!f.Ok(send("pause",1)), "no native pause during takeover");
+	p.viewing=false;
+	p.paused=false;
+	Check(!f.Ok(send("seek",7)), "no scene changes without confirmed pause");
+	p.paused=true;
+	Check(f.Ok(send("seek",7)) && p.value==7, "frozen Live seek");
+	p.pending.clear();
+	Check(f.Ok(send("step",30)), "frozen Live step");
+	p.pending.clear();
+	Check(!f.Ok(send("pause",0)) && !f.Ok(send("repeat",1)), "frozen Live cannot run");
+	p.writable=false;
+	Check(!f.Ok(send("seek",8)), "protected capture blocks seek");
+	p.writable=true;
 	Check(!f.Ok(send("actor",1)), "reject missing token");
 	p.actors.push_back({"17","actor","actor",false,true});
 	Check(f.Ok(send("actor",1)), "validated actor mask");

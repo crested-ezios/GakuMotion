@@ -1,4 +1,5 @@
 import {
+  RiFilmFill,
   RiCameraFill,
   RiRefreshFill,
   RiFlaskFill,
@@ -29,6 +30,8 @@ export function MotionSidebar() {
   const theme = useMotionStore((state) => state.appearance?.theme ?? 0)
   const lang = useMotionLanguage()
   const isLightTheme = theme === 2 || theme === 3
+
+  const live = useMotionStore(s => s.permission.liveTakeover)
 
   const renderItem = (page: MotionPage, label: string, Icon: RemixiconComponentType, badgeText?: string) => {
     const active = activePage === page
@@ -116,6 +119,7 @@ export function MotionSidebar() {
 
       {/* System & developer bottom rail */}
       <div className="mt-auto space-y-1 border-t border-border/60 pt-3">
+        {live && renderItem('live', t(lang, 'performance.live'), RiFilmFill)}
         {renderItem('settings', t(lang, 'nav.settings'), RiSettings3Fill)}
         {developerMode && renderItem('developer', t(lang, 'nav.developer'), RiFlaskFill)}
       </div>

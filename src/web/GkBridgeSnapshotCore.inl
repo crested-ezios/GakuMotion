@@ -80,7 +80,7 @@ namespace GakuMotion::webpanel
 		const bool allowed = core_.InjectionAllowed();
 		const std::string notice = core_.injectionStatus.empty()
 			? "仅偶像摄影与更衣室可以使用；其他页面保留设置但不生效。" : core_.injectionStatus;
-		return "{\"injectionAllowed\":" + JBool(allowed) + ",\"notice\":" + JString(notice) + "}";
+		return "{\"injectionAllowed\":" + JBool(allowed) + ",\"liveTakeover\":" + JBool(core_.performancePanel.active) + ",\"notice\":" + JString(notice) + "}";
 	}
 
 	inline std::string Bridge::LibraryJsonLocked() const

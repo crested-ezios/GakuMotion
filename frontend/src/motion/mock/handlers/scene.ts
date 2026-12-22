@@ -14,6 +14,8 @@ export function createSceneHandlers(ctx: MockHandlerContext): MockHandlerMap {
   const arms = new Map<number, { share: number; axis: number }>()
   let clockEnd = 0
   const preview = import.meta.env.MODE === 'preview'
+  let saved: { time: number; paused: boolean } | undefined
+  state.permission.liveTakeover = preview
   const panel: import('../../protocol/rpc').PerformanceState = {
     revision: 1, live: true, viewing: true, active: preview, enabled: preview, paused: preview,
     repeat: false, wide: false, time: 12, duration: 143, lead: 1, busy: false, writable: preview, notice: '',
@@ -45,6 +47,9 @@ export function createSceneHandlers(ctx: MockHandlerContext): MockHandlerMap {
         panel.revision++
         panel.live = live
         panel.active = false
+        saved = undefined
+        state.permission.liveTakeover = false
+        ctx.emit('permission.changed', { ...state.permission })
         panel.viewing = live
         panel.paused = true
         panel.writable = !live
@@ -97,7 +102,11 @@ export function createSceneHandlers(ctx: MockHandlerContext): MockHandlerMap {
         arms.set(e.armSlot, { share: e.share, axis: e.axis })
       }
       if (action === 'takeover') {
+        if (value && !panel.active) saved = { time: panel.time, paused: panel.paused }
+        if (!value && saved) { Object.assign(panel, saved); saved = undefined }
         panel.active = panel.writable = Boolean(value)
+        state.permission.liveTakeover = panel.active
+        ctx.emit('permission.changed', { ...state.permission })
         panel.viewing = !panel.active
         if (panel.active) panel.paused = true
         if (panel.effects) {

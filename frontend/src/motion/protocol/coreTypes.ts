@@ -119,6 +119,7 @@ export interface LoadedState {
 }
 
 export interface PermissionState {
+  liveTakeover?: boolean
   injectionAllowed: boolean
   notice: string
 }

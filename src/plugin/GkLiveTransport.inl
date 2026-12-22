@@ -96,11 +96,106 @@ namespace LiveTransport
         return allowed;
     }
 
+    using GakuMotion::live_aspect::Projection;
+    inline uintptr_t renderOwner{};
+    inline int renderScene{};
+    inline StageLoader::Handle projected{};
+    inline Projection original{}, written{};
+    inline bool explicitWide{}, physical{}, verified{};
+    inline float horizontalScale{};
+    inline const void *getMatrix{}, *setMatrix{}, *resetMatrix{}, *getAspect{}, *stereo{},
+        *getPhysical{}, *setPhysical{}, *getSensor{}, *getFocal{};
+
+    inline void EndLens(void*, void* camera, uint32_t) noexcept
+    {
+        if (!CameraBridge::OnUnityThread() || !projected) return;
+        void* target = SceneOwnerRuntime::handleTarget(projected);
+        if (camera && target && target != camera) return;
+        if (target && CameraBridge::IsAlive(target)) {
+            Projection actual{};
+            if (!Read(getMatrix,target,actual)) return;
+            if (actual == written) {
+                if (explicitWide) {
+                    if (!Invoke(setMatrix,target,original.data())) return;
+                } else {
+                    if (!Invoke(resetMatrix,target,nullptr)) return;
+                    if (physical) Invoke(setPhysical,target,&physical);
+                }
+            }
+        }
+        StageLoader::freeHandle(projected);
+        projected = {};
+    }
+
+    inline void BeginLens(void*, void* camera, uint32_t role) noexcept
+    {
+        using namespace GakuMotion::live_aspect;
+        if (!CameraBridge::OnUnityThread() || !renderOwner || !camera ||
+            !GakuMotion::render_events::MainCandidate(role) || !g_activeSceneVerified ||
+            renderOwner != g_sceneOwner.presenterIdentity || renderScene != g_sceneOwner.sceneHandle ||
+            !CameraBridge::getMain || CameraBridge::getMain(nullptr) != camera ||
+            GakuMotion::VisualHandoff::Requested() || !GakuMotion::capture::LiveAutoPhotoIdle() ||
+            GakuMotion::Core::Instance().injectionPolicy.Read().captureDepth) return;
+        if (projected) return;
+        bool xr{};
+        float aspect{};
+        if (!Read(stereo,camera,xr) || xr || !Read(getAspect,camera,aspect) ||
+            !Read(getMatrix,camera,original) || std::abs(original[11]+1.f) > .001f) return;
+        constexpr float native = 2.35f, output = 16.f/9.f;
+        const auto id = reinterpret_cast<uintptr_t>(camera);
+        float scale = id == aspectSession.camera ? horizontalScale : 0.f;
+        physical = false;
+        if (!Read(getPhysical,camera,physical)) return;
+        if (physical) {
+            std::array<float,2> sensor{};
+            float focal{};
+            if (Read(getSensor,camera,sensor) && Read(getFocal,camera,focal) && sensor[1]>0 &&
+                std::abs(sensor[0]/sensor[1]-native)<.005f)
+                scale = PhysicalHorizontalCorrection(original,focal,sensor[1],native);
+        }
+        written = original;
+        if (!ExpandLiveCameraProjection(written,aspect,native,output,scale) || written == original) return;
+        explicitWide = ProjectionMatchesAspect(original,native) && std::abs(aspect-output)<.005f;
+        projected = StageLoader::newHandle(camera,false);
+        if (!projected) return;
+        if (!Invoke(setMatrix,camera,written.data())) { EndLens(nullptr,camera,role); return; }
+        if (!verified) {
+            Projection check{};
+            verified = Read(getMatrix,camera,check) && check == written;
+            if (verified && g_hostContext.logInfo)
+                g_hostContext.logInfo("[GakuMotion][LiveAspect] 16:9 verified x=%.5f y=%.5f",written[0],written[5]);
+        }
+    }
+
+    inline bool PrepareLens()
+    {
+        using namespace GakuMotion::render_events;
+        if (!SceneOwnerRuntime::handleTarget) return false;
+        auto& md = StageLoader::metadata;
+        auto cls = FindClass("UnityEngine.CoreModule.dll","UnityEngine","Camera");
+        auto matrix = FindClass("UnityEngine.CoreModule.dll","UnityEngine","Matrix4x4");
+        auto vec = FindClass("UnityEngine.CoreModule.dll","UnityEngine","Vector2");
+        if (!cls || !matrix || !vec) return false;
+        getMatrix=md.Find(cls,"get_projectionMatrix",false,{0x11,matrix},{});
+        setMatrix=md.Find(cls,"set_projectionMatrix",false,{0x01},{{0x11,matrix}});
+        resetMatrix=md.Find(cls,"ResetProjectionMatrix",false,{0x01},{});
+        stereo=md.Find(cls,"get_stereoEnabled",false,{0x02},{});
+        getAspect=md.Find(cls,"get_aspect",false,{0x0c},{});
+        getPhysical=md.Find(cls,"get_usePhysicalProperties",false,{0x02},{});
+        setPhysical=md.Find(cls,"set_usePhysicalProperties",false,{0x01},{{0x02}});
+        getSensor=md.Find(cls,"get_sensorSize",false,{0x11,vec},{});
+        getFocal=md.Find(cls,"get_focalLength",false,{0x0c},{});
+        return getMatrix && setMatrix && resetMatrix && stereo && getAspect && getPhysical && setPhysical &&
+            observer.Connect(GakuMotion::host::api,BeginLens,EndLens) == Route::Shared;
+    }
+
     inline bool SetWide(void* presenter, int scene, bool enable)
     {
+        EndLens(nullptr,nullptr,0);
+        if (projected) return false;
         auto ui = FindFitters(scene);
         const float wide = 16.f/9.f, normal = 2.35f;
-        if (ui.count != 1 || std::abs(ui.ratio-(enable?normal:wide)) > .005f) return false;
+        if (ui.count != 1 || (std::abs(ui.ratio-normal) > .005f && std::abs(ui.ratio-wide) > .005f)) return false;
         auto& md = StageLoader::metadata;
         // Unity may already have reassigned the Live camera to Home while
         // the presenter and its UI still exist. Only undo our own aspect.
@@ -112,7 +207,9 @@ namespace LiveTransport
         if (!Read(aspect,current,observed) || !std::isfinite(observed)) return false;
         const bool ownsAspect = previewCamera == reinterpret_cast<uintptr_t>(current) &&
             std::abs(observed-wide) < .005f;
-        if (enable && std::abs(observed-normal) > .005f) return false;
+        Projection before{};
+        if (enable && ((std::abs(observed-normal) > .005f && std::abs(observed-wide) > .005f) ||
+            !PrepareLens() || !Read(getMatrix,current,before))) return false;
         void* cls = FindClass("Assembly-CSharp.dll","Campus.Live","LiveSceneCameraHelper");
         void* field = g_faceRuntime.InstanceField(presenter,"_cameraHelper",0x12);
         void* helper{};
@@ -134,6 +231,15 @@ namespace LiveTransport
         float actual{};
         if (Invoke(ratio,ui.fitter,&desired) && Read(ui.getRatio,ui.fitter,actual) &&
             std::abs(actual-desired)<.005f) {
+            if (enable) {
+                verified = false;
+                horizontalScale = 0;
+                Projection after{};
+                float switched{};
+                if (std::abs(observed-normal)<.005f && Read(aspect,current,switched) &&
+                    std::abs(switched-wide)<.005f && Read(getMatrix,current,after))
+                    horizontalScale = GakuMotion::live_aspect::HorizontalScaleAfterSwitch(before,after,normal,wide);
+            }
             previewCamera = enable ? reinterpret_cast<uintptr_t>(current) : 0;
             return true;
         }
@@ -198,6 +304,19 @@ namespace LiveTransport
         }
         const auto state=Observe(g_liveApi,access,presenter);
         if (!state.confirmed || !std::isfinite(state.time) || !std::isfinite(state.duration)) return;
+        renderScene=scene;
+        if (wide) {
+            // Live can rebuild the content view during a cut or after a seek.
+            // Recheck the UI at low frequency, never enumerate it inside render callbacks.
+            static std::chrono::steady_clock::time_point nextCheck{};
+            if (now >= nextCheck) {
+                nextCheck = now + std::chrono::milliseconds(500);
+                auto ui = FindFitters(scene);
+                if (ui.count==1 && std::abs(ui.ratio-2.35f)<.005f && !SetWide(presenter,scene,true))
+                    p.notice="Live 画幅恢复未确认";
+            }
+            renderOwner=owner;
+        }
         p.viewing=true; p.time=state.time; p.duration=state.duration; p.paused=state.paused;
         if (command)
         {
@@ -225,10 +344,12 @@ namespace LiveTransport
             }
             if (!ok) p.notice="Live 操作未确认，请检查当前播放状态";
             p.nextSample={};
+            renderOwner=wide ? owner : 0;
             p.repeat=repeat; p.wide=wide;
             return;
         }
         if (pressed==VK_F8 && SetWide(presenter,scene,!wide)) wide=!wide;
+        renderOwner=wide ? owner : 0;
         if (pressed==VK_F7) repeat=!repeat;
         if (pressed==VK_F6) { SetPaused(g_liveApi,access,presenter,!state.paused); return; }
         if (pressed==VK_HOME || pressed==VK_LEFT || pressed==VK_RIGHT)

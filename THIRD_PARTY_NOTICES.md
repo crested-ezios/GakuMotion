@@ -139,3 +139,35 @@ before the upstream Plugin build. Keep the default DLL names.
 The shared header is independently written. No VRify binary is bundled.
 When distributing a modified VRify build, supply its complete corresponding
 source, build scripts, modification notices and all applicable licenses.
+
+## Live camera projection and render callbacks
+
+Copyright (c) 2026 GakuMotion Contributors, MIT (see LICENSE).
+[GakuMotion fork a1ee026](https://github.com/54yq/GakuMotion/tree/a1ee026c063e084d0ded5705935ef140add13a4f)
+provides src/GkLiveAspectProjection.hpp and src/GkRenderEvents.hpp unchanged.
+The render pairing and lens correction in src/plugin/GkLiveTransport.inl are
+adapted from src/GkLiveAspectPreview.hpp for the beta Live lifecycle.
+The Stage camera framing principle was checked independently, without importing Stage code.
+
+GakuLoader contributors, MIT License. Public C ABI declarations from
+[GakuLoader v1.2.1](https://github.com/Gaku-Mod-Tools/GakuLoader/tree/v1.2.1/include)
+include GakuRenderCoordination.h (unchanged, via the fork above).
+The MIT terms are reproduced below.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

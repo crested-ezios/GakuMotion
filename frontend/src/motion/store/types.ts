@@ -47,7 +47,7 @@ import {
   type VmdProbe,
 } from '../protocol'
 
-export type MotionPage = 'library' | 'motion' | 'camera' | 'stage' | 'settings' | 'developer'
+export type MotionPage = 'library' | 'motion' | 'camera' | 'stage' | 'live' | 'settings' | 'developer'
 
 export type LibraryFilter = 'all' | 'group' | 'camera' | 'audio' | 'facial' | 'motionOnly'
 export type LibrarySort = 'default' | 'title' | 'durationDesc' | 'durationAsc'
