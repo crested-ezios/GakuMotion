@@ -426,6 +426,16 @@ namespace GroundShadowProbe
 	inline void RenderActorAO(void* pass, void* cmd, void* actor, void* planes, void* method)
 	{
 		++innerCalls;
+		// Stage can hide individual photography actors while Motion is stopped.
+		// Use the existing draw hook, without claiming camera or pose ownership.
+		if (OnThread() && actor) {
+			struct Filter { uint32_t version, size; bool (*hidden)(void*); };
+			Filter filter{};
+			const auto& host = GakuMotion::host::api;
+			if (host.queryService && host.queryService(host.hostContext, "gakustage.actor-ao/v1",
+				1, sizeof(filter), &filter) == GAKU_OK && filter.version == 1 &&
+				filter.size == sizeof(filter) && filter.hidden && filter.hidden(actor)) return;
+		}
 		const auto previousActor = boundsScopeActor;
 		const bool previousConsumed = boundsConsumed;
 		const Bounds previousNative = consumedNative, previousDraw = consumedDraw;
