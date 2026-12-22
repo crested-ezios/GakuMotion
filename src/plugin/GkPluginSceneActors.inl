@@ -82,7 +82,13 @@ static bool RefreshSceneActors(GakuMotion::Core& core, bool force = false, void*
 	const int unityFrame = g_faceUnityFrame ? g_faceUnityFrame() : -1;
 	if (!core.InjectionAllowed() || !g_sceneOwner.Valid() || g_currentSceneHandle != g_sceneOwner.sceneHandle)
 		return false;
-	if (callbackActor && !core.sceneActorRegistry.Find(callbackActor))
+	static GakuMotion::StageCastCallbacks stageCast;
+	const auto& registry = core.sceneActorRegistry;
+	const auto* observed = callbackActor ? registry.Find(callbackActor) : nullptr;
+	const bool stageOwned = core.stageManager.ExternalBackgroundOwned();
+	if (stageOwned) stageCast.Observe(registry.Epoch(), observed, unityFrame);
+	else stageCast.Observe(0, nullptr, -1);
+	if (callbackActor && !observed)
 		force = true;
 	if (!force && unityFrame >= 0 && unityFrame == lastScanFrame)
 		return true;
@@ -97,6 +103,8 @@ static bool RefreshSceneActors(GakuMotion::Core& core, bool force = false, void*
 		{
 			return true;
 		}
+		if (stageOwned && stageCast.Current(registry.Epoch(), registry.Entries().size(), unityFrame))
+			return true;
 		if (now - lastScan < std::chrono::milliseconds(250))
 			return true;
 	}

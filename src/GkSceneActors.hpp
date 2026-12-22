@@ -100,6 +100,31 @@ namespace GakuMotion
 			"|" + prop.rootName + "/" + prop.propName;
 	}
 
+	// A Stage performance runs on its own clock. Only trust a complete set of
+	// recent callbacks, never one surviving actor on behalf of the whole cast.
+	class StageCastCallbacks
+	{
+		struct Stamp { uint64_t token; int frame; };
+		std::vector<Stamp> stamps_;
+		uint64_t epoch_{};
+	public:
+		void Observe(uint64_t epoch, const SceneActorEntry* entry, int frame)
+		{
+			if (epoch != epoch_) { stamps_.clear(); epoch_ = epoch; }
+			if (!entry || frame < 0) return;
+			for (auto& stamp : stamps_)
+				if (stamp.token == entry->token) { stamp.frame = frame; return; }
+			stamps_.push_back({entry->token, frame});
+		}
+		bool Current(uint64_t epoch, size_t count, int frame) const
+		{
+			return epoch == epoch_ && count && stamps_.size() == count &&
+				std::all_of(stamps_.begin(), stamps_.end(), [frame](const Stamp& stamp) {
+					return frame >= stamp.frame && frame - stamp.frame <= 2;
+				});
+		}
+	};
+
 	class SceneActorRegistry
 	{
 		std::vector<SceneActorEntry> entries_;

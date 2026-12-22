@@ -14,6 +14,19 @@ static void TestSceneActorSelection()
 	Check(GakuActorsPresetName("krnh | GakuActors[2] | preset:我的燐羽 hski") == "我的燐羽 hski" &&
 		GakuActorsPresetName("krnh | GakuActors[x] | preset:错误").empty() &&
 		GakuActorsPresetName("普通角色").empty(), "preset names are read only from valid actor markers");
+	StageCastCallbacks callbacks;
+	SceneActorEntry stampA{}, stampB{};
+	stampA.token = 11;
+	stampB.token = 12;
+	callbacks.Observe(3, &stampA, 100);
+	Check(!callbacks.Current(3, 2, 100) && callbacks.Current(3, 1, 102),
+		"Stage needs every current actor before avoiding global searches");
+	callbacks.Observe(3, &stampB, 101);
+	Check(callbacks.Current(3, 2, 102) && !callbacks.Current(3, 2, 103) &&
+		!callbacks.Current(3, 2, 99) && !callbacks.Current(4, 2, 102),
+		"missing callbacks, frame resets and cast changes require fresh observation");
+	callbacks.Observe(0, nullptr, -1);
+	Check(!callbacks.Current(3, 2, 102), "releasing Stage drops callback evidence");
 	Core core;
 	GakuMotionActorSnapshot snapshot{};
 	snapshot.actorToken = 0xffff;
