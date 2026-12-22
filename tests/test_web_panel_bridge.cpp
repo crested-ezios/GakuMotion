@@ -1970,6 +1970,14 @@ static void TestPerformancePanel()
 	p.epoch = f.core.sceneActorRegistry.Epoch();
 	p.live = p.viewing = true;
 	p.duration = 100;
+	const auto now = std::chrono::steady_clock::now();
+	p.output.Sample(200,now);
+	p.output.Sample(230,now+std::chrono::milliseconds(500));
+	Check(p.output.frames==30 && p.output.fps==60,"rendered frames use elapsed wall time");
+	p.output.Sample(230,now+std::chrono::seconds(1));
+	Check(p.output.frames==30 && p.output.fps==0,"no new frame while stalled");
+	p.output.Sample(2,now+std::chrono::seconds(2));
+	Check(p.output.frames==0 && p.output.fps<0,"reset render counter");
 	const auto send = [&](std::string action, double value, int revision=1) {
 		return f.Req("performance.control", "{\"action\":\"" + action +
 			"\",\"value\":" + std::to_string(value) + ",\"key\":\"17\",\"revision\":" + std::to_string(revision) + "}");

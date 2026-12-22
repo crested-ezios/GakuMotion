@@ -67,6 +67,8 @@ export type PerformanceState = Record<'live' | 'viewing' | 'active' | 'paused' |
   time: number
   duration: number
   lead: number
+  outputFrames?: number
+  outputFps?: number
   effects?: PerformanceEffects
   tracks: { token: string; motion: string; delay: number; detached: boolean }[]
   actors: PerformanceRow[]

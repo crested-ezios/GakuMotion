@@ -9,11 +9,12 @@ import { formatMmSs, framePosition } from '../time'
 
 export function liveReading(seconds: number, fps: number, count: number) {
   const time = Number.isFinite(seconds) ? Math.max(0, seconds) : 0
-  const us = Math.round(time * 1_000_000)
+  const hundredths = Math.floor(time * 100 + 1e-9)
   const frame = Math.floor(framePosition(time, fps, count))
   return {
-    frame, us,
-    clock: formatMmSs(us / 1_000_000) + '.' + String(us % 1_000_000).padStart(6, '0'),
+    frame,
+    seconds: (hundredths / 100).toFixed(2),
+    clock: formatMmSs(hundredths / 100) + '.' + String(hundredths % 100).padStart(2, '0'),
   }
 }
 
@@ -33,7 +34,7 @@ export function LiveClock({ panel, busy, send }: Props) {
   const pointer = React.useRef<number | undefined>(undefined)
   const [seconds, setSeconds] = React.useState(false)
   const [drag, setDrag] = React.useState<number>()
-  const [jump, setJump] = React.useState<'frame' | 'us'>()
+  const [jump, setJump] = React.useState(false)
   const [text, setText] = React.useState('')
   const { time, duration } = panel
   const fps = rate
@@ -47,7 +48,7 @@ export function LiveClock({ panel, busy, send }: Props) {
   const end = liveReading(duration, fps, count)
   React.useEffect(() => {
     pointer.current = undefined
-    setDrag(undefined); setJump(undefined); setTarget(undefined); setHover(undefined)
+    setDrag(undefined); setJump(false); setTarget(undefined); setHover(undefined)
   }, [panel.revision, panel.active])
   // An accepted RPC only queues a Unity command. Keep the cursor until a fresh sample arrives.
   React.useEffect(() => {
@@ -77,11 +78,11 @@ export function LiveClock({ panel, busy, send }: Props) {
   }
   const percent = (v: number) => 100 * v / (duration || 1) + '%'
   const preview = liveReading(drag ?? hover ?? shown, fps, count)
-  const showJump = (unit: 'frame' | 'us') => {
-    setJump(unit)
-    setText(String(reading[unit]))
+  const showJump = () => {
+    setJump(true)
+    setText(String(reading.frame))
   }
-  const max = jump === 'frame' ? count - 1 : end.us
+  const max = count - 1
   const valid = /^[0-9]+$/.test(text) && Number(text) <= max
   const icon = 'size-8 shrink-0 p-0'
   return <div className="space-y-2.5">
@@ -89,9 +90,12 @@ export function LiveClock({ panel, busy, send }: Props) {
       <span className="font-medium">{clockLabel}</span>
       <button type="button" title={t(lang, 'performance.position')} className="font-mono hover:text-primary"
         onClick={() => setSeconds(!seconds)}>
-        {seconds ? (reading.us / 1e6).toFixed(6) + ' s' : reading.clock}
-        <span className="text-muted-foreground"> / {seconds ? (end.us / 1e6).toFixed(6) + ' s' : end.clock}</span>
+        {seconds ? reading.seconds + ' s' : reading.clock}
+        <span className="text-muted-foreground"> / {seconds ? end.seconds + ' s' : end.clock}</span>
       </button>
+      <span className="inline-flex gap-1 text-muted-foreground">{t(lang, 'performance.outputFrames')}
+        <strong className="min-w-[7ch] font-mono text-foreground">{(panel.outputFrames ?? -1) >= 0 ? panel.outputFrames : '—'}</strong>
+      </span>
       <div className="ml-auto flex items-center gap-1" role="group" aria-label={t(lang, 'performance.grid')}>
         <span className="mr-1 text-muted-foreground">{t(lang, 'performance.grid')}</span>
         {[30, 60].map(v => <Button key={v} size="sm" className="h-6 px-2 text-xs"
@@ -144,9 +148,10 @@ export function LiveClock({ panel, busy, send }: Props) {
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="flex flex-wrap items-center gap-2 font-mono text-xs tabular-nums" title={t(lang, 'performance.accuracy')}>
         <button type="button" className="rounded bg-muted px-2 py-1 hover:text-primary" disabled={disabled}
-          onClick={() => showJump('frame')}>{t(lang, 'performance.frame')} {reading.frame} / {count - 1}</button>
-        <button type="button" className="rounded bg-muted px-2 py-1 hover:text-primary" disabled={disabled}
-          onClick={() => showJump('us')}>{reading.us} µs</button>
+          onClick={showJump}>{t(lang, 'performance.frame')} {reading.frame} / {count - 1}</button>
+        <span className="rounded bg-muted px-2 py-1" title={t(lang, 'performance.outputFrames')}>
+          {panel.outputFps !== undefined && panel.outputFps >= 0 ? panel.outputFps.toFixed(1) : '—'} FPS
+        </span>
       </div>
       <div className="flex items-center gap-1">
         <Button className={icon} variant="ghost" disabled={disabled} aria-label={t(lang, 'performance.start')}
@@ -163,13 +168,13 @@ export function LiveClock({ panel, busy, send }: Props) {
     {jump && !disabled && <form className="flex flex-wrap items-center gap-2" onSubmit={e => {
       e.preventDefault()
       if (!valid) return
-      seek(Number(text) / (jump === 'frame' ? rate : 1e6))
-      setJump(undefined)
+      seek(Number(text) / rate)
+      setJump(false)
     }}>
       <Input className="h-8 w-36 font-mono text-xs" inputMode="numeric" aria-label={t(lang, 'performance.jump')}
         autoFocus value={text} aria-invalid={!valid} onChange={e => setText(e.target.value)}
-        onKeyDown={e => { if (e.key === 'Escape') setJump(undefined) }} />
-      <span className="text-xs text-muted-foreground">0 – {max} {jump === 'frame' ? t(lang, 'performance.frame') : 'µs'}</span>
+        onKeyDown={e => { if (e.key === 'Escape') setJump(false) }} />
+      <span className="text-xs text-muted-foreground">0 – {max} {t(lang, 'performance.frame')}</span>
       <Button type="submit" size="sm" disabled={!valid}>{t(lang, 'precision.jumpBtn')}</Button>
     </form>}
   </div>

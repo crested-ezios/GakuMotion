@@ -115,6 +115,28 @@ namespace GakuMotion
 			double time{}, duration{}, lead{1}, value{};
 			std::string pending, key, notice, song, motion;
 			uint64_t formationRevision{};
+			struct OutputMeter {
+				int first{-1}, previous{-1}, frames{-1};
+				double fps{-1};
+				std::chrono::steady_clock::time_point since{};
+				void Sample(int current, std::chrono::steady_clock::time_point now) {
+					if (current < 0) { *this = {}; return; }
+					if (first < 0 || current < first + frames) {
+						first = previous = current;
+						frames = 0;
+						fps = -1;
+						since = now;
+						return;
+					}
+					frames = current - first;
+					const double elapsed = std::chrono::duration<double>(now-since).count();
+					if (elapsed >= 0.5) {
+						fps = (current - previous) / elapsed;
+						previous = current;
+						since = now;
+					}
+				}
+			} output;
 			bool dispatch{}, sessionEnabled{}, snapshotRequested{};
 			std::chrono::steady_clock::time_point nextSample{};
 			bool Is(const char* name) const { return dispatch && pending == name; }

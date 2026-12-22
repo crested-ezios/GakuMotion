@@ -272,11 +272,12 @@ describe('SettingsPage', () => {
 })
 
 describe('MotionPage', () => {
-  it('shows elapsed microseconds and snaps float noise at the zero-based frame boundary', () => {
+  it('truncates elapsed time to hundredths and snaps float noise at the zero-based frame boundary', () => {
+    expect(liveReading(36.648605, 60, 3000).seconds).toBe('36.64')
     expect(liveReading(0, 60, 300).frame).toBe(0)
     expect(liveReading(Math.fround(31 / 60), 60, 300).frame).toBe(31)
-    expect(liveReading(12.345678, 30, 900)).toEqual({ frame: 370, us: 12345678, clock: '00:12.345678' })
-    expect(liveReading(59.9999998, 60, 3600)).toEqual({ frame: 3599, us: 60000000, clock: '01:00.000000' })
+    expect(liveReading(12.345678, 30, 900)).toEqual({ frame: 370, seconds: '12.34', clock: '00:12.34' })
+    expect(liveReading(59.9999998, 60, 3600)).toEqual({ frame: 3599, seconds: '59.99', clock: '00:59.99' })
   })
 
   it('keeps Live out of action editing and hides the sidebar entry until takeover', async () => {
@@ -286,10 +287,13 @@ describe('MotionPage', () => {
   })
 
   it('keeps a frozen Live cursor under the pointer across stale samples and sends one seek', async () => {
-    const p = { ...await bridge.request('performance.get', {}), active: true, paused: true, duration: 100 }
+    const p = { ...await bridge.request('performance.get', {}), active: true, paused: true, duration: 100, outputFrames: 1234, outputFps: 87.65 }
     const send = vi.fn(async () => {})
     const clock = (time: number) => <LiveClock panel={{ ...p, time }} send={send} busy={false} />
     const view = render(clock(12))
+    expect(screen.getByText('1234')).toBeVisible()
+    expect(screen.getByText('87.7 FPS')).toBeVisible()
+    expect(screen.queryByText(/µs/)).toBeNull()
     const slider = screen.getByRole('slider')
     slider.setPointerCapture = vi.fn()
     slider.getBoundingClientRect = () => new DOMRect(10, 20, 200, 40)
@@ -308,22 +312,34 @@ describe('MotionPage', () => {
     expect(slider).toHaveAttribute('aria-valuenow', '76')
   })
 
-  it('pauses when stepping native Live, changes the time grid and validates microsecond jumps', async () => {
+  it('pauses when stepping native Live, changes the time grid and validates frame jumps', async () => {
     const user = userEvent.setup()
     render(<PerformanceControls transportOnly />)
     await user.click(await screen.findByRole('button', { name: '下一帧' }))
     await screen.findByRole('button', { name: '继续' })
-    await screen.findByText('12016667 µs')
+    await screen.findByText(/00:12\.01/)
     await user.click(screen.getByRole('button', { name: '30 fps' }))
     await user.click(screen.getByRole('button', { name: '上一帧' }))
-    await user.click(await screen.findByText('11983333 µs'))
+    await user.click(await screen.findByRole('button', { name: /帧 359 \// }))
     const input = screen.getByRole('textbox', { name: '精确定位' })
     fireEvent.change(input, { target: { value: '999999999' } })
     const go = screen.getByRole('button', { name: '定位' })
     expect(go).toBeDisabled()
-    fireEvent.change(input, { target: { value: '1531250' } })
+    fireEvent.change(input, { target: { value: '46' } })
     await user.click(go)
-    expect(await screen.findByText('1531250 µs')).toBeInTheDocument()
+    expect(await screen.findByText(/00:01\.53/)).toBeInTheDocument()
+  })
+
+  it.each([false, true])('retains the native 16:9 selection (%s) through takeover and restore', async wide => {
+    const user = userEvent.setup()
+    render(<PermissionGate />)
+    const box = await screen.findByRole('checkbox', { name: '原生 16:9' })
+    if (wide) await user.click(box)
+    await user.click(await screen.findByRole('button', { name: '接管动作' }))
+    const restore = await screen.findByRole('button', { name: '还原 Live' })
+    expect((await bridge.request('performance.get', {})).wide).toBe(wide)
+    await user.click(restore)
+    expect(await screen.findByRole('checkbox', { name: '原生 16:9' })).toHaveAttribute('aria-checked', String(wide))
   })
 
   it('offers only verified Live transport before injection permission', async () => {
@@ -400,10 +416,11 @@ describe('MotionPage', () => {
     await click('恢复整组')
     await click('Live 接管')
     expect(motionStore.getState().page).toBe('live')
+    await waitFor(() => expect(screen.getByRole('button', { name: '还原 Live' })).toBeEnabled())
     await click('还原 Live')
-    expect(screen.queryByRole('button', { name: 'Live 接管' })).toBeNull()
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Live 接管' })).toBeNull())
     expect(motionStore.getState().page).toBe('motion')
-    await screen.findByText('12000000 µs')
+    await screen.findByText(/00:12\.00/)
     await screen.findByRole('button', { name: '接管动作' })
     await waitFor(() => expect(screen.queryByText('Penlight A')).not.toBeInTheDocument())
   })

@@ -427,6 +427,7 @@ namespace GakuMotion::webpanel
 					",\"live\":" + JBool(p.live) + ",\"viewing\":" + JBool(p.viewing) +
 					",\"active\":" + JBool(p.active) + ",\"enabled\":" + JBool(p.enabled) +
 					",\"paused\":" + JBool(p.paused) + ",\"repeat\":" + JBool(p.repeat) +
+					",\"outputFrames\":" + JNum(p.output.frames) + ",\"outputFps\":" + JNum(p.output.fps) +
 					",\"wide\":" + JBool(p.wide) + ",\"time\":" + JNum(p.time) +
 					",\"duration\":" + JNum(p.duration) + ",\"lead\":" + JNum(p.lead) +
 					",\"busy\":" + JBool(!p.pending.empty() && p.Fresh()) +

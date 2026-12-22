@@ -946,6 +946,9 @@ void MotionTick(void*, float)
 			}
 			const bool live=g_sceneOwner.Valid() && g_activeSceneVerified &&
 				g_sceneOwner.role==GakuMotion::injection::OwnerRole::Live;
+			if (!sameOwner || !live) panel.output = {};
+			if (live && g_unityRenderedFrameCount)
+				panel.output.Sample(g_unityRenderedFrameCount(), std::chrono::steady_clock::now());
 			panel.live=live;
 			panel.active=live && LiveRuntime::active;
 			panel.enabled=core.config.liveEnableTakeover || panel.sessionEnabled;

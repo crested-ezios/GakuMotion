@@ -54,7 +54,7 @@ namespace LiveRuntime
         if (request && !token && panel.viewing && !shutdown) panel.sessionEnabled = true;
         const bool panelSession = same && panel.sessionEnabled;
 #if __has_include("GkLiveTransport.inl")
-        LiveTransport::Tick(sample,LiveRuntimeAccess(),shutdown || toggle || token || !policy.captureHooksReady ||
+        LiveTransport::Tick(sample,LiveRuntimeAccess(),toggle || token, shutdown || !policy.captureHooksReady ||
             policy.captureDepth || !GakuMotion::capture::LiveAutoPhotoIdle());
 #endif
         if (same && panel.Is("clockTrial") && panel.value && !token && !shutdown && !toggle &&

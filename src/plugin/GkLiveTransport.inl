@@ -251,7 +251,7 @@ namespace LiveTransport
     }
 
     inline void Tick(const SceneOwnerRuntime::Observation& sample,
-                     const GakuMotion::live_takeover::RuntimeAccess& access, bool blocked)
+                     const GakuMotion::live_takeover::RuntimeAccess& access, bool takeover, bool blocked)
     {
         using namespace GakuMotion::live_takeover;
         using namespace GakuMotion::live_pre_end;
@@ -280,7 +280,7 @@ namespace LiveTransport
         const bool command = same && (p.Is("clockTrial") || p.Is("step") || p.Is("pause") || p.Is("seek") || p.Is("repeat") || p.Is("lead") || p.Is("wide"));
         const auto now = std::chrono::steady_clock::now();
         const bool poll = p.Polling() && now >= p.nextSample;
-        if (blocked) p.viewing = false;
+        if (blocked || takeover) p.viewing = false;
         if (!repeat && !wide && !pressed && !poll && !command) return;
         if (poll) p.nextSample = now + std::chrono::milliseconds(50);
         p.viewing = false;
@@ -293,14 +293,14 @@ namespace LiveTransport
             return;
         }
         if (!g_liveViewingGate.Allows(g_liveApi,access,presenter)) return;
-        if (blocked)
+        if (blocked || takeover)
         {
             repeat=false;
             p.repeat=false;
             loop.Reset();
-            if (wide && SetWide(presenter,scene,false)) wide=false;
+            if (blocked && wide && SetWide(presenter,scene,false)) wide=false;
             p.wide=wide;
-            return;
+            if (blocked || !wide) return;
         }
         const auto state=Observe(g_liveApi,access,presenter);
         if (!state.confirmed || !std::isfinite(state.time) || !std::isfinite(state.duration)) return;
@@ -317,6 +317,9 @@ namespace LiveTransport
             }
             renderOwner=owner;
         }
+        // Keep the selected lens running, but never dispatch native playback
+        // or hotkeys here while the frozen scene owns seek and step.
+        if (takeover) return;
         p.viewing=true; p.time=state.time; p.duration=state.duration; p.paused=state.paused;
         if (command)
         {
