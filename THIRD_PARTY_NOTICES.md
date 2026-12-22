@@ -125,3 +125,17 @@ The automatic visibility logic in src/plugin/GkPhotographyMask.inl adapts src/Gk
 The same 54yq/GakuMotion 83fe53e MIT sources above supply src/GkSwingCheckpointReport.hpp (historical report parser) and the initialization pattern in src/GkMotionPlayer.hpp. Arm, clock, motion directory and placement controls adapt the behavior of src/GkWebPanelFork.inl, src/GakuMotion.hpp and src/GakuMotionPlugin.cpp using beta RPC, per-slot tracks and native graph leases. No game assets were imported.
 
 src/GkLiveArmSnapshot.hpp is adapted from the same MIT fork and revision, using the current roster, actor graph status, bounded sampling and beta transform helpers.
+
+## Optional VRify Live photo interoperability
+
+The local build adapter `tools/prepare_vrify_photo_peer.py` targets
+[crested-ezios/gakumas-VRify v1.2.1+gaku.2](https://github.com/crested-ezios/gakumas-VRify/tree/v1.2.1%2Bgaku.2)
+by crested-ezios and the VRify contributors (GPL-3.0, see upstream LICENSE
+and THIRD_PARTY_NOTICES.md for component terms). It modifies a clean source
+copy of `src/vr/LivePause.cpp` and `src/host/GakuVrifyPlugin.cpp` to share
+the automatic photo callback and clear registration at shutdown.
+Run `python -B tools/prepare_vrify_photo_peer.py <clean-source-directory>`
+before the upstream Plugin build. Keep the default DLL names.
+The shared header is independently written. No VRify binary is bundled.
+When distributing a modified VRify build, supply its complete corresponding
+source, build scripts, modification notices and all applicable licenses.

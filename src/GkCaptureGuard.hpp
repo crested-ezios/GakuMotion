@@ -1,5 +1,6 @@
 #pragma once
 
+#include "LivePhotoPeer.hpp"
 #include "GkExactMethod.hpp"
 #include "GkGmlClient.hpp"
 #include <windows.h>
@@ -206,7 +207,7 @@ namespace GakuMotion::capture
         host::Error("[GakuMotion][CaptureGuard] disabled: %s", reason);
     }
     inline bool Ready() { return ready.load(std::memory_order_acquire); }
-    inline bool LiveReady() { return liveReady.load(std::memory_order_acquire) && !liveAutoUnknown.load(std::memory_order_acquire); }
+    inline bool LiveReady() { return LivePhotoPeer::available() && liveReady.load(std::memory_order_acquire) && !liveAutoUnknown.load(std::memory_order_acquire); }
     inline bool LiveAutoPhotoIdle() { return LiveReady() && ledger.Count() == 0; }
     inline bool IsPageStable() { return pageStable.load(std::memory_order_acquire); }
     inline bool IsCurrentCostumePage(void* currentTopClass)
@@ -277,7 +278,7 @@ namespace GakuMotion::capture
         }
         __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
     }
-    inline void Run(Machine& m, void* self, void* methodInfo)
+    inline void Run(Machine& m, void* self, void* methodInfo, MoveNextFn next = nullptr)
     {
         if (&m == &autoPhoto)
         {
@@ -291,7 +292,7 @@ namespace GakuMotion::capture
                     if (!Cancel(m, self, "Live capture arrived off the Unity thread"))
                         Fault("off-thread Live capture cancellation failed");
                 }
-                else if (m.original) m.original(self, methodInfo);
+                else if (next) next(self, methodInfo);
                 return;
             }
             auto uncertain = [&](const char* reason)
@@ -309,7 +310,7 @@ namespace GakuMotion::capture
                     }
                 }
                 liveAutoUnknown.store(true, std::memory_order_release);
-                if (m.original) m.original(self, methodInfo);
+                if (next) next(self, methodInfo);
             };
             // Observe every automatic task, but never cancel or suspend an
             // inactive session. Pending tasks prevent a new Live takeover.
@@ -319,7 +320,7 @@ namespace GakuMotion::capture
                 uncertain("Live automatic capture state unavailable");
                 return;
             }
-            if (before == -2) { if (m.original) m.original(self, methodInfo); return; }
+            if (before == -2) { if (next) next(self, methodInfo); return; }
             const auto added = ledger.Begin(owner, m.operation, before == -1);
             if (added == LeaseLedger::BeginResult::Full)
             {
@@ -358,7 +359,7 @@ namespace GakuMotion::capture
                 if (callbacks.endSuspend) callbacks.endSuspend(m.label);
                 return;
             }
-            if (m.original) m.original(self, methodInfo);
+            if (next) next(self, methodInfo);
             int after = 0; void* afterOwner = nullptr;
             if (!ReadState(m, self, after, afterOwner) || (after != -2 && afterOwner != owner))
             {
@@ -388,7 +389,9 @@ namespace GakuMotion::capture
         if (!Cancel(m, self, "GakuMotion manual photography is disabled while its session is active"))
             Fault("manual capture cancellation failed");
     }
-    inline void AutoPhotoMoveNext(void* s, void* m) { Run(autoPhoto, s, m); }
+    inline void SharedAutoPhoto(void* s, void* m, MoveNextFn next) { Run(autoPhoto, s, m, next); }
+    inline void LocalAutoPhoto(void* s, void* m) { SharedAutoPhoto(s, m, autoPhoto.original); }
+    inline void AutoPhotoMoveNext(void* s, void* m) { LivePhotoPeer::dispatch(s, m, LocalAutoPhoto); }
     inline void CaptureTextureMoveNext(void* s, void* m) { Run(captureTexture, s, m); }
     inline void StockCaptureMoveNext(void* s, void* m) { Run(stockCapture, s, m); }
     inline void PhotographyButtonMoveNext(void* s, void* m) { Run(photographyButton, s, m); }
@@ -462,6 +465,7 @@ namespace GakuMotion::capture
     inline void Shutdown()
     {
         ready.store(false, std::memory_order_release);
+        LivePhotoPeer::reset();
         liveReady.store(false, std::memory_order_release);
         liveAutoUnknown.store(false, std::memory_order_release);
         // Host shutdown may run off the Unity thread. The runtime owns native
@@ -613,14 +617,19 @@ namespace GakuMotion::capture
             Hook("OutGame.OnDestroy", destroy, reinterpret_cast<void*>(&OutGameDestroy), reinterpret_cast<void**>(&outGameDestroyOriginal));
         if (!installed) { Shutdown(); return false; }
         // Live hooks are optional for the existing Photography feature. The
-        // Live takeover must fail closed unless both exact hooks are leased.
+        // Live takeover must fail closed unless both exact callbacks are available.
         void* liveScene = findClass("Assembly-CSharp.dll", "Campus.Live", "LiveScenePresenter");
         const void* liveMove = liveScene ? prepare(liveButton, liveScene, "<OnPhotoButtonAsync>d__") : nullptr;
         const void* autoMove = liveScene ? prepare(autoPhoto, liveScene, "<AutoPhotoAsync>d__") : nullptr;
         const unsigned priorHooks = hookCount;
         const bool liveInstalled = callbacks.onUnityThread && liveMove && autoMove &&
             Hook(liveButton.label, liveMove, reinterpret_cast<void*>(&LiveButtonMoveNext), reinterpret_cast<void**>(&liveButton.original)) &&
-            Hook(autoPhoto.label, autoMove, reinterpret_cast<void*>(&AutoPhotoMoveNext), reinterpret_cast<void**>(&autoPhoto.original));
+            LivePhotoPeer::connect(Pointer(autoMove), SharedAutoPhoto, [&] {
+                return Hook(autoPhoto.label, autoMove, reinterpret_cast<void*>(&AutoPhotoMoveNext),
+                    reinterpret_cast<void**>(&autoPhoto.original));
+            });
+        if (liveInstalled) host::Info("[GakuMotion][LiveGuard] AutoPhoto %s",
+            LivePhotoPeer::guest.load() ? "shared via VRify" : "owned");
         if (!liveInstalled)
             while (hookCount > priorHooks)
             {
