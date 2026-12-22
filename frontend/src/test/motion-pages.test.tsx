@@ -31,6 +31,18 @@ afterEach(() => {
 })
 
 describe('CameraPage', () => {
+  it('disables depth of field by default and restores it on demand', async () => {
+    await bridge.request('performance.control', { action: 'takeover', value: 1, key: '', revision: 1, motion: '' })
+    render(<CameraPage />)
+    const toggle = await screen.findByRole('checkbox', { name: '取消景深' })
+    expect(toggle).toBeChecked()
+    for (const enabled of [true, false]) {
+      await userEvent.click(toggle)
+      await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', String(!enabled)))
+      expect((await bridge.request('performance.get', {})).effects?.dof).toBe(enabled)
+    }
+  })
+
   it('renders a top-level h1 title without decorative icons on secondary section headers', () => {
     const { container } = render(<CameraPage />)
     expect(screen.getByRole('heading', { level: 1, name: '镜头设置' })).toBeInTheDocument()

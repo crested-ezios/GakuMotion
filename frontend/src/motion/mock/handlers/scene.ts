@@ -24,7 +24,7 @@ export function createSceneHandlers(ctx: MockHandlerContext): MockHandlerMap {
     effects: {
       initialize: false, resetSkin: true, clockTrial: false, lockAxis: false,
       armSlot: 0, slotCount: state.formation.slots.length, share: 0, axis: 0, aux: 0, history: '', wrist: '',
-      dof: true, dofReady: true, paraffin: true, paraffinReady: true, wind: true,
+      dof: false, dofReady: true, paraffin: true, paraffinReady: true, wind: true,
       forceSupported: true, windHeld: false, graph: true, alignment: false, autoProps: true,
       bgm: true, voice: true, se: false, lighting: false, sampled: false, arms: false,
       key: 0.4, fill: 0.035, rim: 0.25, keyX: -15, keyY: 25, rimX: 35, rimY: 15,

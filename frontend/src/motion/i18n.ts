@@ -517,6 +517,7 @@ const ZH_CN = {
   // Camera Page
   'camera.title': '镜头设置',
   'camera.modeTitle': '镜头接管模式',
+  'camera.disableDof': '取消景深',
   'camera.applying': '正在应用…',
   'camera.ownedPrefix': '镜头接管：',
   'camera.ownedYes': '已生效',
@@ -1337,6 +1338,7 @@ const ZH_TW: Record<I18nKey, string> = {
 
   'camera.title': '鏡頭設定',
   'camera.modeTitle': '鏡頭接管模式',
+  'camera.disableDof': '取消景深',
   'camera.applying': '正在套用…',
   'camera.ownedPrefix': '鏡頭接管：',
   'camera.ownedYes': '已生效',
@@ -2150,6 +2152,7 @@ const EN: Record<I18nKey, string> = {
 
   'camera.title': 'Camera settings',
   'camera.modeTitle': 'Camera mode',
+  'camera.disableDof': 'Disable depth of field',
   'camera.applying': 'Applying…',
   'camera.ownedPrefix': 'Owned: ',
   'camera.ownedYes': 'Active',
@@ -2963,6 +2966,7 @@ const JA: Record<I18nKey, string> = {
 
   'camera.title': 'カメラ設定',
   'camera.modeTitle': 'カメラモード',
+  'camera.disableDof': '被写界深度を無効化',
   'camera.applying': '適用中…',
   'camera.ownedPrefix': 'カメラ制御：',
   'camera.ownedYes': '有効',

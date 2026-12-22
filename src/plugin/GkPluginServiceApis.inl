@@ -940,7 +940,6 @@ void MotionTick(void*, float)
 				core.effects.audioTime=core.effects.audioDuration=0;
 				core.effects.report.clear();
 				core.effects.paraffin=true;
-				core.effects.liveDof=true;
 				core.effects.windHeld=false;
 				panel.notice.clear();
 				LiveTimelineProps::selection={};

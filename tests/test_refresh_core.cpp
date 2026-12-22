@@ -126,9 +126,15 @@ static void TestEffects()
     Check(!c->ValidEffect("keyColor",-1) && !c->ValidEffect("keyColor",1.2), "invalid colors");
     Check(!c->ValidEffect("weight",1.01) && !c->ValidEffect("rimX",181), "bounded light");
     Check(!c->ValidEffect("unknown",1) && !c->ValidEffect("audioSeek",0), "invalid commands");
+    Check(!c->effects.photoDof && !c->effects.liveDof, "disable depth of field by default in both scenes");
+    c->SetPerformanceOption("dof",1);
+    Check(c->effects.photoDof && !c->effects.liveDof, "restore photo depth of field independently");
     c->SetPerformanceOption("dof",0);
-    Check(!c->effects.photoDof && c->effects.liveDof, "separate cameras");
     c->performancePanel.live=true;
+    c->SetPerformanceOption("dof",1);
+    Check(!c->effects.photoDof && c->effects.liveDof, "restore live depth of field independently");
+    c->SetPerformanceOption("dof",0);
+    Check(!c->effects.photoDof && !c->effects.liveDof, "disable live depth of field again");
     c->effects.sources=1; c->effects.audioDuration=3;
     Check(c->ValidEffect("audioSeek",2) && !c->ValidEffect("audioSeek",3), "seek duration");
     GakuMotion::live_wind::Lease w;

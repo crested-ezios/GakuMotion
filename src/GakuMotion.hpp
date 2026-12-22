@@ -97,7 +97,7 @@ namespace GakuMotion
             int armSlot{};
             std::string history, wrist;
             std::unordered_map<uint64_t,std::chrono::steady_clock::time_point> resetAfter;
-            bool photoDof{true}, liveDof{true}, paraffin{true}, suppressWind{true};
+            bool photoDof{false}, liveDof{false}, paraffin{true}, suppressWind{true};
 			bool muteBgm{true}, muteVoice{true}, autoProps{true};
 			bool dofReady{}, paraffinReady{}, windHeld{}, forceSupported{};
 			unsigned graphs{}, faults{}, sources{};

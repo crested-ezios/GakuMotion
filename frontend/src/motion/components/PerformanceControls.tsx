@@ -130,7 +130,7 @@ function TrackAssignments({ state, send, locked }: { state: PerformanceState; se
   )
 }
 
-export function PerformanceControls({ stageOnly = false, tracks, advanced, rail, transportOnly = false, fallback = null }: { stageOnly?: boolean; tracks?: HTMLElement | null; advanced?: HTMLElement | null; rail?: HTMLElement | null; transportOnly?: boolean; fallback?: React.ReactNode }) {
+export function PerformanceControls({ cameraOnly = false, stageOnly = false, tracks, advanced, rail, transportOnly = false, fallback = null }: { cameraOnly?: boolean; stageOnly?: boolean; tracks?: HTMLElement | null; advanced?: HTMLElement | null; rail?: HTMLElement | null; transportOnly?: boolean; fallback?: React.ReactNode }) {
   const lang = useMotionLanguage()
   const songKey = useMotionStore(s => s.loaded.motionKey)
   const epoch = useMotionStore(s => s.formation.actorEpoch)
@@ -148,13 +148,13 @@ export function PerformanceControls({ stageOnly = false, tracks, advanced, rail,
     try {
       const next = await bridge.request('performance.get', {})
       if (id === sequence.current) {
-        fast.current = next.viewing && !next.paused
+        fast.current = !cameraOnly && next.viewing && !next.paused
         setState(next)
       }
     } catch (err) {
       if (id === sequence.current) { setState(undefined); setError(String(err)) }
     }
-  }, [])
+  }, [cameraOnly])
   React.useEffect(() => {
     let cancelled = false
     let timer: ReturnType<typeof setTimeout>
@@ -186,6 +186,17 @@ export function PerformanceControls({ stageOnly = false, tracks, advanced, rail,
   if (!state) return transportOnly ? fallback : error ? <p role="alert" className={hint}>{error}</p> : null
   const busy = pending || state.busy
   const locked = busy || !state.writable
+  if (cameraOnly) return <>
+    {error && <p role="alert" className={hint}>{error}</p>}
+    {state.effects && <div className="flex items-center justify-between gap-3 border-t border-border/60 px-3.5 py-2.5">
+      <Label htmlFor="camera-disable-dof" className="cursor-pointer text-sm font-medium">
+        {t(lang, 'camera.disableDof')}
+      </Label>
+      <Checkbox id="camera-disable-dof" checked={!state.effects.dof}
+        disabled={locked || !state.effects.dofReady}
+        onCheckedChange={v => void send('effect', Number(v !== true), 'dof')} />
+    </div>}
+  </>
   if (stageOnly) return <>
     {error && <p role="alert" className={hint}>{error}</p>}
     {state.effects && <PerformanceSettings stageOnly state={state} effects={state.effects} locked={locked}

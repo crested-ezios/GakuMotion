@@ -20,6 +20,7 @@ import { cameraControlModeIndex, setCameraControlMode, upgradePerModeTransforms 
 import { motionStore, useMotionLanguage, useMotionStore } from '../store'
 import { Vector3Field } from '../components/NumberField'
 import { PropertyRow, PropertySection } from '../components/PropertyGroup'
+import { PerformanceControls } from '../components/PerformanceControls'
 import { PendingBadge } from '../components/Unsupported'
 
 const MODE_OPTIONS: Array<{
@@ -46,6 +47,7 @@ export function CameraPage() {
   const formationSlotCount = useMotionStore((state) => state.formation.slotCount)
   const actorCount = useMotionStore((state) => state.actors.actors.length)
   const supported = useMotionStore((state) => state.capabilities.includes('camera.set'))
+  const hasEffects = useMotionStore(s => s.capabilities.includes('performance.get') && s.capabilities.includes('performance.control'))
   const saveSupported = useMotionStore((state) => state.capabilities.includes('camera.save'))
   const slotCount = Math.max(formationSlotCount, actorCount)
 
@@ -140,6 +142,7 @@ export function CameraPage() {
           )}
         </div>
 
+        {hasEffects && <PerformanceControls cameraOnly />}
         <div className="flex items-center justify-between gap-3 border-t border-border/60 px-3.5 py-2.5">
           <Label htmlFor="camera-follow-placement-yaw" className="cursor-pointer text-sm font-medium">
             {t(lang, 'camera.followPlacementYaw')}
