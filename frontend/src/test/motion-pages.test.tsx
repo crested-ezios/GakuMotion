@@ -266,6 +266,19 @@ describe('MotionPage', () => {
     expect(liveReading(59.9999998, 60, 3600)).toEqual({ frame: 3599, us: 60000000, clock: '01:00.000000' })
   })
 
+  it('keeps the Live tab visible outside Live without allowing takeover', async () => {
+    const panel = await bridge.request('performance.get', {})
+    vi.spyOn(bridge, 'request').mockResolvedValue({ ...panel, live: false, viewing: false, active: false })
+    const user = userEvent.setup()
+    render(<MotionPage />)
+    await user.click(await screen.findByRole('button', { name: 'Live 接管' }))
+    expect(await screen.findByText('等待进入 Live 鉴赏')).toBeVisible()
+    expect(screen.getByRole('button', { name: '接管动作' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: '下一帧' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: '动作编辑' }))
+    expect(screen.getByRole('button', { name: 'Live 接管' })).toHaveAttribute('aria-pressed', 'false')
+  })
+
   it('pauses when stepping native Live, changes the time grid and validates microsecond jumps', async () => {
     const user = userEvent.setup()
     render(<MotionPage />)

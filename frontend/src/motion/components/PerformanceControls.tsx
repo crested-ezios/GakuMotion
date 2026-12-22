@@ -130,7 +130,7 @@ function TrackAssignments({ state, send, locked }: { state: PerformanceState; se
   )
 }
 
-export function PerformanceControls({ stageOnly = false, onLiveChange, tracks, advanced, rail, transportOnly = false, fallback = null }: { stageOnly?: boolean; onLiveChange?: (live: boolean) => void; tracks?: HTMLElement | null; advanced?: HTMLElement | null; rail?: HTMLElement | null; transportOnly?: boolean; fallback?: React.ReactNode }) {
+export function PerformanceControls({ stageOnly = false, tracks, advanced, rail, transportOnly = false, fallback = null }: { stageOnly?: boolean; tracks?: HTMLElement | null; advanced?: HTMLElement | null; rail?: HTMLElement | null; transportOnly?: boolean; fallback?: React.ReactNode }) {
   const lang = useMotionLanguage()
   const songKey = useMotionStore(s => s.loaded.motionKey)
   const epoch = useMotionStore(s => s.formation.actorEpoch)
@@ -183,9 +183,6 @@ export function PerformanceControls({ stageOnly = false, onLiveChange, tracks, a
       await poll()
     }
   }
-  React.useLayoutEffect(() => {
-    onLiveChange?.(state?.live === true)
-  }, [state?.live, onLiveChange])
   if (!state) return transportOnly ? fallback : error ? <p role="alert" className={hint}>{error}</p> : null
   const busy = pending || state.busy
   const locked = busy || !state.writable
@@ -194,7 +191,7 @@ export function PerformanceControls({ stageOnly = false, onLiveChange, tracks, a
     {state.effects && <PerformanceSettings stageOnly state={state} effects={state.effects} locked={locked}
       send={(key, value) => send('effect', value, key)} />}
   </>
-  const native = state.viewing && !state.active
+  const native = state.live && state.viewing && !state.active
   if (transportOnly && (!state.live || (!native && !state.active))) return fallback
   const groups = new Map<string, PerformanceState['props']>()
   for (const prop of state.props) {
@@ -202,9 +199,9 @@ export function PerformanceControls({ stageOnly = false, onLiveChange, tracks, a
     groups.get(prop.group)!.push(prop)
   }
   const liveBlock = <>
-      {state.live && <PropertySection moduleId={transportOnly ? undefined : "live"} title={t(lang, 'performance.live')} bodyClassName={body} divided={false}
+      <PropertySection moduleId={transportOnly ? undefined : "live"} title={t(lang, 'performance.live')} bodyClassName={body} divided={false}
         actions={<Button size="sm" variant={state.active ? 'outline' : 'default'}
-          disabled={busy || (!native && !state.active)}
+          disabled={busy || !state.live || (!native && !state.active)}
           onClick={() => void send('takeover', Number(!state.active))}>
           {t(lang, state.active ? 'performance.return' : 'performance.take')}
         </Button>}>
@@ -229,14 +226,14 @@ export function PerformanceControls({ stageOnly = false, onLiveChange, tracks, a
           </>
         )}
         {(state.active || native) && <p className={hint}>{t(lang, 'performance.session')}</p>}
-      </PropertySection>}
+      </PropertySection>
       {(error || state.notice) && <p role="status" className={hint}>{error || state.notice}</p>}
     </>
   return (
     <>
       {rail ? createPortal(liveBlock,rail) : liveBlock}
       {!transportOnly && <>
-      {onLiveChange && (error || state.notice) && <p role="status" className={hint}>{error || state.notice}</p>}
+      {rail && (error || state.notice) && <p role="status" className={hint}>{error || state.notice}</p>}
       {tracks && state.actors.map(actor => {
         const target = document.getElementById(`gm-visibility-${actor.key}`)
         if (!target) return null

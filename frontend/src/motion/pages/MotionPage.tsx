@@ -89,17 +89,15 @@ export function MotionPage() {
   const [advanced,setAdvanced] = React.useState<HTMLDivElement | null>(null)
   const [tracks,setTracks] = React.useState<HTMLDivElement | null>(null)
   const [rail,setRail] = React.useState<HTMLDivElement | null>(null)
-  const [inLive,setInLive] = React.useState(false)
   const [showLive,setShowLive] = React.useState(false)
-  const liveAvailable = hasTools && inLive
-  const showProgress = liveAvailable && showLive
-  React.useEffect(() => { if (!liveAvailable) setShowLive(false) }, [liveAvailable])
+  const showProgress = hasTools && showLive
+  React.useEffect(() => { if (!hasTools) setShowLive(false) }, [hasTools])
   const actorLabel = selectedSlot?.occupied ? (selectedSlot.slotIndex+1)+' 号位 · '+(selectedSlot.displayName || selectedSlot.shortName) : ''
   return (
     <div className="action-workspace" data-testid="motion-page" data-motion-panel={showProgress ? 'live' : 'edit'}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-title font-semibold">{showProgress ? 'Live 进度' : '动作编辑'}</h1>
-        {liveAvailable && <div role="group" aria-label="动作页面模式" className="flex gap-1 rounded-lg border bg-card p-1">
+        {hasTools && <div role="group" aria-label="动作页面模式" className="flex gap-1 rounded-lg border bg-card p-1">
           {['动作编辑','Live 接管'].map((label,i) => <button key={label} type="button"
             aria-pressed={showProgress === Boolean(i)} onClick={() => setShowLive(Boolean(i))}
             className="rounded-md px-3 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground aria-pressed:bg-primary/15 aria-pressed:text-primary">
@@ -281,7 +279,7 @@ export function MotionPage() {
           </>
         )}
 
-        {hasTools && <PerformanceControls onLiveChange={setInLive} tracks={tracks} advanced={advanced} rail={rail} />}
+        {hasTools && <PerformanceControls tracks={tracks} advanced={advanced} rail={rail} />}
         <PropertySection moduleId="advanced" title="高级动作设置" divided={false} bodyClassName="p-3">
           <div ref={setAdvanced} className="flex flex-col gap-3">
           {selectedSlot?.occupied && (
