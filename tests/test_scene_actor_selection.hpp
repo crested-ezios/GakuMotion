@@ -27,6 +27,37 @@ static void TestSceneActorSelection()
 		"missing callbacks, frame resets and cast changes require fresh observation");
 	callbacks.Observe(0, nullptr, -1);
 	Check(!callbacks.Current(3, 2, 102), "releasing Stage drops callback evidence");
+	{
+		std::vector<SceneActorEntry> cast(5);
+		for (int i = 0; i < 5; ++i)
+		{
+			cast[i].token = i + 1;
+			cast[i].actor = &cast[i];
+			cast[i].instanceId = -100 - i;
+		}
+		int probes = 0, scans = 0;
+		auto matches = [&](const SceneActorEntry& actor) {
+			++probes;
+			return actor.token != 1 && actor.instanceId == -99 - static_cast<int>(actor.token);
+		};
+		for (int frame = 0; frame < 8 * 120; ++frame)
+		{
+			callbacks.Observe(9, &cast.front(), frame);
+			if (frame % 30 == 0 && !callbacks.VerifySilent(9, cast, frame, matches)) ++scans;
+		}
+		Check(scans == 0 && probes == 128, "four silent Stage actors need only targeted checks over 32 deadlines");
+		cast.back().instanceId = 777;
+		Check(!callbacks.VerifySilent(9, cast, 960, matches), "a replaced silent actor requires a fresh census");
+		cast.back().instanceId = -104;
+		auto valid = [](const auto&) { return true; };
+		Check(!callbacks.VerifySilent(9, cast, 962, valid) && !callbacks.VerifySilent(10, cast, 960, valid) &&
+			!callbacks.VerifySilent(9, cast, 10, valid) && !callbacks.VerifySilent(9, cast, -1, valid),
+			"paused callbacks, new owner and frame resets preserve discovery");
+		callbacks.Observe(9, &cast.back(), 960);
+		probes = 0;
+		Check(callbacks.VerifySilent(9, cast, 960, matches) && probes == 3,
+			"a waking actor resumes ordinary callback validation");
+	}
 	Core core;
 	GakuMotionActorSnapshot snapshot{};
 	snapshot.actorToken = 0xffff;

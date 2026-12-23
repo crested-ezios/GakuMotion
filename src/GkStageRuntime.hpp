@@ -28,6 +28,7 @@ namespace StageLoader
 	inline const void *ownerBackground[2]{}, *loadMethod = nullptr, *unloadMethod = nullptr;
 	inline const void *findAll = nullptr, *goScene = nullptr, *sceneName = nullptr, *sceneLoaded = nullptr;
 	inline const void *instanceId = nullptr, *goTransform = nullptr, *componentGo = nullptr;
+	inline const void* findByInstanceId = nullptr;
 	inline const void *parent = nullptr, *childCount = nullptr, *child = nullptr, *objectName = nullptr;
 	inline const void *setActive = nullptr, *activeSelf = nullptr;
 	inline const void *setPosition = nullptr, *setRotation = nullptr;
@@ -481,6 +482,7 @@ namespace StageLoader
 		sceneName = find(scene, "GetNameInternal", true, {0x0e}, {{0x08}});
 		sceneLoaded = find(scene, "GetIsLoadedInternal", true, {0x02}, {{0x08}});
 		instanceId = find(object, "GetInstanceID", false, {0x08}, {});
+		findByInstanceId = find(object, "FindObjectFromInstanceID", true, {0x12, object}, {{0x08}});
 		goTransform = find(goClass, "get_transform", false, {0x12, transformClass}, {});
 		componentGo = find(componentClass, "get_gameObject", false, {0x12, goClass}, {});
 		parent = find(transformClass, "get_parent", false, {0x12, transformClass}, {});

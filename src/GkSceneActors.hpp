@@ -100,8 +100,7 @@ namespace GakuMotion
 			"|" + prop.rootName + "/" + prop.propName;
 	}
 
-	// A Stage performance runs on its own clock. Only trust a complete set of
-	// recent callbacks, never one surviving actor on behalf of the whole cast.
+	// One surviving callback cannot vouch for the rest of a Stage cast.
 	class StageCastCallbacks
 	{
 		struct Stamp { uint64_t token; int frame; };
@@ -122,6 +121,25 @@ namespace GakuMotion
 				std::all_of(stamps_.begin(), stamps_.end(), [frame](const Stamp& stamp) {
 					return frame >= stamp.frame && frame - stamp.frame <= 2;
 				});
+		}
+		// At the census deadline, validate each silent actor independently.
+		// Without a running actor, keep the normal discovery path.
+		template<class Verify>
+		bool VerifySilent(uint64_t epoch, const std::vector<SceneActorEntry>& cast, int frame, Verify verify) const
+		{
+			if (epoch != epoch_ || frame < 0) return false;
+			bool running = false;
+			for (const auto& actor : cast)
+			{
+				const auto stamp = std::find_if(stamps_.begin(), stamps_.end(),
+					[&](const Stamp& s) { return s.token == actor.token; });
+				if (stamp != stamps_.end() && stamp->frame > frame) return false;
+				if (stamp != stamps_.end() && frame - stamp->frame <= 2)
+					running = true;
+				else if (!actor.actor || !actor.instanceId || !verify(actor))
+					return false;
+			}
+			return running;
 		}
 	};
 

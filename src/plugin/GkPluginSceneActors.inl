@@ -107,6 +107,24 @@ static bool RefreshSceneActors(GakuMotion::Core& core, bool force = false, void*
 			return true;
 		if (now - lastScan < std::chrono::milliseconds(250))
 			return true;
+		// Stage may suspend non-performing actors. Resolve by ID before using
+		// any Unity object; cached addresses are only identity comparisons.
+		// New callbacks, forced scans and pending selections bypass this path.
+		if (stageOwned && g_sceneOwner.AllowedContext() == GakuMotion::injection::Context::Photography &&
+			StageLoader::findByInstanceId &&
+			stageCast.VerifySilent(registry.Epoch(), registry.Entries(), unityFrame, [](const auto& entry) {
+				int id = entry.instanceId;
+				void* args[]{&id};
+				void* actor = StageLoader::Invoke(StageLoader::findByInstanceId, nullptr, args);
+				if (actor != entry.actor || StageLoader::ReadInt(StageLoader::instanceId, actor) != id) return false;
+				void* go = StageLoader::Invoke(StageLoader::componentGo, actor);
+				return go && StageLoader::SceneOfFreshGo(go) == g_sceneOwner.sceneHandle;
+			}))
+		{
+			lastScan = now;
+			lastScanFrame = unityFrame;
+			return true;
+		}
 	}
 	lastScan = now;
 	lastScanFrame = unityFrame;
