@@ -100,6 +100,7 @@ namespace GakuMotion
 					actorController.facialWeights = custIt->second.facialWeights;
 					actorController.SetBoneOverrides(&custIt->second.effectiveOverrides);
 				}
+				SelectHandoffOrigin(actorController, actor);
 				actorPlayer->SampleAtPerformanceTime(player.currentTime, player.state, player.scrubbing,
 				                                     actor, animator, playableDirector);
 				CaptureActorRestBaseline(slot.actorToken, slot.actorInstanceId, actorController, actor);
@@ -243,6 +244,7 @@ namespace GakuMotion
 			player.controller.restBaseline.reset();
 		}
 		const auto priorFootPoseSerial = player.controller.footPoseWriteStamp.serial;
+		SelectHandoffOrigin(player.controller, actor);
 		player.Tick(deltaTime, actor, animator, playableDirector, advanceClock);
 		if (const auto* entry = sceneActorRegistry.Find(actor))
 		{

@@ -270,7 +270,9 @@
 				// A selection must never replace a manual binding or move it again.
 				if (HasMotionBinding(slot.actorToken)) return true;
 				if (!BindPanelTrack(slot.actorToken, {motion, 0, false})) return false;
-				if (!motion.empty() && !autoAssign) return true;
+				// Automatic track assignment must not overwrite an inherited position.
+				// The explicit alignOnly action remains available.
+				if (handoffOrigins.contains(slot.actorToken) || (!motion.empty() && !autoAssign)) return true;
 			}
 			const auto position = [&](int source) {
 				return std::find_if(song->positions.begin(), song->positions.end(),

@@ -196,6 +196,8 @@ namespace GakuMotion
 
 	inline void Core::RevokeInjection()
 	{
+		performanceClaim = {};
+		handoffOrigins.clear();
 		captureResumeReason = "gm_revoked";
 		++injectionSession;
 		captureSuspended = false;
@@ -215,6 +217,7 @@ namespace GakuMotion
 		captureResumeReason = "gm_stopped";
 		stageStoppedByTransport = true;
 		performanceClaim = {};
+		handoffOrigins.clear();
 		player.Stop();
 		for (auto& kv : formationTracks) if (kv.second) kv.second->Stop();
 		formationFrameWrittenActors.clear();

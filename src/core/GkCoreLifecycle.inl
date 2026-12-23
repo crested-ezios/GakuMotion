@@ -117,6 +117,8 @@ namespace GakuMotion
 
 	inline void Core::AbandonScene()
 	{
+		performanceClaim = {};
+		handoffOrigins.clear();
 		captureResumeReason = "scene_changed";
 		++injectionSession;
 		captureSuspended = false;

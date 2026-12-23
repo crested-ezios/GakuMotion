@@ -187,10 +187,61 @@ namespace GakuMotion
 		uint64_t stagePlacementAnchorRevision{0};
 		PerformanceHandoff::Claim performanceClaim;
 		uint32_t (*fnReleaseStage)(uint32_t){};
+		std::unordered_map<uint64_t, IdolController::HandoffOrigin> handoffOrigins;
+
+		// Stage releases the whole cast in one call and can immediately restore
+		// photography layout. Read all actors first, even on a LookAt-first tick.
+		void CaptureHandoffOrigins()
+		{
+			handoffOrigins.clear();
+			const auto& c = player.controller;
+			if (!c.fnGetWorldPosition || !c.fnGetComponentTransform || !c.fnGetBoneTransform) return;
+			for (const auto& e : sceneActorRegistry.Entries())
+			{
+				if (!e.actor || (c.fnCanDriveActor && !c.fnCanDriveActor(e.actor))) continue;
+				auto* pivot = c.fnGetComponentTransform(e.actor);
+				auto* hips = c.fnGetBoneTransform(e.actor, 0);
+				if (!pivot || !hips || pivot == hips) continue;
+				float p[3]{NAN,NAN,NAN}, h[3]{NAN,NAN,NAN};
+				c.fnGetWorldPosition(pivot, p);
+				c.fnGetWorldPosition(hips, h);
+				// The visible body can move independently of the photography pivot.
+				// Only the pivot gives deck height, including raised stages.
+				const Vector3 standing{h[0], p[1], h[2]};
+				if (!sole::Finite(standing)) continue;
+				handoffOrigins.emplace(e.token, IdolController::HandoffOrigin{e.actor, hips, pivot, standing});
+			}
+		}
+
+		void SelectHandoffOrigin(IdolController& c, void* actor)
+		{
+			c.handoffOrigin = {};
+			if (handoffOrigins.empty()) return;
+			const auto* entry = sceneActorRegistry.Find(actor);
+			if (!entry) return;
+			const auto it = handoffOrigins.find(entry->token);
+			if (it == handoffOrigins.end() || it->second.actor != actor) return;
+			auto& origin = it->second;
+			if (!origin.started)
+			{
+				origin.offsetAtStart = c.initialPositionOffset;
+				origin.started = true;
+				GM_DEBUG("[GakuMotion][PoseHandoff] actor=%d standing=(%.3f,%.3f,%.3f) offset=(%.3f,%.3f,%.3f)",
+					entry->instanceId, origin.standing.x, origin.standing.y, origin.standing.z,
+					origin.offsetAtStart.x, origin.offsetAtStart.y, origin.offsetAtStart.z);
+			}
+			c.handoffOrigin = origin;
+		}
+
 		bool AcquirePerformance() {
 			const auto wanted = player.state == PlaybackState::Stopped ? 0u :
 				PerformanceHandoff::Pose | (camera.settings.enabled ? PerformanceHandoff::Camera : 0u);
-			return performanceClaim.Acquire(wanted, fnReleaseStage);
+			const bool entering = (wanted & PerformanceHandoff::Pose) && !(performanceClaim.held & PerformanceHandoff::Pose);
+			if (entering && (stageManager.ExternalBackgroundOwned() || (performancePanel.live && performancePanel.active)))
+				CaptureHandoffOrigins();
+			const bool ready = performanceClaim.Acquire(wanted, fnReleaseStage);
+			if (!handoffOrigins.empty() && !(performanceClaim.held & PerformanceHandoff::Pose)) handoffOrigins.clear();
+			return ready;
 		}
 		bool (*fnQueryStagePlacementAnchor)(Vector3& outPos, Quaternion& outRot, uint64_t& outRevision){nullptr};
 

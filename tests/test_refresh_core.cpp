@@ -3227,6 +3227,12 @@ static void TestGroupSongLibrary()
             !c.trackChoices.at(token).placement.token,
             "auto-assigned standalone clip takes the song position before VMD fallback");
         Check(c.BindPanelTrack(token,{"",0,true}), "release auto assignment");
+        c.handoffOrigins[token].actor = &b;
+        Check(c.SetSlotOffset(1,{7,0,0},0) && c.ApplySecondaryTrack(1,"solo_song",false,true) &&
+            Near(c.formation.slots[1].offset.x,7) && !c.trackChoices.at(token).placement.token,
+            "automatic secondary binding keeps the inherited stage position");
+        Check(c.BindPanelTrack(token,{"",0,true}), "release inherited assignment");
+        c.handoffOrigins.clear();
         const auto savedPositions = positions;
         c.motions[grpIdx].positions.resize(1);
         Check(c.SetSlotOffset(1,{7,0,0},0) && c.ApplySecondaryTrack(1,"solo_song",false,true) &&

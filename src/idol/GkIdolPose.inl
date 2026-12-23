@@ -107,9 +107,11 @@ namespace GakuMotion
 			ownActorPos = Vector3(aPos[0], aPos[1], aPos[2]);
 			ownActorRot = Quaternion(aRot[0], aRot[1], aRot[2], aRot[3]);
 		}
-		const Vector3 curActorPos = referenceAnchorActive ? referenceAnchorPos : ownActorPos;
+		const bool inherited = HasHandoffOrigin(b);
+		const Vector3 curActorPos = inherited ? handoffOrigin.standing :
+			(referenceAnchorActive ? referenceAnchorPos : ownActorPos);
 		const Quaternion curActorRot = referenceAnchorActive ? referenceAnchorRot : ownActorRot;
-		const Vector3 worldOffset = referenceAnchorActive ? curActorRot.Rotate(initialPositionOffset) : initialPositionOffset;
+		const Vector3 worldOffset = PlacementOffset(b);
 
 		// Anchor supported v2+ clips to the actor pivot using one clip-wide
 		// FK floor offset. Bind-time hips height never enters that path.
@@ -137,6 +139,14 @@ namespace GakuMotion
 				(rootHeightCalibrationEnabled ? b.calibratedRootHeight : 0.0f),
 				(b.clipGroundAnchored ? 0.0f : b.restRootPos.z) + vmdRootPos.z
 			);
+			if (inherited)
+			{
+				// Offset only the trajectory origin. Keep jumps, FK floor correction
+				// and the existing rotation around the new per-actor pivot.
+				const auto start = clip.root_positions.empty() ? Vector3{} : clip.root_positions.front();
+				localTarget.x = vmdRootPos.x - start.x;
+				localTarget.z = vmdRootPos.z - start.z;
+			}
 			Vector3 worldTarget = curActorPos + curActorRot.Rotate(localTarget) + worldOffset;
 			if (fnSetWorldPosition)
 			{
@@ -144,7 +154,8 @@ namespace GakuMotion
 			}
 			else if (fnSetLocalPosition)
 			{
-				localTarget = localTarget + curActorRot.Inverse().Rotate(worldOffset);
+				localTarget = inherited ? ownActorRot.Inverse().Rotate(worldTarget - ownActorPos) :
+					localTarget + curActorRot.Inverse().Rotate(worldOffset);
 				fnSetLocalPosition(b.rootTransform, localTarget.x, localTarget.y, localTarget.z);
 			}
 		}

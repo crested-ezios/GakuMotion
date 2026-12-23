@@ -86,7 +86,8 @@ namespace PerformanceEffects {
         for (auto& [token, choice] : c.trackChoices) {
             auto& pending = choice.placement;
             if (!pending.token) continue;
-            if (!c.formation.active || c.player.state == GakuMotion::PlaybackState::Stopped ||
+            if (c.handoffOrigins.contains(token) ||
+                !c.formation.active || c.player.state == GakuMotion::PlaybackState::Stopped ||
                 token != pending.token || pending.epoch != c.formation.actorEpoch ||
                 pending.generation != c.loadedMotionGeneration || pending.session != c.injectionSession ||
                 !c.HasSlot(pending.slot) || c.formation.slots[pending.slot].actorToken != token ||

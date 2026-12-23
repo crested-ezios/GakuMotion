@@ -124,6 +124,7 @@ namespace StageInterop
 				StageLoader::orphanedStages.Pending()) return false;
 		}
 		const bool ready = core.stageManager.SyncExternalBackgroundOwnership(requested);
+		if (ready && wasExternal && !requested) core.handoffOrigins.clear();
 		if (wasExternal != core.stageManager.ExternalBackgroundOwned())
 			GakuMotion::host::Info("[GakuMotion][GakuStage] photography background %s",
 				requested ? (ready ? "handed to GakuStage" : "restoration unconfirmed") : "returned to GakuMotion");

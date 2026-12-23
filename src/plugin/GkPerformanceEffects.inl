@@ -136,6 +136,8 @@ namespace PerformanceEffects {
                     out.heading = 0;
                     out.world = c.referenceAnchorPos + out.rotation.Rotate(local + c.initialPositionOffset);
                 } else out.world = Vector3{pos[0],pos[1],pos[2]} + out.rotation.Rotate(local) + c.initialPositionOffset;
+				if (c.HasHandoffOrigin(b))
+					out.world = c.handoffOrigin.standing + out.rotation.Rotate({0.f,local.y,0.f}) + c.PlacementOffset(b);
 				return std::isfinite(out.world.x) && std::isfinite(out.world.y) && std::isfinite(out.world.z);
 		}
 

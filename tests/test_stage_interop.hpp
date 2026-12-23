@@ -630,6 +630,81 @@ namespace StageInteropHarness
 				std::fabs(s_hips.pos.z - (-3.1f)) < 1e-4f,
 				"clipGroundAnchored ignores contaminated restRootPos under Photography anchor");
 
+			// Stage restores both photography pivots synchronously on a single Pose claim.
+			{
+				auto session = std::make_unique<GakuMotion::Core>();
+				auto& c = *session;
+				static PoseNode other, otherHips;
+				other.pos = {7, 2, 4};
+				otherHips.pos = {8, 2.4f, 5};
+				s_actorRoot.pos = {-2, 1.2f, 3};
+				s_hips.pos = {-3, 2.7f, 4};
+				c.sceneActorRegistry.Publish({{&s_actorRoot, -11, "first"}, {&other, 22, "second"}});
+				c.player.controller.fnGetComponentTransform = [](void* a) { return a; };
+				c.player.controller.fnGetBoneTransform = [](void* a, int) -> void* {
+					return a == &s_actorRoot ? &s_hips : &otherHips;
+				};
+				c.player.controller.fnGetWorldPosition = ic.fnGetWorldPosition;
+				c.player.state = GakuMotion::PlaybackState::Preview;
+				c.fnReleaseStage = [](uint32_t mask) -> uint32_t {
+					if (mask & PerformanceHandoff::Pose)
+						s_actorRoot.pos = s_hips.pos = other.pos = otherHips.pos = {};
+					return mask;
+				};
+				c.stageManager.SyncExternalBackgroundOwnership(true);
+				Check(c.AcquirePerformance() && c.handoffOrigins.size() == 2, "capture whole Stage cast before releasing either actor");
+				ic.ClearReferenceAnchor();
+				c.SelectHandoffOrigin(ic, &s_actorRoot);
+				ic.ApplyMotion(anchorClip, 0, &s_actorRoot);
+				Check(std::fabs(s_hips.pos.x + 3) < 1e-4f && std::fabs(s_hips.pos.z - 4) < 1e-4f &&
+					std::fabs(s_hips.pos.y - 2.1f) < 1e-4f, "solo inherits rendered XZ and deck Y, not jump height or saved offset");
+				auto secondBinding = binding;
+				secondBinding.actor = secondBinding.actorTransform = &other;
+				secondBinding.rootTransform = &otherHips;
+				ic.bindings[&other] = secondBinding;
+				ic.SetReferenceAnchor({42,10,7}, GakuMotion::Quaternion::Identity());
+				c.SelectHandoffOrigin(ic, &other);
+				ic.ApplyMotion(anchorClip, 0, &other);
+				Check(std::fabs(otherHips.pos.x-8)<1e-4f && std::fabs(otherHips.pos.z-5)<1e-4f &&
+					std::fabs(otherHips.pos.y-2.9f)<1e-4f, "second actor retains independent position under a shared anchor");
+				auto moving = anchorClip;
+				moving.total_frames = 2;
+				moving.root_positions.push_back({1.1f, .4f, -.8f});
+				moving.bone_rotations.push_back(GakuMotion::Quaternion::Identity());
+				ic.SetInitialPositionOffset({.75f,0,0});
+				c.player.state = GakuMotion::PlaybackState::Playing;
+				c.camera.settings.enabled = true;
+				Check(c.AcquirePerformance(), "camera claim retains pose origins");
+				for (float time : {1.f, 0.f, 1.f, 1.f}) {
+					c.SelectHandoffOrigin(ic, &other);
+					ic.ApplyMotion(moving,time,&other);
+					Check(std::fabs(otherHips.pos.x-(8.25f+time))<1e-4f && std::fabs(otherHips.pos.z-(5-time))<1e-4f &&
+						std::fabs(otherHips.pos.y-(2.9f+.4f*time))<1e-4f, "motion, seek, replay and manual edits remain relative");
+				}
+				c.sceneActorRegistry.Publish({{&other, 88, "replacement"}});
+				c.SelectHandoffOrigin(ic,&other);
+				Check(!ic.HasHandoffOrigin(secondBinding), "same pointer with new instance cannot inherit a previous performer");
+				c.StopPerformance();
+				Check(c.handoffOrigins.empty(), "stop clears handoff positions");
+				c.stageManager.SyncExternalBackgroundOwnership(false);
+				c.player.state = GakuMotion::PlaybackState::Paused;
+				Check(c.AcquirePerformance() && c.handoffOrigins.empty(), "ordinary photography keeps authored placements");
+				c.StopPerformance();
+				c.performancePanel.live = c.performancePanel.active = true;
+				c.player.state = GakuMotion::PlaybackState::Paused;
+				c.fnReleaseStage = [](uint32_t) -> uint32_t { return 0; };
+				Check(!c.AcquirePerformance() && c.handoffOrigins.empty(), "denied pose claim discards speculative snapshots");
+				c.fnReleaseStage = [](uint32_t mask) { return mask; };
+				otherHips.pos.x = NAN;
+				Check(c.AcquirePerformance() && c.handoffOrigins.empty(), "invalid live coordinates cannot reach the pose");
+				c.StopPerformance();
+				otherHips.pos.x = 9;
+				c.player.state = GakuMotion::PlaybackState::Paused;
+				Check(c.AcquirePerformance() && c.handoffOrigins.size()==1, "native Live uses fresh coordinates on reacquisition");
+				c.AbandonScene();
+				Check(c.handoffOrigins.empty() && !c.performanceClaim.held, "scene exit drops origins and ownership");
+			}
+
 			// Verify BindActor zeroes contaminated horizontal restRootPos (> 0.35m) while preserving small (< 0.35m) offsets
 			{
 				static PoseNode s_bindActor, s_bindHips;

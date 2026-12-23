@@ -350,6 +350,27 @@ namespace GakuMotion
 		// Zero this extra placement before measuring the unmodified motion stream.
 		Vector3 initialPositionOffset{0.0f, 0.0f, 0.0f};
 
+		// Transient, per performer. Never serialize this into a song or rest pose.
+		struct HandoffOrigin
+		{
+			void* actor{};
+			void* hips{};
+			void* pivot{};
+			Vector3 standing{}, offsetAtStart{};
+			bool started{};
+		} handoffOrigin;
+
+		bool HasHandoffOrigin(const IdolBoneBinding& b) const
+		{
+			return handoffOrigin.started && handoffOrigin.actor == b.actor &&
+				handoffOrigin.hips == b.rootTransform && handoffOrigin.pivot == b.actorTransform;
+		}
+		Vector3 PlacementOffset(const IdolBoneBinding& b) const
+		{
+			const auto offset = HasHandoffOrigin(b) ? initialPositionOffset - handoffOrigin.offsetAtStart : initialPositionOffset;
+			return referenceAnchorActive ? referenceAnchorRot.Rotate(offset) : offset;
+		}
+
 		bool SetInitialPositionOffset(const Vector3& offset)
 		{
 			if (!std::isfinite(offset.x) || !std::isfinite(offset.y) || !std::isfinite(offset.z)) return false;
