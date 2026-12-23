@@ -1003,6 +1003,11 @@ void MotionTick(void*, float)
 				!panel.live && !panel.writable) panel.notice="场景已变化，请重新选择";
 			PerformanceEffects::Tick(core);
 			PhotographyMask::Update(core, RosterVisibility::masks);
+            if (!PhotographyMask::masks.empty() || !RosterVisibility::masks.empty() || !HiddenRest::leases.empty())
+                HiddenRest::Sync(core, [](uint64_t token) {
+                    return PhotographyMask::masks.contains(token) ||
+                        (RosterVisibility::masks.contains(token) && !RosterVisibility::attachedOnly.contains(token));
+                });
 			phase = "reconcile-physics";
 			g_releaseGraph=ActorGraphRuntime::Release;
 			GakuMotion::nativeGraphInput=ActorGraphRuntime::Published;

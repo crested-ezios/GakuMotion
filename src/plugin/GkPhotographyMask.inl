@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Renderer-only mask: no GameObject activation, transform, Animator or Light writes.
+#include "GkHiddenRest.inl"
 namespace PhotographyMask {
     using namespace ModelRendererMask;
 
@@ -84,7 +84,7 @@ namespace PhotographyMask {
 
     void Abandon()
     {
-        for (auto& [token, entries] : masks) Drop(entries);
+        for (auto& [token, entries] : masks) { HiddenRest::Wake(token,true); Drop(entries); }
         masks.clear();
     }
 
@@ -92,7 +92,7 @@ namespace PhotographyMask {
     {
         for (auto it = masks.begin(); it != masks.end();)
         {
-            if (!ApplyMeshMask(it->second, false)) { ++it; continue; }
+            if (!HiddenRest::Wake(it->first) || !ApplyMeshMask(it->second, false)) { ++it; continue; }
             Drop(it->second);
             it = masks.erase(it);
         }
@@ -139,7 +139,7 @@ namespace PhotographyMask {
                 ++it;
                 continue;
             }
-            if (!ApplyMeshMask(it->second, false)) { RestoreAll(); return; }
+            if (!HiddenRest::Wake(it->first) || !ApplyMeshMask(it->second, false)) { RestoreAll(); return; }
             Drop(it->second);
             it = masks.erase(it);
         }

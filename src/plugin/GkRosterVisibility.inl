@@ -10,7 +10,7 @@ namespace RosterVisibility
     {
         for (auto i=masks.begin(); i!=masks.end(); )
         {
-            if (!ModelRendererMask::Apply(i->second,false)) { ++i; continue; }
+            if (!HiddenRest::Wake(i->first) || !ModelRendererMask::Apply(i->second,false)) { ++i; continue; }
             ModelRendererMask::Release(i->second);
             if (auto previous=savedProps.extract(i->first); !previous.empty()) {
                 i->second=std::move(previous.mapped());
@@ -24,7 +24,7 @@ namespace RosterVisibility
     }
     inline void Abandon()
     {
-        for (auto& pair:masks) ModelRendererMask::Release(pair.second);
+        for (auto& pair:masks) { HiddenRest::Wake(pair.first,true); ModelRendererMask::Release(pair.second); }
         masks.clear();
         for (auto& pair:savedProps) ModelRendererMask::Release(pair.second);
         savedProps.clear();
@@ -88,7 +88,7 @@ namespace RosterVisibility
         if (panelCommand && bool(panel.value)==(old!=masks.end() && !layerActor)) return;
         if (old!=masks.end() && !layerActor)
         {
-            if (ModelRendererMask::Apply(old->second,false))
+            if (HiddenRest::Wake(entry.token) && ModelRendererMask::Apply(old->second,false))
             {
                 ModelRendererMask::Release(old->second);
                 if (auto previous=savedProps.extract(entry.token); !previous.empty()) {

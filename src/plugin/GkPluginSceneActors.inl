@@ -177,6 +177,18 @@ static bool RefreshSceneActors(GakuMotion::Core& core, bool force = false, void*
 		});
 	};
 	const auto oldEntries = core.sceneActorRegistry.Entries();
+	// Our sleeping actors are absent from the active-only census. Include only
+	// matching live instances so they cannot block arrivals or real departures.
+	if (!HiddenRest::leases.empty() &&
+		g_sceneOwner.AllowedContext() == GakuMotion::injection::Context::Photography)
+	{
+		std::vector<GakuMotion::SceneActorObservation> loaded;
+		if (!readSceneActors(loaded, true)) return unavailable();
+		for (const auto& entry : oldEntries)
+			if (HiddenRest::leases.contains(entry.token) && !observedActor(observations, entry) &&
+				observedActor(loaded, entry))
+				observations.push_back(entry);
+	}
 	const bool hadActors = !oldEntries.empty();
 	const auto oldEpoch = core.sceneActorRegistry.Epoch();
 	const bool previousActorMissing = hadActors && std::any_of(oldEntries.begin(), oldEntries.end(),
