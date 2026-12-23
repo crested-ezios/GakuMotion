@@ -531,7 +531,7 @@ const ZH_CN = {
   'camera.trackError': '镜头轨道错误：{error}',
   'camera.followTargetError': '跟随目标错误：{error}',
   'camera.noTrackVmdHint': '当前曲目没有运镜轨道，VMD 模式将保持固定机位。',
-  'camera.followPlacementYaw': '镜头随主角色朝向',
+  'camera.followPlacementYaw': '绑定人物朝向',
   'camera.transformTitle': '镜头位置与旋转偏移',
   'camera.resetTransform': '重置位置与旋转偏移',
   'camera.vmdScaleAroundActor': '按角色中心缩放轨迹',

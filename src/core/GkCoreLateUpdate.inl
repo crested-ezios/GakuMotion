@@ -32,6 +32,20 @@ namespace GakuMotion
 			return;
 		}
 		if (!AcquirePerformance()) return;
+
+		// A multi-actor scene can still use the single-player path until secondary tracks load.
+		const auto resolveCameraAnchor = [&](CameraStageAnchor& anchor, float& yaw, bool primaryAvailable) {
+			if (!formation.active || !ResolveEffectiveStageAnchor(anchor.origin, anchor.rotation)) return false;
+			anchor.valid = true;
+			yaw = 0.f;
+			if (camera.settings.followPlacementYaw && primaryAvailable)
+			{
+				const auto& primary = formation.slots.front();
+				anchor.origin = anchor.origin + anchor.rotation.Rotate(primary.offset);
+				yaw = primary.yawDegrees;
+			}
+			return true;
+		};
 		if (player.state != PlaybackState::Stopped && !PrepareInjection())
 		{
 			if (experimentalSoleIk.enabled) ClearSoleIk();
@@ -200,22 +214,9 @@ namespace GakuMotion
 						                        : (!allActiveActors.empty() ? allActiveActors.front() : actor));
 					CameraStageAnchor stageAnchor{};
 					float placementYawDegrees = player.controller.placementYawDegrees;
-					Vector3 effCamAnchorPos{};
-					Quaternion effCamAnchorRot = Quaternion::Identity();
-					if (ResolveEffectiveStageAnchor(effCamAnchorPos, effCamAnchorRot))
-					{
-						// Keep VMD camera rigidly bound to the formation stage origin,
-						// independent of individual slot offsets or placement yaw.
-						stageAnchor.valid = true;
-						stageAnchor.origin = effCamAnchorPos;
-						stageAnchor.rotation = effCamAnchorRot;
-						placementYawDegrees = 0.0f;
-					}
-					else if (const auto* anchorPlayer = PlayerForActor(anchorPtr))
-					{
-						placementYawDegrees = anchorPlayer->controller.placementYawDegrees;
-					}
 					const auto* cameraPlayer = PlayerForActor(anchorPtr);
+					if (!resolveCameraAnchor(stageAnchor, placementYawDegrees, anchorPtr && anchorPtr == slot0Actor) && cameraPlayer)
+						placementYawDegrees = cameraPlayer->controller.placementYawDegrees;
 					camera.TickMulti(
 						player.state == PlaybackState::Playing || player.state == PlaybackState::Paused ||
 						player.state == PlaybackState::Preview,
@@ -288,7 +289,9 @@ namespace GakuMotion
 			player.cameraSourceDuration = camera.track.frames.empty() ? 0.0f :
 				static_cast<float>(camera.track.frames.size()) / camera.track.fps;
 			CameraStageAnchor soloStageAnchor{};
-			if (stagePlacementAnchorActive)
+			float cameraYaw = player.controller.placementYawDegrees;
+			const bool hasPrimary = !formation.slots.empty() && formation.slots.front().occupied;
+			if (!resolveCameraAnchor(soloStageAnchor, cameraYaw, hasPrimary) && stagePlacementAnchorActive)
 			{
 				soloStageAnchor.valid = true;
 				soloStageAnchor.origin = stagePlacementAnchorPos +
@@ -297,7 +300,7 @@ namespace GakuMotion
 			}
 			camera.Tick(player.state == PlaybackState::Playing || player.state == PlaybackState::Paused || player.state == PlaybackState::Preview,
 			            player.CameraSourceTime(), cameraDeltaTime >= 0.0f ? cameraDeltaTime : deltaTime,
-			            actor, physicalFrame, player.controller.placementYawDegrees,
+			            actor, physicalFrame, cameraYaw,
 			            soloStageAnchor.valid ? &soloStageAnchor : nullptr, player.controller.handoffOrigin.cameraTranslation);
 		}
 

@@ -737,6 +737,9 @@
 				player.controller.DiscardBindings();
 			}
 
+			// A newly loaded track must consider the entire cast, including late arrivals.
+			if (formation.newestFirst && !formation.manualOrder) SortAutomaticSlots();
+
 			// Determine actor ordering: preserve existing slot occupants when they still
 			// exist in eligible and fit within [0, slotCount), otherwise compact and fill.
 			std::vector<SceneActorEntry> orderedActors(static_cast<size_t>(formation.slotCount));
@@ -745,6 +748,7 @@
 
 			for (const auto& prevSlot : formation.slots)
 			{
+				if (formation.newestFirst && !formation.manualOrder) break;
 				if (!prevSlot.occupied || prevSlot.actorToken == 0) continue;
 				for (const auto& item : eligible)
 				{
@@ -888,8 +892,14 @@
 			++formation.revision;
 		}
 
-		static void SwapActorIdentity(StageSlotState& a, StageSlotState& b)
+		void SwapActorIdentity(StageSlotState& a, StageSlotState& b)
 		{
+			// Manual assignments stay at their stage positions when actors swap.
+			CheckTrackSession();
+			auto left = trackChoices.extract(a.actorToken);
+			auto right = trackChoices.extract(b.actorToken);
+			if (left && b.occupied) { left.key() = b.actorToken; trackChoices.insert(std::move(left)); }
+			if (right && a.occupied) { right.key() = a.actorToken; trackChoices.insert(std::move(right)); }
 			// Swap ONLY actor entity state; offset, yawDegrees, sourceSlotIndex,
 			// isOverflow, placementDirty stay bound to the slot position.
 			std::swap(a.occupied, b.occupied);
@@ -901,6 +911,15 @@
 			std::swap(a.facialWeights, b.facialWeights);
 			std::swap(a.hasActorBoneOverrides, b.hasActorBoneOverrides);
 			std::swap(a.physicsBackend, b.physicsBackend);
+		}
+
+		void SortAutomaticSlots()
+		{
+			auto& slots = formation.slots;
+			for (size_t i = 1; i < slots.size(); ++i)
+				for (size_t j = i; j && slots[j].occupied &&
+					(!slots[j-1].occupied || slots[j].actorToken > slots[j-1].actorToken); --j)
+					SwapActorIdentity(slots[j-1], slots[j]);
 		}
 
 		// Called from PublishSceneActors when scene actors arrive, depart, or reuse addresses.
@@ -1154,14 +1173,10 @@
 
 			// Actors may arrive one at a time. Tokens survive Unity census reshuffles.
 			if (eligible.empty()) formation.manualOrder = false;
-			if (formation.newestFirst && !formation.manualOrder && !hasLoadedMotion &&
-				player.state == PlaybackState::Stopped && formationTracks.empty())
+			if (formation.newestFirst && !formation.manualOrder && player.state == PlaybackState::Stopped)
 			{
-				auto& slots = formation.slots;
-				for (size_t i = 1; i < slots.size(); ++i)
-					for (size_t j = i; j && slots[j].occupied &&
-						(!slots[j-1].occupied || slots[j].actorToken > slots[j-1].actorToken); --j)
-						SwapActorIdentity(slots[j-1], slots[j]);
+				SortAutomaticSlots();
+				const auto& slots = formation.slots;
 				if (!slots.empty() && slots.front().occupied &&
 					sceneActorRegistry.Resolve(slots.front().actorToken, formation.actorEpoch) != formationAnchorActor)
 					formationAnchorCaptured = false;
@@ -1211,7 +1226,8 @@
 			if (formation.active)
 			{
 				UpdateFormationDuration();
-				if (!player.controller.targetActor || !sceneActorRegistry.Find(player.controller.targetActor))
+				if ((formation.newestFirst && !formation.manualOrder && player.state == PlaybackState::Stopped) ||
+					!player.controller.targetActor || !sceneActorRegistry.Find(player.controller.targetActor))
 				{
 					if (void* primary = formationAnchorActor ? formationAnchorActor : (!eligible.empty() ? eligible.front().actor : nullptr))
 					{
@@ -1300,13 +1316,6 @@
 
 			auto& a = formation.slots[static_cast<size_t>(fromSlot)];
 			auto& b = formation.slots[static_cast<size_t>(toSlot)];
-
-			// Manual assignments stay at their stage positions when actors swap.
-			CheckTrackSession();
-			auto left = trackChoices.extract(a.actorToken);
-			auto right = trackChoices.extract(b.actorToken);
-			if (left && b.occupied) { left.key() = b.actorToken; trackChoices.insert(std::move(left)); }
-			if (right && a.occupied) { right.key() = a.actorToken; trackChoices.insert(std::move(right)); }
 
 			formation.manualOrder = true;
 			SwapActorIdentity(a, b);

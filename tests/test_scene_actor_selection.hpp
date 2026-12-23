@@ -52,6 +52,24 @@ static void TestSceneActorSelection()
 		game->PublishGameSceneActors({{c,103,"c"},{b,102,"b"},{a,101,"a"}});
 		Check(slots.front().actorInstanceId==101, "refresh preserves manual swap");
 	}
+	{
+		auto game = std::make_unique<Core>();
+		void* c = reinterpret_cast<void*>(0x7300);
+		void* d = reinterpret_cast<void*>(0x7400);
+		game->PublishGameSceneActors({{a,101,"a"},{b,102,"b"},{c,103,"c"}});
+		game->player.currentMotionDir = "loaded";
+		game->PublishGameSceneActors({{a,101,"a"},{b,102,"b"},{c,103,"c"},{d,104,"d"}});
+		const auto& slots = game->formation.slots;
+		Check(slots.size()==4 && slots[0].actorInstanceId==104 && slots[1].actorInstanceId==103 &&
+			slots[2].actorInstanceId==102 && slots[3].actorInstanceId==101 &&
+			game->player.controller.targetActor==d, "fourth actor leads even with a motion loaded");
+		MotionEntry group{};
+		group.isGroup = true;
+		group.positionCount = 3;
+		game->RebuildFormationForTrack(&group);
+		Check(slots.front().actorInstanceId==104 && slots[2].actorInstanceId==102 &&
+			slots.back().actorInstanceId==101 && slots.back().isOverflow, "three tracks use 4,3,2 with 1 in overflow");
+	}
 	auto context = core.BuildGuiContext();
 	Check(context.sceneActors.size() == 2 && core.player.controller.targetActor == a,
 		"fresh actual actors are deduplicated and the first actor is selected automatically");

@@ -143,16 +143,17 @@ export function CameraPage() {
         </div>
 
         {hasEffects && <PerformanceControls cameraOnly />}
-        <div className="flex items-center justify-between gap-3 border-t border-border/60 px-3.5 py-2.5">
-          <Label htmlFor="camera-follow-placement-yaw" className="cursor-pointer text-sm font-medium">
+        <div className="flex items-center gap-3 border-t border-border/60 px-3.5 py-2.5">
+          <Button
+            size="sm"
+            variant={draft.followPlacementYaw ? 'default' : 'outline'}
+            aria-pressed={draft.followPlacementYaw}
+            disabled={disabled}
+            onClick={() => patch({ followPlacementYaw: !draft.followPlacementYaw })}
+          >
+            <RiCompass3Fill aria-hidden="true" className="size-4" />
             {t(lang, 'camera.followPlacementYaw')}
-          </Label>
-          <Checkbox
-            id="camera-follow-placement-yaw"
-            checked={draft.followPlacementYaw}
-            disabled={disabled || !draft.enabled}
-            onCheckedChange={(checked) => patch({ followPlacementYaw: checked === true })}
-          />
+          </Button>
         </div>
         <div className="divide-y divide-border/60 border-t border-border/60">
         {userMode === 0 && (
