@@ -701,7 +701,8 @@
 		void RebuildFormationForTrack(const MotionEntry* motion)
 		{
 			SyncSelectedFacialWeightsFromPlayer();
-			const auto drivable = CollectDrivableSceneActors();
+			auto drivable = CollectDrivableSceneActors();
+			if (formation.newestFirst) std::reverse(drivable.begin(), drivable.end());
 			std::unordered_map<uint64_t, SceneActorEntry> drivableByToken;
 			for (const auto& item : drivable) drivableByToken[item.token] = item;
 			const auto rawEnsembleEligible = CollectEnsembleEligibleActors(drivable);
@@ -887,6 +888,21 @@
 			++formation.revision;
 		}
 
+		static void SwapActorIdentity(StageSlotState& a, StageSlotState& b)
+		{
+			// Swap ONLY actor entity state; offset, yawDegrees, sourceSlotIndex,
+			// isOverflow, placementDirty stay bound to the slot position.
+			std::swap(a.occupied, b.occupied);
+			std::swap(a.actorToken, b.actorToken);
+			std::swap(a.actorInstanceId, b.actorInstanceId);
+			std::swap(a.character, b.character);
+			std::swap(a.displayName, b.displayName);
+			std::swap(a.shortName, b.shortName);
+			std::swap(a.facialWeights, b.facialWeights);
+			std::swap(a.hasActorBoneOverrides, b.hasActorBoneOverrides);
+			std::swap(a.physicsBackend, b.physicsBackend);
+		}
+
 		// Called from PublishSceneActors when scene actors arrive, depart, or reuse addresses.
 		void SyncFormationWithRoster()
 		{
@@ -937,7 +953,8 @@
 			SyncSelectedFacialWeightsFromPlayer();
 			const MotionEntry* motion = CurrentMotion();
 			const bool hasLoadedMotion = !player.currentMotionDir.empty() || motion != nullptr;
-			const auto drivable = CollectDrivableSceneActors();
+			auto drivable = CollectDrivableSceneActors();
+			if (formation.newestFirst) std::reverse(drivable.begin(), drivable.end());
 			std::unordered_map<uint64_t, SceneActorEntry> drivableByToken;
 			for (const auto& item : drivable)
 			{
@@ -1135,6 +1152,20 @@
 				}
 			}
 
+			// Actors may arrive one at a time. Tokens survive Unity census reshuffles.
+			if (eligible.empty()) formation.manualOrder = false;
+			if (formation.newestFirst && !formation.manualOrder && !hasLoadedMotion &&
+				player.state == PlaybackState::Stopped && formationTracks.empty())
+			{
+				auto& slots = formation.slots;
+				for (size_t i = 1; i < slots.size(); ++i)
+					for (size_t j = i; j && slots[j].occupied &&
+						(!slots[j-1].occupied || slots[j].actorToken > slots[j-1].actorToken); --j)
+						SwapActorIdentity(slots[j-1], slots[j]);
+				if (!slots.empty() && slots.front().occupied &&
+					sceneActorRegistry.Resolve(slots.front().actorToken, formation.actorEpoch) != formationAnchorActor)
+					formationAnchorCaptured = false;
+			}
 			if (!formationAnchorCaptured || !formationAnchorActor || !sceneActorRegistry.Find(formationAnchorActor))
 			{
 				CaptureFormationAnchorFromScene(eligible);
@@ -1277,17 +1308,8 @@
 			if (left && b.occupied) { left.key() = b.actorToken; trackChoices.insert(std::move(left)); }
 			if (right && a.occupied) { right.key() = a.actorToken; trackChoices.insert(std::move(right)); }
 
-			// Swap ONLY actor entity state; offset, yawDegrees, sourceSlotIndex,
-			// isOverflow, placementDirty stay bound to the slot position.
-			std::swap(a.occupied, b.occupied);
-			std::swap(a.actorToken, b.actorToken);
-			std::swap(a.actorInstanceId, b.actorInstanceId);
-			std::swap(a.character, b.character);
-			std::swap(a.displayName, b.displayName);
-			std::swap(a.shortName, b.shortName);
-			std::swap(a.facialWeights, b.facialWeights);
-			std::swap(a.hasActorBoneOverrides, b.hasActorBoneOverrides);
-			std::swap(a.physicsBackend, b.physicsBackend);
+			formation.manualOrder = true;
+			SwapActorIdentity(a, b);
 
 			const MotionEntry* motion = CurrentMotion();
 			if (formation.active)

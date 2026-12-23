@@ -113,7 +113,7 @@ static bool RefreshSceneActors(GakuMotion::Core& core, bool force = false, void*
 	auto unavailable = [&]
 	{
 		// A failed fresh check must not admit a command through yesterday's token.
-		if (core.PublishSceneActors({}))
+		if (core.PublishGameSceneActors({}))
 		{
 			ClearSecondaryPhysics(true);
 			HelperClearActorAnimatorCache();
@@ -227,7 +227,7 @@ static bool RefreshSceneActors(GakuMotion::Core& core, bool force = false, void*
 		}
 	}
 
-	if (core.PublishSceneActors(observations))
+	if (core.PublishGameSceneActors(observations))
 	{
 		ClearSecondaryPhysics(true);
 		HelperClearActorAnimatorCache();

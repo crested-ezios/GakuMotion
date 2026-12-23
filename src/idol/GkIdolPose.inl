@@ -144,6 +144,12 @@ namespace GakuMotion
 				// Offset only the trajectory origin. Keep jumps, FK floor correction
 				// and the existing rotation around the new per-actor pivot.
 				const auto start = clip.root_positions.empty() ? Vector3{} : clip.root_positions.front();
+				// Translate the authored camera by the same world delta as the opening pose.
+				const auto pivot = referenceAnchorActive ? referenceAnchorPos : ownActorPos;
+				const auto offset = referenceAnchorActive ? curActorRot.Rotate(handoffOrigin.offsetAtStart) : handoffOrigin.offsetAtStart;
+				const Vector3 opening{localTarget.x - vmdRootPos.x + start.x, 0, localTarget.z - vmdRootPos.z + start.z};
+				const auto yaw = Quaternion::FromEulerDegreesXYZ(0, placementYawDegrees, 0);
+				handoffOrigin.cameraTranslation = curActorPos - pivot - offset - yaw.Rotate(curActorRot.Rotate(opening));
 				localTarget.x = vmdRootPos.x - start.x;
 				localTarget.z = vmdRootPos.z - start.z;
 			}

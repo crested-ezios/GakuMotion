@@ -358,6 +358,7 @@ namespace GakuMotion
 			void* pivot{};
 			Vector3 standing{}, offsetAtStart{};
 			bool started{};
+			Vector3 cameraTranslation{};
 		} handoffOrigin;
 
 		bool HasHandoffOrigin(const IdolBoneBinding& b) const

@@ -556,6 +556,13 @@ static void TestCameraController(const std::string& repoRoot)
 		      std::fabs(actual.position.z - (placementAnchor.z + 4.0f)) < 1e-4f &&
 		      std::fabs(Quaternion::Dot(actual.rotation, stageAnchor.rotation)) > .9999f,
 		      "VMD follows a finalized formation orientation without reacquiring the camera");
+		for (int repeat = 0; repeat < 2; ++repeat)
+		{
+			anchored.TickMulti(true, 0, .016f, ensemble, actor, 0, 0, &stageAnchor, {2, 1, -3});
+			Check(std::fabs(actual.position.z - placementAnchor.z - 1) < 1e-4f &&
+			      std::fabs(actual.position.x - placementAnchor.x - 2) < 1e-4f,
+			      "handoff translates the camera once in world space");
+		}
 		anchored.Release();
 	}
 

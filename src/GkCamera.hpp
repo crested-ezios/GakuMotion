@@ -654,7 +654,7 @@ namespace GakuMotion
 		}
 
 		void Tick(bool active, float time, float dt, void* targetActor, uint64_t physicalFrame = 0,
-		          float placementYawDegrees = 0.0f, const CameraStageAnchor* stageAnchor = nullptr)
+		          float placementYawDegrees = 0.0f, const CameraStageAnchor* stageAnchor = nullptr, Vector3 handoffTranslation = {})
 		{
 			if (!targetActor)
 			{
@@ -662,12 +662,12 @@ namespace GakuMotion
 				return;
 			}
 			std::vector<void*> single{targetActor};
-			TickMulti(active, time, dt, single, targetActor, physicalFrame, placementYawDegrees, stageAnchor);
+			TickMulti(active, time, dt, single, targetActor, physicalFrame, placementYawDegrees, stageAnchor, handoffTranslation);
 		}
 
 		void TickMulti(bool active, float time, float dt, const std::vector<void*>& targetActors,
 		               void* anchorActor, uint64_t physicalFrame = 0, float placementYawDegrees = 0.0f,
-		               const CameraStageAnchor* stageAnchor = nullptr)
+		               const CameraStageAnchor* stageAnchor = nullptr, Vector3 handoffTranslation = {})
 		{
 			if (handoffSuspended) return;
 			if (!active || !settings.enabled || !settings.IsValid() || targetActors.empty())
@@ -753,6 +753,9 @@ namespace GakuMotion
 					actorRotation = anchorRot;
 				}
 			}
+			// Hips and bone targets already include the handoff. Only rebase authored tracks.
+			if (settings.mode == CameraMode::Track && !track.frames.empty())
+				actorOrigin = actorOrigin + handoffTranslation;
 			Vector3 followTarget = hips;
 			if (settings.mode == CameraMode::Follow && settings.followTarget != CameraFollowTarget::Hips)
 			{

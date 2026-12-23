@@ -38,6 +38,20 @@ static void TestSceneActorSelection()
 	void* a = reinterpret_cast<void*>(0x7100);
 	void* b = reinterpret_cast<void*>(0x7200);
 	core.PublishSceneActors({{a, 101, "hski"}, {b, 102, "ttmr"}, {a, 101, "hski"}});
+	{
+		auto game = std::make_unique<Core>();
+		void* c = reinterpret_cast<void*>(0x7300);
+		game->PublishGameSceneActors({{a,101,"a"}});
+		game->PublishGameSceneActors({{a,101,"a"},{b,102,"b"},{c,103,"c"}});
+		auto& slots = game->formation.slots;
+		Check(slots.size()==3 && slots[0].actorInstanceId==103 && slots[1].actorInstanceId==102 &&
+			slots[2].actorInstanceId==101 && game->sceneActorRegistry.Entries().front().actor==a,
+			"game formation assigns newest actors first without changing registry order");
+		game->RebuildFormationForTrack(nullptr);
+		Check(slots.front().actorInstanceId==103 && game->SwapSlots(0,2), "reverse lineup survives track rebuild");
+		game->PublishGameSceneActors({{c,103,"c"},{b,102,"b"},{a,101,"a"}});
+		Check(slots.front().actorInstanceId==101, "refresh preserves manual swap");
+	}
 	auto context = core.BuildGuiContext();
 	Check(context.sceneActors.size() == 2 && core.player.controller.targetActor == a,
 		"fresh actual actors are deduplicated and the first actor is selected automatically");

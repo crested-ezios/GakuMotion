@@ -667,6 +667,9 @@ namespace StageInteropHarness
 				ic.ApplyMotion(anchorClip, 0, &other);
 				Check(std::fabs(otherHips.pos.x-8)<1e-4f && std::fabs(otherHips.pos.z-5)<1e-4f &&
 					std::fabs(otherHips.pos.y-2.9f)<1e-4f, "second actor retains independent position under a shared anchor");
+				Check(std::fabs(ic.handoffOrigin.cameraTranslation.x + 34.6f) < 1e-4f &&
+					std::fabs(ic.handoffOrigin.cameraTranslation.z + 2.2f) < 1e-4f,
+					"camera delta includes formation offset and authored starting point");
 				auto moving = anchorClip;
 				moving.total_frames = 2;
 				moving.root_positions.push_back({1.1f, .4f, -.8f});

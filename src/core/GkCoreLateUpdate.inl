@@ -215,13 +215,16 @@ namespace GakuMotion
 					{
 						placementYawDegrees = anchorPlayer->controller.placementYawDegrees;
 					}
+					const auto* cameraPlayer = PlayerForActor(anchorPtr);
 					camera.TickMulti(
 						player.state == PlaybackState::Playing || player.state == PlaybackState::Paused ||
 						player.state == PlaybackState::Preview,
 						player.CameraSourceTime(),
 						cameraDeltaTime >= 0.0f ? cameraDeltaTime : deltaTime,
 						camTargets, anchorPtr, physicalFrame, placementYawDegrees,
-						stageAnchor.valid ? &stageAnchor : nullptr);
+						stageAnchor.valid ? &stageAnchor : nullptr,
+						cameraPlayer && cameraPlayer->controller.handoffOrigin.actor == anchorPtr
+							? cameraPlayer->controller.handoffOrigin.cameraTranslation : Vector3{});
 				}
 			}
 			return;
@@ -295,7 +298,7 @@ namespace GakuMotion
 			camera.Tick(player.state == PlaybackState::Playing || player.state == PlaybackState::Paused || player.state == PlaybackState::Preview,
 			            player.CameraSourceTime(), cameraDeltaTime >= 0.0f ? cameraDeltaTime : deltaTime,
 			            actor, physicalFrame, player.controller.placementYawDegrees,
-			            soloStageAnchor.valid ? &soloStageAnchor : nullptr);
+			            soloStageAnchor.valid ? &soloStageAnchor : nullptr, player.controller.handoffOrigin.cameraTranslation);
 		}
 
 		// 4. 角色状态快照（供面板/日志）

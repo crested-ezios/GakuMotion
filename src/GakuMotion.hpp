@@ -723,6 +723,11 @@ namespace GakuMotion
 		// Called only from a fresh, pinned Unity-thread actor search in the owner scene.
 		// Missing actors are abandoned without touching possibly destroyed objects.
 		bool PublishSceneActors(const std::vector<SceneActorObservation>& observations);
+		bool PublishGameSceneActors(const std::vector<SceneActorObservation>& observations)
+		{
+			formation.newestFirst = true;
+			return PublishSceneActors(observations);
+		}
 		// Kept for offline/legacy callers; production publishes fresh typed snapshots.
 		void NoteActor(void* a);
 		unsigned KnownActorCount() const { return static_cast<unsigned>(sceneActorRegistry.Entries().size()); }

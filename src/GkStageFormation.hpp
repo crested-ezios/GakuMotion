@@ -100,6 +100,8 @@ namespace GakuMotion
 
 	struct StageFormation
 	{
+		bool newestFirst{false};
+		bool manualOrder{false};
 		bool active{false};
 		bool available{false};
 		bool verified{false};
