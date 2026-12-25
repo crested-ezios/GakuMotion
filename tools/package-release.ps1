@@ -254,8 +254,8 @@ foreach ($relative in $legalPayload.Keys) {
 }
 
 if ($BuildNative) {
-    $nativeArgs = @('-Target', 'Runtime')
-    if ($LegacyImGui) { $nativeArgs += '-LegacyImGui' }
+    $nativeArgs = @{ Target = 'Runtime' }
+    if ($LegacyImGui) { $nativeArgs['LegacyImGui'] = $true }
     & $buildScript @nativeArgs
     if ($LASTEXITCODE -ne 0) {
         throw "Native build failed with exit code $LASTEXITCODE"
