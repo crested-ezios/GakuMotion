@@ -445,10 +445,49 @@ int main()
         for (float zoom : {0.8f,1.5f,3.f}) {
             Projection lens{};
             lens[0]=zoom; lens[5]=2.35f*zoom; lens[9]=.2f;
-            Check(ExpandLiveCameraProjection(lens,2.35f,2.35f,16.f/9,0),"native lens expands");
+            Check(ExpandLiveCameraProjection(lens,2.35f,2.35f,16.f/9),"native lens expands");
             Check(std::abs(lens[0]-zoom)<.001f && std::abs(lens[5]-zoom*16/9)<.001f &&
                 lens[9]<.16f,"preserve width and expand vertical lens shift");
-            Check(!ExpandLiveCameraProjection(lens,1.f,2.35f,16.f/9,0),"ignore unrelated camera");
+            Check(!ExpandLiveCameraProjection(lens,1.f,2.35f,16.f/9),"ignore unrelated camera");
+        }
+        {
+            constexpr float output=16.f/9.f;
+            const LensSample prior{31.2853f,{56.4015f,24.f}};
+            const float native=prior.Aspect();
+            Projection before{};
+            before[0]=1.10938f; before[5]=2.60711f;
+            Check(prior.MatchesNative(before,2.35f),"recognize the wide physical lens before switching");
+            Check(!LensSample{75.f,prior.sensor}.MatchesNative(before,2.35f),"reject stale lens calibration");
+            // Replay the same camera while its sensor narrows and Unity temporarily
+            // reports 40 degrees. Include both sides of that FOV and a long lens.
+            for (float focal : {31.2853f,36.501f,75.f,180.f,31.2853f}) {
+                const float expected=2.f*focal/prior.sensor[0];
+                for (float vertical : {focal/12.f,2.74748f}) {
+                    Projection lens{};
+                    lens[0]=vertical/output; lens[5]=vertical;
+                    lens[8]=.07f; lens[9]=.2f; lens[12]=-.09f; lens[13]=.1f; lens[11]=-1.f;
+                    const LensSample switched{focal,{42.6667f,24.f}};
+                    Check(ExpandLiveCameraProjection(lens,output,native,output,switched),"switched sensor expands per frame");
+                    Check(std::abs(lens[0]-expected)<.0001f && std::abs(lens[5]-expected*output)<.0001f,
+                        "preserve both horizontal edges while focal length changes");
+                    Check(lens[8]==.07f && lens[12]==-.09f && lens[11]==-1.f &&
+                        std::abs(lens[9]/output-.2f/native)<.00001f && std::abs(lens[13]/output-.1f/native)<.00001f,
+                        "keep off-center subject at the same pixel position");
+                }
+            }
+            Projection explicitWide=before;
+            Check(ExpandLiveCameraProjection(explicitWide,output,native,output,{75.f,prior.sensor}) &&
+                explicitWide[0]==before[0],"retain an explicit native matrix on a 16:9 camera");
+            for (auto lens : {LensSample{}, LensSample{75.f,{36.f,24.f}}, LensSample{75.f,{42.f,0.f}}}) {
+                Projection fallback{};
+                fallback[0]=3.f/output; fallback[5]=3.f;
+                Check(ExpandLiveCameraProjection(fallback,output,native,output,lens) &&
+                    std::abs(fallback[0]-3.f/native)<.0001f,"fallback uses current projection only");
+            }
+            Projection portrait{};
+            portrait[0]=16.f; portrait[5]=9.f;
+            Check(!ExpandLiveCameraProjection(portrait,output,native,output,prior) && portrait[0]==16.f,
+                "do not modify portrait or other unsupported projections");
         }
         aspect.camera=7;
         Check(aspect.Allows(true,false,false,false),"in-Live preview can restore");

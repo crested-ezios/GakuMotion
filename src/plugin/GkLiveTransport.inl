@@ -97,14 +97,24 @@ namespace LiveTransport
     }
 
     using GakuMotion::live_aspect::Projection;
+    using GakuMotion::live_aspect::LensSample;
+    inline constexpr float nativeAspect = 2.35f, previewAspect = 16.f/9.f;
     inline uintptr_t renderOwner{};
     inline int renderScene{};
     inline StageLoader::Handle projected{};
     inline Projection original{}, written{};
-    inline bool explicitWide{}, physical{}, verified{};
-    inline float horizontalScale{};
+    inline bool explicitWide{}, physical{}, displaced{};
+    inline unsigned lensFrames{};
+    inline float nativeSensorAspect{};
     inline const void *getMatrix{}, *setMatrix{}, *resetMatrix{}, *getAspect{}, *stereo{},
         *getPhysical{}, *setPhysical{}, *getSensor{}, *getFocal{};
+
+    inline LensSample ReadLens(void* camera)
+    {
+        LensSample lens{};
+        if (!Read(getSensor,camera,lens.sensor) || !Read(getFocal,camera,lens.focal)) return {};
+        return lens;
+    }
 
     inline void EndLens(void*, void* camera, uint32_t) noexcept
     {
@@ -115,12 +125,18 @@ namespace LiveTransport
             Projection actual{};
             if (!Read(getMatrix,target,actual)) return;
             if (actual == written) {
+                if (lensFrames == 1 && g_hostContext.logInfo)
+                    g_hostContext.logInfo("[GakuMotion][LiveAspect] render end x=%.5f y=%.5f",actual[0],actual[5]);
                 if (explicitWide) {
                     if (!Invoke(setMatrix,target,original.data())) return;
                 } else {
                     if (!Invoke(resetMatrix,target,nullptr)) return;
                     if (physical) Invoke(setPhysical,target,&physical);
                 }
+            } else if (!displaced && g_hostContext.logWarn) {
+                displaced = true;
+                g_hostContext.logWarn("[GakuMotion][LiveAspect] projection replaced before release frame=%u expected_x=%.5f actual_x=%.5f",
+                    lensFrames,written[0],actual[0]);
             }
         }
         StageLoader::freeHandle(projected);
@@ -136,35 +152,39 @@ namespace LiveTransport
             !CameraBridge::getMain || CameraBridge::getMain(nullptr) != camera ||
             GakuMotion::VisualHandoff::Requested() || !GakuMotion::capture::LiveAutoPhotoIdle() ||
             GakuMotion::Core::Instance().injectionPolicy.Read().captureDepth) return;
-        if (projected) return;
+        // A later render pass can replace the first projection or change cameras.
+        // Release only our own write and never expand an unchanged matrix twice.
+        if (projected) {
+            if (SceneOwnerRuntime::handleTarget(projected) == camera) {
+                Projection current{};
+                if (!Read(getMatrix,camera,current) || current == written) return;
+            }
+            EndLens(nullptr,nullptr,role);
+            if (projected) return;
+        }
         bool xr{};
         float aspect{};
         if (!Read(stereo,camera,xr) || xr || !Read(getAspect,camera,aspect) ||
             !Read(getMatrix,camera,original) || std::abs(original[11]+1.f) > .001f) return;
-        constexpr float native = 2.35f, output = 16.f/9.f;
-        const auto id = reinterpret_cast<uintptr_t>(camera);
-        float scale = id == aspectSession.camera ? horizontalScale : 0.f;
         physical = false;
         if (!Read(getPhysical,camera,physical)) return;
-        if (physical) {
-            std::array<float,2> sensor{};
-            float focal{};
-            if (Read(getSensor,camera,sensor) && Read(getFocal,camera,focal) && sensor[1]>0 &&
-                std::abs(sensor[0]/sensor[1]-native)<.005f)
-                scale = PhysicalHorizontalCorrection(original,focal,sensor[1],native);
-        }
+        // Setting a custom matrix can clear Unity's physical-mode bit. Only
+        // trust the pre-switch calibration on the exact same native camera.
+        const bool calibrated = reinterpret_cast<uintptr_t>(camera) == aspectSession.camera && nativeSensorAspect > 0.f;
+        const float native = calibrated ? nativeSensorAspect : nativeAspect;
+        const bool motionLens = CameraBridge::Controller().BlocksCamera(camera);
+        const auto lens = !motionLens && (physical || calibrated) ? ReadLens(camera) : LensSample{};
         written = original;
-        if (!ExpandLiveCameraProjection(written,aspect,native,output,scale) || written == original) return;
-        explicitWide = ProjectionMatchesAspect(original,native) && std::abs(aspect-output)<.005f;
+        if (!ExpandLiveCameraProjection(written,aspect,native,previewAspect,lens) || written == original) return;
+        explicitWide = ProjectionMatchesAspect(original,native) && std::abs(aspect-previewAspect)<.005f;
         projected = StageLoader::newHandle(camera,false);
         if (!projected) return;
         if (!Invoke(setMatrix,camera,written.data())) { EndLens(nullptr,camera,role); return; }
-        if (!verified) {
-            Projection check{};
-            verified = Read(getMatrix,camera,check) && check == written;
-            if (verified && g_hostContext.logInfo)
-                g_hostContext.logInfo("[GakuMotion][LiveAspect] 16:9 verified x=%.5f y=%.5f",written[0],written[5]);
-        }
+        ++lensFrames;
+        if ((lensFrames <= 2 || lensFrames == 30 || lensFrames == 120) && g_hostContext.logInfo)
+            g_hostContext.logInfo("[GakuMotion][LiveAspect] frame=%u physical=%d calibrated=%d motion=%d sensor=%.4f,%.4f focal=%.4f input=%.5f,%.5f output=%.5f,%.5f",
+                lensFrames,int(physical),int(calibrated),int(motionLens),lens.sensor[0],lens.sensor[1],lens.focal,
+                original[0],original[5],written[0],written[5]);
     }
 
     inline bool PrepareLens()
@@ -194,7 +214,7 @@ namespace LiveTransport
         EndLens(nullptr,nullptr,0);
         if (projected) return false;
         auto ui = FindFitters(scene);
-        const float wide = 16.f/9.f, normal = 2.35f;
+        const float wide = previewAspect, normal = nativeAspect;
         if (ui.count != 1 || (std::abs(ui.ratio-normal) > .005f && std::abs(ui.ratio-wide) > .005f)) return false;
         auto& md = StageLoader::metadata;
         // Unity may already have reassigned the Live camera to Home while
@@ -210,6 +230,7 @@ namespace LiveTransport
         Projection before{};
         if (enable && ((std::abs(observed-normal) > .005f && std::abs(observed-wide) > .005f) ||
             !PrepareLens() || !Read(getMatrix,current,before))) return false;
+        const auto prior = enable && !CameraBridge::Controller().BlocksCamera(current) ? ReadLens(current) : LensSample{};
         void* cls = FindClass("Assembly-CSharp.dll","Campus.Live","LiveSceneCameraHelper");
         void* field = g_faceRuntime.InstanceField(presenter,"_cameraHelper",0x12);
         void* helper{};
@@ -232,13 +253,14 @@ namespace LiveTransport
         if (Invoke(ratio,ui.fitter,&desired) && Read(ui.getRatio,ui.fitter,actual) &&
             std::abs(actual-desired)<.005f) {
             if (enable) {
-                verified = false;
-                horizontalScale = 0;
-                Projection after{};
-                float switched{};
-                if (std::abs(observed-normal)<.005f && Read(aspect,current,switched) &&
-                    std::abs(switched-wide)<.005f && Read(getMatrix,current,after))
-                    horizontalScale = GakuMotion::live_aspect::HorizontalScaleAfterSwitch(before,after,normal,wide);
+                lensFrames = 0;
+                displaced = false;
+                if (std::abs(observed-normal)<.005f)
+                    nativeSensorAspect = prior.MatchesNative(before,normal) ? prior.Aspect() : 0.f;
+                else if (!ownsAspect) nativeSensorAspect = 0.f;
+                if (g_hostContext.logInfo)
+                    g_hostContext.logInfo("[GakuMotion][LiveAspect] before switch aspect=%.5f sensor=%.4f,%.4f focal=%.4f projection=%.5f,%.5f",
+                        observed,prior.sensor[0],prior.sensor[1],prior.focal,before[0],before[5]);
             }
             previewCamera = enable ? reinterpret_cast<uintptr_t>(current) : 0;
             return true;

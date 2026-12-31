@@ -14,39 +14,6 @@ namespace GakuMotion::live_aspect
             std::abs(projection[5] / projection[0] - aspect) < 0.005f;
     }
 
-    // A native aspect switch can change the lens as well as the render target.
-    // Measure the change once, then apply the ratio to the live lens each frame.
-    inline float HorizontalScaleAfterSwitch(const Projection& before, const Projection& after,
-        float originalAspect, float targetAspect)
-    {
-        const float fallback = targetAspect / originalAspect;
-        if (!ProjectionMatchesAspect(before, originalAspect) ||
-            !ProjectionMatchesAspect(after, targetAspect)) return fallback;
-        const float scale = before[0] / after[0];
-        return std::isfinite(scale) && scale >= 0.25f && scale <= 4.f ? scale : fallback;
-    }
-
-    inline bool PreserveHorizontalFraming(Projection& projection, float originalAspect,
-        float targetAspect, float measuredHorizontalScale = 0.f)
-    {
-        if (!std::isfinite(originalAspect) || !std::isfinite(targetAspect) ||
-            targetAspect <= 0 || originalAspect <= targetAspect) return false;
-
-        const bool stillWide = ProjectionMatchesAspect(projection, originalAspect);
-        if (!stillWide && !ProjectionMatchesAspect(projection, targetAspect)) return false;
-        const float aspectScale = targetAspect / originalAspect;
-        const float horizontalScale = stillWide ? 1.f :
-            measuredHorizontalScale > 0.f ? measuredHorizontalScale : aspectScale;
-        if (!std::isfinite(horizontalScale)) return false;
-        // Unity stores matrices by column. Preserve the horizontal center
-        // and scale the vertical lens shift by the viewport height change.
-        projection[0] *= horizontalScale;
-        projection[5] *= stillWide ? aspectScale : horizontalScale;
-        projection[9] *= aspectScale;
-        projection[13] *= aspectScale;
-        return true;
-    }
-
     inline float PhysicalVerticalScale(float focalLength, float sensorHeight)
     {
         if (!std::isfinite(focalLength) || !std::isfinite(sensorHeight) ||
@@ -55,20 +22,48 @@ namespace GakuMotion::live_aspect
         return std::isfinite(scale) ? scale : 0.f;
     }
 
-    inline float PhysicalHorizontalCorrection(const Projection& projection, float focalLength,
-        float sensorHeight, float originalAspect)
+    struct LensSample
     {
-        const float verticalScale = PhysicalVerticalScale(focalLength, sensorHeight);
-        if (verticalScale <= 0.f || projection[0] <= 0.f || originalAspect <= 0.f) return 0.f;
-        return verticalScale / originalAspect / projection[0];
-    }
+        float focal{};
+        std::array<float,2> sensor{};
+
+        float Aspect() const { return sensor[1] > 0.f ? sensor[0] / sensor[1] : 0.f; }
+        float Vertical() const { return PhysicalVerticalScale(focal, sensor[1]); }
+
+        bool MatchesNative(const Projection& before, float native) const
+        {
+            return ProjectionMatchesAspect(before,native) && std::abs(Aspect()-native)<.005f &&
+                Vertical()>0.f && std::abs(Vertical()-before[5])<.005f;
+        }
+    };
 
     inline bool ExpandLiveCameraProjection(Projection& projection, float cameraAspect,
-        float originalAspect, float outputAspect, float measuredHorizontalScale)
+        float originalAspect, float outputAspect, const LensSample& lens = {})
     {
+        if (!std::isfinite(originalAspect) || !std::isfinite(outputAspect) ||
+            outputAspect <= 0.f || originalAspect <= outputAspect) return false;
         const bool wideCamera = std::abs(cameraAspect - originalAspect) < 0.005f;
-        if (wideCamera && !ProjectionMatchesAspect(projection, originalAspect)) return false;
-        if (!wideCamera && !(std::abs(cameraAspect - outputAspect) < 0.005f)) return false;
-        return PreserveHorizontalFraming(projection, originalAspect, outputAspect, measuredHorizontalScale);
+        const bool wideMatrix = ProjectionMatchesAspect(projection, originalAspect);
+        if (wideCamera ? !wideMatrix : !(std::abs(cameraAspect - outputAspect) < .005f)) return false;
+        if (!wideMatrix && !ProjectionMatchesAspect(projection, outputAspect)) return false;
+
+        // A wide matrix already has the right horizontal framing. Once Unity
+        // switches the sensor too, the projection can briefly use a default FOV
+        // while the live focal length keeps animating. Never cache that ratio.
+        const float sourceAspect = wideMatrix ? projection[5] / projection[0] : originalAspect;
+        const float vertical = lens.Vertical();
+        const bool liveSensor = std::abs(lens.Aspect()-originalAspect)<.005f ||
+            std::abs(lens.Aspect()-outputAspect)<.005f;
+        const float x = wideMatrix ? projection[0] :
+            (liveSensor && vertical > 0.f ? vertical : projection[5]) / sourceAspect;
+        const float y = x * outputAspect;
+        if (!(x > 0.f && y > 0.f) || !std::isfinite(x) || !std::isfinite(y)) return false;
+        projection[0] = x;
+        projection[5] = y;
+        // Unity column-major. Keep horizontal offsets and the optical center
+        // in pixels while the viewport grows equally above and below it.
+        projection[9] *= outputAspect / sourceAspect;
+        projection[13] *= outputAspect / sourceAspect;
+        return true;
     }
 }
