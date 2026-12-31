@@ -36,7 +36,9 @@ export function LiveClock({ panel, busy, send }: Props) {
   const [drag, setDrag] = React.useState<number>()
   const [jump, setJump] = React.useState(false)
   const [text, setText] = React.useState('')
-  const { time, duration } = panel
+  const { time, duration, outputFps } = panel
+  const gameFps = outputFps !== undefined && Number.isFinite(outputFps) && outputFps >= 0
+    ? outputFps.toFixed(1) : '—'
   const fps = rate
   const count = Math.max(1, Math.ceil(duration * fps))
   const shown = Math.min(duration, drag ?? target ?? time)
@@ -93,14 +95,15 @@ export function LiveClock({ panel, busy, send }: Props) {
         {seconds ? reading.seconds + ' s' : reading.clock}
         <span className="text-muted-foreground"> / {seconds ? end.seconds + ' s' : end.clock}</span>
       </button>
-      <span className="inline-flex gap-1 text-muted-foreground">{t(lang, 'performance.outputFrames')}
-        <strong className="min-w-[7ch] font-mono text-foreground">{(panel.outputFrames ?? -1) >= 0 ? panel.outputFrames : '—'}</strong>
+      <span className="inline-flex items-center gap-1 rounded bg-muted px-2 py-1 text-muted-foreground"
+        title={t(lang, 'performance.accuracy')}>{t(lang, 'performance.gameFps')}
+        <strong className="min-w-[9ch] text-right font-mono text-foreground">{gameFps} FPS</strong>
       </span>
       <div className="ml-auto flex items-center gap-1" role="group" aria-label={t(lang, 'performance.grid')}>
         <span className="mr-1 text-muted-foreground">{t(lang, 'performance.grid')}</span>
         {[30, 60].map(v => <Button key={v} size="sm" className="h-6 px-2 text-xs"
           variant={fps === v ? 'secondary' : 'ghost'} aria-pressed={fps === v}
-          onClick={() => { sessionRate = v; setRate(v) }}>{v} fps</Button>)}
+          onClick={() => { sessionRate = v; setRate(v) }}>1/{v} s</Button>)}
       </div>
     </div>
     <div role="slider" tabIndex={disabled ? -1 : 0} aria-label={t(lang, 'performance.seek')}
@@ -146,13 +149,8 @@ export function LiveClock({ panel, busy, send }: Props) {
       </span>}
     </div>
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <div className="flex flex-wrap items-center gap-2 font-mono text-xs tabular-nums" title={t(lang, 'performance.accuracy')}>
-        <button type="button" className="rounded bg-muted px-2 py-1 hover:text-primary" disabled={disabled}
-          onClick={showJump}>{t(lang, 'performance.frame')} {reading.frame} / {count - 1}</button>
-        <span className="rounded bg-muted px-2 py-1" title={t(lang, 'performance.outputFrames')}>
-          {panel.outputFps !== undefined && panel.outputFps >= 0 ? panel.outputFps.toFixed(1) : '—'} FPS
-        </span>
-      </div>
+      <button type="button" className="rounded bg-muted px-2 py-1 font-mono text-xs tabular-nums hover:text-primary"
+        disabled={disabled} onClick={showJump}>{t(lang, 'performance.frame')} {reading.frame} / {count - 1}</button>
       <div className="flex items-center gap-1">
         <Button className={icon} variant="ghost" disabled={disabled} aria-label={t(lang, 'performance.start')}
           title={t(lang, 'performance.start')} onClick={() => seek(0)}><RiRewindStartFill /></Button>

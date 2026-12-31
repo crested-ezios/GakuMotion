@@ -402,12 +402,37 @@ describe('MotionPage', () => {
     expect(screen.queryByRole('button', { name: 'Live 接管' })).toBeNull()
   })
 
+  it('shows measured game FPS independently of the Live clock, frame total and step size', async () => {
+    const p = { ...await bridge.request('performance.get', {}), paused: true, time: 12, duration: 100 }
+    const send = vi.fn(async () => {})
+    const clock = (outputFps?: number) =>
+      <LiveClock panel={{ ...p, outputFps, outputFrames: 43210 }} send={send} busy={false} />
+    const view = render(clock())
+    expect(screen.getByText('游戏帧率')).toBeVisible()
+    expect(screen.queryByText('43210')).toBeNull()
+    expect(screen.getByText('— FPS')).toBeVisible()
+    view.rerender(clock(120))
+    expect(screen.getByText('120.0 FPS')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: '1/30 s' }))
+    expect(screen.getByText('120.0 FPS')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: '1/60 s' }))
+    view.rerender(clock(60))
+    expect(screen.getByText('60.0 FPS')).toBeVisible()
+    view.rerender(clock(0))
+    expect(screen.getByText('0.0 FPS')).toBeVisible()
+    for (const fps of [-1, NaN, Infinity]) {
+      view.rerender(clock(fps))
+      expect(screen.getByText('— FPS')).toBeVisible()
+    }
+    expect(send).not.toHaveBeenCalled()
+  })
+
   it('keeps a frozen Live cursor under the pointer across stale samples and sends one seek', async () => {
     const p = { ...await bridge.request('performance.get', {}), active: true, paused: true, duration: 100, outputFrames: 1234, outputFps: 87.65 }
     const send = vi.fn(async () => {})
     const clock = (time: number) => <LiveClock panel={{ ...p, time }} send={send} busy={false} />
     const view = render(clock(12))
-    expect(screen.getByText('1234')).toBeVisible()
+    expect(screen.queryByText('1234')).toBeNull()
     expect(screen.getByText('87.7 FPS')).toBeVisible()
     expect(screen.queryByText(/µs/)).toBeNull()
     const slider = screen.getByRole('slider')
@@ -434,7 +459,7 @@ describe('MotionPage', () => {
     await user.click(await screen.findByRole('button', { name: '下一帧' }))
     await screen.findByRole('button', { name: '继续' })
     await screen.findByText(/00:12\.01/)
-    await user.click(screen.getByRole('button', { name: '30 fps' }))
+    await user.click(screen.getByRole('button', { name: '1/30 s' }))
     await user.click(screen.getByRole('button', { name: '上一帧' }))
     await user.click(await screen.findByRole('button', { name: /帧 359 \// }))
     const input = screen.getByRole('textbox', { name: '精确定位' })
