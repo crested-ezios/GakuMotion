@@ -121,7 +121,7 @@ namespace GakuMotion::webpanel
 		std::function<CmdResult(const jsonlite::Value&)> captureSession;
 		std::function<AudioEffectState()> getAudioEffectsState;
 		std::function<bool(const std::string& presetId, std::string& error)> setAudioEffectPreset;
-		std::string pluginVersion{"0.3.0-beta.1+livefix.2"};
+		std::string pluginVersion{"0.3.0-beta.2"};
 	};
 
 	// -------------------------------------------------------------------------
