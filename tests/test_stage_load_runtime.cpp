@@ -489,6 +489,71 @@ int main()
             Check(!ExpandLiveCameraProjection(portrait,output,native,output,prior) && portrait[0]==16.f,
                 "do not modify portrait or other unsupported projections");
         }
+        {
+            // A screen-space movie quad laid out by Unity before the main pass.
+            // Its half extents are in camera space at unit depth. The actor
+            // lens expands vertically while the video keeps covering the view.
+            int main{}, monitor{}, background{}, overlay{}, replacement{};
+            MovieCanvases movies;
+            using Binding = MovieCanvases::Binding;
+            Binding bg{&background,1,&main,true}, fg{&overlay,1,&main,false};
+            auto resolve = [&](int id) { return id == 7 ? bg : fg; };
+            unsigned writes{};
+            auto record = [&](void*) { ++writes; return true; };
+            Check(!movies.Sync(&main,false,resolve,record),"a Live with no movie has no canvas work");
+            movies.Add(0,&background);
+            movies.Add(7,&background);
+            movies.Add(7,&background);
+            movies.Add(9,&overlay);
+            Check(movies.Size()==2,"deduplicate video tracks sharing one canvas");
+            constexpr float output = 16.f/9.f;
+            constexpr float native = 56.4015f/24.f;
+            for (float focal : {70.7835f,71.1208f,32.f,160.f,70.7835f}) {
+                Projection current{};
+                current[5] = focal / 12.f;
+                current[0] = current[5] / output;
+                const auto original = current;
+                float width = 1.f/current[0], height = 1.f/current[5];
+                const auto covers = [&] {
+                    return std::abs(width*current[0]-1.f)<.0001f && std::abs(height*current[5]-1.f)<.0001f;
+                };
+                auto align = [&](void* canvas) {
+                    if (canvas != &background) return false;
+                    width = 1.f/current[0]; height = 1.f/current[5];
+                    return true;
+                };
+                Check(ExpandLiveCameraProjection(current,output,native,output,{focal,{42.6667f,24.f}}) &&
+                    !covers() && std::abs(width*current[0]-.75648f)<.0001f,
+                    "an unrefitted video shrinks to about 76 percent of the expanded camera");
+                Check(movies.Sync(&main,false,resolve,align)==1 && covers() &&
+                    std::abs(current[0]-2.f*focal/56.4015f)<.0001f,
+                    "fill the camera after the projection write without changing subject framing");
+                Check(!movies.Sync(&main,false,resolve,record),"a duplicate begin cannot refit twice");
+                current = original;
+                Check(!covers() && movies.Sync(&main,true,resolve,align)==1 && covers() &&
+                    !movies.Sync(&main,true,resolve,record),"end restores movie geometry exactly once");
+            }
+            Check(writes==0,"no spurious writes across cuts");
+            bg.active=false;
+            fg.active=true;
+            Check(movies.Sync(&main,false,resolve,record)==1,"newly active overlay is already discoverable");
+            fg.camera=&monitor;
+            Check(!movies.Sync(&main,true,resolve,record) && !movies.Sync(&main,false,resolve,record),
+                "do not follow a movie to a different camera during the render pass");
+            fg.camera=&main;
+            for (int mode : {0,2}) {
+                fg.mode=mode;
+                Check(!movies.Sync(&main,false,resolve,record),"ignore screen-overlay and world-space canvases");
+            }
+            fg.mode=1;
+            fg.canvas=&replacement;
+            Check(!movies.Sync(&main,false,resolve,record),"a recycled instance id must not redirect writes");
+            fg.canvas=&overlay;
+            Check(!movies.Sync(&main,false,resolve,[](void*) { return false; }) &&
+                !movies.Sync(&main,true,resolve,record),"a failed refresh has no outstanding release");
+            movies.Clear();
+            Check(!movies.Sync(&main,false,resolve,record) && writes==1,"no cached targets after exit");
+        }
         aspect.camera=7;
         Check(aspect.Allows(true,false,false,false),"in-Live preview can restore");
         Check(!aspect.Allows(true,false,false,true) && aspect.camera==7,"exit confirmation suspends");

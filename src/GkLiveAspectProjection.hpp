@@ -1,6 +1,8 @@
 #pragma once
 #include <array>
 #include <cmath>
+#include <cstdint>
+#include <vector>
 
 namespace GakuMotion::live_aspect
 {
@@ -21,6 +23,45 @@ namespace GakuMotion::live_aspect
         const float scale = 2.f * focalLength / sensorHeight;
         return std::isfinite(scale) ? scale : 0.f;
     }
+
+    // Only retain Unity IDs and equality tokens across render passes. A video
+    // cut can switch RawImages while keeping the same parent Canvas.
+    class MovieCanvases
+    {
+        struct Entry { int id; uintptr_t identity; bool aligned{}; };
+        std::vector<Entry> entries;
+    public:
+        struct Binding { void* canvas{}; int mode{}; void* camera{}; bool active{}; };
+
+        void Clear() { entries.clear(); }
+        size_t Size() const { return entries.size(); }
+
+        void Add(int id, void* canvas)
+        {
+            if (!id || !canvas) return;
+            for (const auto& entry : entries) if (entry.id == id) return;
+            entries.push_back({id, reinterpret_cast<uintptr_t>(canvas)});
+        }
+
+        // Re-evaluate the camera binding on both edges. On release only the
+        // canvases updated by this pass may follow the restored projection.
+        template<class Lookup, class Align>
+        unsigned Sync(void* camera, bool release, Lookup lookup, Align align)
+        {
+            unsigned updated = 0;
+            for (auto& entry : entries) {
+                if (release != entry.aligned) continue;
+                entry.aligned = false;
+                const Binding current = lookup(entry.id);
+                constexpr int screenSpaceCamera = 1;
+                if (!camera || current.camera != camera || !current.active || current.mode != screenSpaceCamera ||
+                    reinterpret_cast<uintptr_t>(current.canvas) != entry.identity || !align(current.canvas)) continue;
+                entry.aligned = !release;
+                ++updated;
+            }
+            return updated;
+        }
+    };
 
     struct LensSample
     {

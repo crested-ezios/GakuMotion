@@ -3,6 +3,14 @@
 GakuMotion's first-party software is covered by the root MIT `LICENSE`.
 Original models, textures, motions, audio, recordings and training inputs are not bundled.
 
+## GakuStage behavior reference
+
+The Live 16:9 video layout was compared with 54yq's
+[GakuStage](https://github.com/54yq/GakuStage) at local revision `d929f01`
+(`src/NativeBackgroundCanvas.hpp`, `src/NativeBackgroundMovies.hpp` and
+`src/NativePerformance.hpp`). Motion independently uses the game's existing
+timeline and Unity Canvas API. No Stage code or assets are included or linked.
+
 ## Dear ImGui and embedded stb components
 
 The declared upstream is https://github.com/ocornut/imgui at
