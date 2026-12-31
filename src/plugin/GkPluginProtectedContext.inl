@@ -395,7 +395,13 @@ namespace LiveTimelineProps
 		if ((rooms.owner.Valid() && SceneOwnerRuntime::ConfirmedUnloaded(rooms.owner.sceneHandle)) ||
 			(rooms.nativeOwner.Valid() && SceneOwnerRuntime::ConfirmedUnloaded(rooms.nativeOwner.sceneHandle)))
 			GakuMotion::stage_load::receipt.Clear();
-		const auto ownerObservation = SceneOwnerRuntime::Read(name, forceOwnerRead || g_pendingProtectionFault.load(std::memory_order_acquire));
+		// Preserve the full owner search for takeover, its release, UI commands and
+		// Live shortcuts. Only an idle viewer may use the read-only ID lookup.
+		const bool passiveLive = SceneOwnerRuntime::IsLiveScene(name) && !LiveRuntime::token &&
+			!core.performancePanel.dispatch && !core.effects.clockTrial &&
+			!((GetAsyncKeyState(VK_CONTROL) & 0x8000) && (GetAsyncKeyState(VK_MENU) & 0x8000));
+		const auto ownerObservation = SceneOwnerRuntime::Read(name,
+			forceOwnerRead || g_pendingProtectionFault.load(std::memory_order_acquire), passiveLive);
 		g_sceneOwner = ownerObservation.owner;
 		g_verifiedOwnerSceneName = ownerObservation.sceneName;
 		StageLoadOverride::ObserveActiveScene(g_verifiedActiveSceneHandle, name);

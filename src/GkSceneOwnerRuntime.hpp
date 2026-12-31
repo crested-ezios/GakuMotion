@@ -28,6 +28,18 @@ namespace SceneOwnerRuntime
 	inline Observation cached;
 	inline std::chrono::steady_clock::time_point lastPhotoLoadedCheckTime{};
 
+	// Live backgrounds and the presenter may live in different Unity scenes.
+	// Keep value tokens only. A lookup never grants injection or retains a managed root.
+	struct LiveLookup
+	{
+		int instance{}, activeHandle{}, sceneCount{};
+		bool stable{};
+		std::string activeName;
+		GakuMotion::injection::OwnerSnapshot owner;
+	};
+	inline LiveLookup liveLookup;
+	inline const void *activeInHierarchy = nullptr, *loadedSceneCount = nullptr;
+
 	inline bool Resolve()
 	{
 		auto& api = StageLoader::metadata;
@@ -36,6 +48,9 @@ namespace SceneOwnerRuntime
 		outGameClass = FindClass("Assembly-CSharp.dll", "Campus.OutGame", "OutGameScenePresenter");
 		sceneClass = FindClass("UnityEngine.CoreModule.dll", "UnityEngine.SceneManagement", "Scene");
 		currentPresenter = baseClass ? api.Find(baseClass, "get_Instance", true, {0x12, baseClass}, {}) : nullptr;
+		activeInHierarchy = api.Find(StageLoader::goClass, "get_activeInHierarchy", false, {0x02}, {});
+		loadedSceneCount = api.Find(FindClass("UnityEngine.CoreModule.dll", "UnityEngine.SceneManagement", "SceneManager"),
+			"get_sceneCount", true, {0x08}, {});
 		handleTarget = reinterpret_cast<decltype(handleTarget)>(GetProcAddress(g_gameAssembly, "il2cpp_gchandle_get_target"));
 		className = reinterpret_cast<decltype(className)>(GetProcAddress(g_gameAssembly, "il2cpp_class_get_name"));
 		classNamespace = reinterpret_cast<decltype(classNamespace)>(GetProcAddress(g_gameAssembly, "il2cpp_class_get_namespace"));
@@ -153,7 +168,36 @@ namespace SceneOwnerRuntime
 		return result;
 	}
 
-	inline Observation Scan(const std::string& activeScene)
+	inline bool IsLiveScene(const std::string& name)
+	{
+		return name == "Live" || name.rfind("env_3d_live_", 0) == 0;
+	}
+
+	inline Observation RecheckLive(const std::string& name, bool stable)
+	{
+		const auto& key = liveLookup;
+		if (!ready || !key.instance || !g_activeSceneVerified || !IsLiveScene(name) ||
+			name != key.activeName || key.activeHandle != g_verifiedActiveSceneHandle ||
+			key.stable != stable || StageLoader::ReadInt(loadedSceneCount, nullptr) != key.sceneCount)
+			return {};
+		void* exception = nullptr;
+		if (g_faceRuntime.invoke(currentPresenter, nullptr, nullptr, &exception) || exception) return {};
+		int id = key.instance;
+		void* args[]{&id};
+		void* root = StageLoader::Invoke(StageLoader::findByInstanceId, nullptr, args);
+		if (!root || reinterpret_cast<uintptr_t>(root) != key.owner.presenterIdentity ||
+			g_faceRuntime.objectClass(root) != g_liveApi.sceneClass ||
+			StageLoader::ReadInt(StageLoader::instanceId, root) != id) return {};
+		void* go = StageLoader::Invoke(StageLoader::componentGo, root);
+		if (!go || !StageLoader::ReadBool(activeInHierarchy, go)) return {};
+		auto fresh = ReadCandidate(root);
+		if (!fresh.livePresenter || !fresh.owner.SameOwner(key.owner)) return {};
+		fresh.context = GakuMotion::injection::Context::Unknown;
+		fresh.reason = "live-presenter-observed-read-only";
+		return fresh;
+	}
+
+	inline Observation Scan(const std::string& activeScene, LiveLookup* remember = nullptr)
 	{
 		Observation result;
 		if (!ready || !ProtectionOnUnityThread()) return result;
@@ -198,7 +242,7 @@ namespace SceneOwnerRuntime
 			// observed viewing scene. Search only if there are no active Photography
 			// owners and the active scene explicitly identifies a Live scene.
 			// The result is evidence only: PreviewContext still denies injection.
-			if (count == 0 && (activeScene == "Live" || activeScene.rfind("env_3d_live_", 0) == 0) && g_liveApi.sceneClass)
+			if (count == 0 && IsLiveScene(activeScene) && g_liveApi.sceneClass)
 			{
 				if (!liveTypeHandle)
 				{
@@ -221,6 +265,17 @@ namespace SceneOwnerRuntime
 				result = ReadCandidate(liveItems[0]);
 				result.context = GakuMotion::injection::Context::Unknown;
 				if (result.owner.Valid()) result.reason = "live-presenter-observed-read-only";
+				// Seed only from the full zero-Photo / unique-Live search, never from
+				// a singleton or a failed observation. Missing metadata keeps the original path.
+				if (remember && result.owner.Valid() && g_activeSceneVerified && g_verifiedActiveSceneHandle &&
+					StageLoader::findByInstanceId && activeInHierarchy && loadedSceneCount)
+				{
+					const int id = StageLoader::ReadInt(StageLoader::instanceId, liveItems[0]);
+					const int scenes = StageLoader::ReadInt(loadedSceneCount, nullptr);
+					if (id && scenes > 0)
+						*remember = {id, g_verifiedActiveSceneHandle, scenes, GakuMotion::capture::IsPageStable(),
+							activeScene, result.owner};
+				}
 				return result;
 			}
 		if (count != 1) { result.reason = "exact-photography-presenter-not-unique"; return result; }
@@ -300,11 +355,20 @@ namespace SceneOwnerRuntime
 		return cached;
 	}
 
-	inline Observation Read(const std::string& activeScene, bool force = false)
+	inline Observation Read(const std::string& activeScene, bool force = false, bool passiveLive = false)
 	{
 		if (!ProtectionOnUnityThread()) return {};
 		const int frame = g_faceUnityFrame ? g_faceUnityFrame() : -1;
 		const bool stable = GakuMotion::capture::IsPageStable();
+		if (liveLookup.instance)
+		{
+			if (passiveLive && !force)
+			{
+				auto live = RecheckLive(activeScene, stable);
+				if (live.livePresenter) return live;
+			}
+			liveLookup = {};
+		}
 		if (!force && frame >= 0 && stable == cachedPageStable && activeScene == cachedActiveScene)
 		{
 			if (frame == cachedFrame) return ResolveObservation(activeScene);
@@ -314,7 +378,7 @@ namespace SceneOwnerRuntime
 				return ResolveObservation(activeScene);
 			}
 		}
-		auto fresh = Scan(activeScene);
+		auto fresh = Scan(activeScene, passiveLive && !force ? &liveLookup : nullptr);
 		if (fresh.owner.role != GakuMotion::injection::OwnerRole::Photography) ReleasePhotoRoot();
 		if (fresh.livePresenter) { cached = {}; cachedFrame = INT_MIN; return fresh; }
 		cached = fresh; // Values only: no managed root or array survives the call.
@@ -327,6 +391,7 @@ namespace SceneOwnerRuntime
 
 	inline void Shutdown()
 	{
+		liveLookup = {};
 		ReleasePhotoRoot();
 		if (liveTypeHandle && StageLoader::freeHandle) StageLoader::freeHandle(liveTypeHandle);
 		liveTypeHandle = nullptr;
