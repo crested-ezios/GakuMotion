@@ -528,10 +528,12 @@ int main()
                 Check(movies.Sync(&main,false,resolve,align)==1 && covers() &&
                     std::abs(current[0]-2.f*focal/56.4015f)<.0001f,
                     "fill the camera after the projection write without changing subject framing");
+                Check(movies.Aligned(&background) && !movies.Aligned(&overlay),
+                    "only the verified camera canvas can supply video bounds");
                 Check(!movies.Sync(&main,false,resolve,record),"a duplicate begin cannot refit twice");
                 current = original;
                 Check(!covers() && movies.Sync(&main,true,resolve,align)==1 && covers() &&
-                    !movies.Sync(&main,true,resolve,record),"end restores movie geometry exactly once");
+                    !movies.Aligned(&background) && !movies.Sync(&main,true,resolve,record),"end restores movie geometry exactly once");
             }
             Check(writes==0,"no spurious writes across cuts");
             bg.active=false;
@@ -553,6 +555,63 @@ int main()
                 !movies.Sync(&main,true,resolve,record),"a failed refresh has no outstanding release");
             movies.Clear();
             Check(!movies.Sync(&main,false,resolve,record) && writes==1,"no cached targets after exit");
+        }
+        {
+            // Replay a successful but ineffective Canvas refresh. Unlike a
+            // 16:9 quad, 1280x544 should span the width and only 544/720 of
+            // the output height, including when the native player is paused.
+            constexpr float ratio = (16.f/9.f) / (56.4015f/24.f);
+            constexpr std::array<float,4> rect{-640.f,-272.f,1280.f,544.f};
+            Projection view{};
+            view[0]=view[5]=view[10]=view[15]=1.f;
+            view[12]=-4.f; view[13]=3.f; view[14]=-5.f;
+            for (float depth : {.2f,10.f,16.f,50.f}) {
+                VideoFit fit;
+                VideoScale local{1,1,1};
+                unsigned writes{};
+                auto write = [&](VideoScale next) { local=next; ++writes; return true; };
+                Projection lens{}, model{};
+                model[10]=model[15]=1.f;
+                model[12]=4.f; model[13]=-3.f; model[14]=5.f-depth;
+                lens[11]=-1.f;
+                auto measure = [&] (float nativeWidth) {
+                    const float unit=2.f*depth*nativeWidth/(1280.f*lens[0]);
+                    model[0]=unit*local[0]; model[5]=unit*local[1];
+                    return ProjectVideo(rect,model,view,lens);
+                };
+                for (float focal : {85.719f,75.f,75.f,35.f,120.f}) {
+                    lens[0]=2.f*focal/56.4015f; lens[5]=lens[0]*16.f/9.f;
+                    if (!writes)
+                        Check(fit.Update(local,measure(1.f),ratio,write) && !writes,
+                            "first frame still has the wide sensor, no extra scale");
+                    Check(fit.Update(local,measure(ratio),ratio,write),"compensate the actual image after a no-op refresh");
+                    const auto result=measure(ratio);
+                    Check(std::abs(result.width-1.f)<.0001f && std::abs(result.height-544.f/720.f)<.0001f &&
+                        local[0]==local[1] && local[2]==1 && writes==1,
+                        "video spans both horizontal edges with Stage framing, no compounding on pause or cuts");
+                }
+                Check(fit.Update(local,measure(1.f),ratio,write) && local==VideoScale{1,1,1} && writes==2,
+                    "release scale once Unity refits the image itself");
+                Check(fit.Update(local,measure(ratio),ratio,write) && fit.Update(local,{},ratio,write) &&
+                    local==VideoScale{1,1,1} && writes==4,"restore on disable, capture, scene change or camera handoff");
+                const auto small = measure(.4f);
+                Check(fit.Update(local,small,ratio,write) && writes==4,"preserve intentionally small overlays");
+                Check(!fit.Update(local,measure(ratio),ratio,[](auto){return false;}) && fit.factor==1.f,
+                    "a failed scale write has no restoration claim");
+                fit.Update(local,measure(ratio),ratio,write);
+                local={.8f,.8f,1.f};
+                Check(fit.Update(local,{},ratio,write) && local[0]==.8f && writes==5,
+                    "external video animation wins over stale restoration");
+                model[12]=4.f+depth;
+                Check(measure(ratio).width==0,"ignore offset movie decorations");
+                model[12]=4.f; model[14]=5.f+depth;
+                Check(measure(ratio).width==0,"skip behind-camera images");
+            }
+            VideoFit sample;
+            VideoScale observed{1,1,1};
+            Check(sample.Update(observed,{1452.f/1920.f,618.f/1080.f},ratio,[&](auto next) {observed=next;return true;}) &&
+                std::abs(1452.f*observed[0]-1920.f)<.01f && std::abs(618.f*observed[1]-816.f)<2.f,
+                "reproduce the captured inset using rounded pixel bounds and recover full width");
         }
         aspect.camera=7;
         Check(aspect.Allows(true,false,false,false),"in-Live preview can restore");

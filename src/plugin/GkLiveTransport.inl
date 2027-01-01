@@ -142,7 +142,7 @@ namespace LiveTransport
             }
             // Refit against the lens that actually survived the render pass.
             Movies::Sync(target,true);
-        } else Movies::canvases.Clear();
+        } else Movies::Clear();
         StageLoader::freeHandle(projected);
         projected = {};
     }
@@ -247,7 +247,7 @@ namespace LiveTransport
         float desired = enable ? wide : normal;
         if (!ratio) return false;
         if (!enable && !ownsAspect) {
-            Movies::canvases.Clear();
+            Movies::Clear();
             previewCamera = 0;
             return Invoke(ratio,ui.fitter,&desired);
         }
@@ -270,7 +270,7 @@ namespace LiveTransport
                     g_hostContext.logInfo("[GakuMotion][LiveAspect] before switch aspect=%.5f sensor=%.4f,%.4f focal=%.4f projection=%.5f,%.5f",
                         observed,prior.sensor[0],prior.sensor[1],prior.focal,before[0],before[5]);
             }
-            if (!enable) Movies::canvases.Clear();
+            if (!enable) Movies::Clear();
             previewCamera = enable ? reinterpret_cast<uintptr_t>(current) : 0;
             return true;
         }
@@ -294,7 +294,7 @@ namespace LiveTransport
         {
             owner=sample.owner.presenterIdentity; scene=sample.owner.sceneHandle;
             aspectSession = {};
-            if (!projected) Movies::canvases.Clear();
+            if (!projected) Movies::Clear();
             repeat=wide=false;
             loop.Reset();
         }
@@ -319,7 +319,7 @@ namespace LiveTransport
         if ((wide || pressed==VK_F8 || (command && p.Is("wide"))) && !LiveAspectActive(presenter,access))
         {
             if (aspectSession.exited) {
-                if (!projected) Movies::canvases.Clear();
+                if (!projected) Movies::Clear();
                 wide=p.wide=repeat=p.repeat=false;
                 loop.Reset();
             }
