@@ -84,7 +84,7 @@ export function LibraryToolbar({
   return (
     <>
       {/* Header Strip: Single primary CTA + icon overflow menu */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5" onClick={(event) => event.stopPropagation()}>
+      <div data-gm-module="catalog" className="flex flex-wrap items-center justify-between gap-2.5" onClick={(event) => event.stopPropagation()}>
         <div className="flex items-baseline gap-2.5">
           <h1 className="text-title font-semibold tracking-tight text-foreground">{t(lang, 'library.title')}</h1>
           <span
@@ -203,7 +203,7 @@ export function LibraryToolbar({
       )}
 
       {/* Search + Funnel Dropdown Filter Toolbar */}
-      <div className="flex items-center gap-2" onClick={(event) => event.stopPropagation()}>
+      <div data-gm-module="search" className="flex items-center gap-2" onClick={(event) => event.stopPropagation()}>
         <div className="relative min-w-[220px] flex-1 sm:max-w-[280px]">
           <RiSearchLine className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input

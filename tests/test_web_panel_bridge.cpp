@@ -6,6 +6,7 @@
 // Build/run: tests/run_web_panel_tests.ps1 (MSVC, /std:c++20 /utf-8).
 
 #include "GkWebPanelBridge.hpp"
+#include "GkStageCaptureClient.hpp"
 #include "GkAudioPluginClient.hpp"
 #include "GkCoverCache.hpp"
 
@@ -155,6 +156,392 @@ struct Fixture
 		core.libraryRevision = 5;
 	}
 };
+
+static void TestStageCaptureBridge()
+{
+	BeginTest("stage_capture_bridge");
+	Fixture f;
+	auto& core = f.core;
+	f.LoadSyntheticClip();
+	int actor{};
+	SceneActorObservation first;
+	first.actor = &actor;
+	first.instanceId = 1;
+	core.sceneActorRegistry.Publish({first});
+	core.initialized = core.controlActive = core.performancePanel.writable = true;
+	core.currentActor = core.player.controller.targetActor = &actor;
+	core.player.state = PlaybackState::Preview;
+	core.player.SyncClockState(2);
+
+	static bool connected, occupied, ready, draining;
+	static uint64_t active;
+	static int starts, confirmations, stops;
+	connected = occupied = ready = draining = false;
+	active = starts = confirmations = stops = 0;
+	StageCaptureClient client([](GakuStageCaptureServiceV1& service) {
+		if (!connected) return false;
+		service = {1, sizeof(service)};
+		service.command = [](const char* action, uint64_t id, const char* options, GakuStageCaptureStateV1* state) -> GakuStatus {
+			std::string_view op(action);
+			if (op == "start" || op == "photo") {
+				if (occupied || active) return GAKU_E_CONFLICT;
+				if (op == "start") {
+					auto args = ParseJson(options);
+					Check(args.BoolPath("whole", false) && args.IntPath("fps", 0) == 60 &&
+						!args.Find("offline"), "only realtime parameters reach the capture service");
+				}
+				id = active = ++starts;
+			} else if (op == "stop") {
+				Check(id == active && id, "stop carries the exact owner ticket");
+				++stops;
+				draining = true;
+			}
+			state->ticket = id == active ? active : 0;
+			state->busy = active || occupied;
+			return GAKU_OK;
+		};
+		service.update = [](uint64_t id, uint32_t playing, uint32_t* request) -> GakuStatus {
+			if (!active || id != active || draining) return GAKU_E_CONFLICT;
+			if (playing) ++confirmations;
+			*request = ready && !playing;
+			return GAKU_OK;
+		};
+		return true;
+	});
+	HostHooks hooks;
+	hooks.captureSession = [&](const jsonlite::Value& params) { return client.Command(core, params); };
+	f.bridge = std::make_unique<Bridge>(core, hooks);
+	constexpr auto method = "capture.session";
+	constexpr auto status = R"({"op":"status"})";
+	constexpr auto photo = R"({"op":"photo"})";
+	Check(!f.ReqJson(method, status).BoolPath("result.available", true) &&
+		!f.Ok(f.Req(method, photo)) && !core.captureReserved, "Stage missing is nonfatal");
+	connected = occupied = true;
+	Check(client.BlocksCover() && !f.Ok(f.Req(method, photo)) && !core.captureReserved,
+		"Stage occupation rolls back local reservation");
+	Check(!f.Ok(f.Req(method, R"({"op":"stop"})")) && !stops, "cannot stop Stage");
+	occupied = false;
+	Check(!f.Ok(f.Req(method, R"({"op":"start","fps":24.5})")), "reject non-integral rate");
+	Check(!f.Ok(f.Req(method, R"({"op":"start","fps":60,"offline":true})")) &&
+		!f.Ok(f.Req(method, R"({"op":"photo","clean":true})")) && !starts && !core.captureReserved,
+		"v1 cannot silently downgrade offline or clean to game-window capture");
+	const auto* start = R"({"v":1,"id":9,"type":"request","method":"capture.session","params":{"op":"start","fps":60}})";
+	uint32_t bytes{};
+	Check(f.bridge->HandleMessage(start, 0, nullptr, &bytes) == GAKU_E_SIZE && bytes && !starts,
+		"size probe cannot start the transport");
+	std::vector<char> buf(bytes);
+	Check(f.bridge->HandleMessage(start, bytes, buf.data(), &bytes) == GAKU_OK && f.Ok(buf.data()) &&
+		starts == 1 && core.captureReserved && client.BlocksCover(), "one ticket after replay");
+	client.Tick(core);
+	Check(core.player.currentTime == 2 && !confirmations, "capture waits for encoder");
+	ready = true;
+	client.Tick(core);
+	Check(confirmations == 1 && core.player.currentTime == 0 &&
+		core.player.state == PlaybackState::Playing, "play acknowledged immediately at zero");
+	core.player.AdvancePerformance(5);
+	client.Tick(core);
+	Check(stops == 1 && core.captureReserved && !f.Ok(f.Req(method, photo)),
+		"song completion stops once and blocks the next capture until mux completes");
+	active = 0;
+	client.Tick(core);
+	Check(!core.captureReserved && !client.BlocksCover(), "drain releases even with UI closed");
+	ready = draining = false;
+	Check(f.Ok(f.Req(method, photo)), "next photo admitted");
+	active = 0;
+	client.Tick(core);
+	Check(!core.captureReserved && stops == 1, "photo completion does not issue movie stop");
+	Check(f.Ok(f.Req(method, photo)), "second photo admitted");
+	connected = false;
+	client.Tick(core);
+	Check(!core.captureReserved && stops == 1, "provider loss cannot retain a clock reservation");
+	connected = true;
+	active = 0;
+	Check(f.Ok(f.Req(method, R"({"op":"start","fps":60})")), "can reacquire after provider recovery");
+	client.Shutdown(core);
+	client.Shutdown(core);
+	Check(!core.captureReserved && stops == 2, "shutdown stop is idempotent");
+}
+
+static void TestOfflineCaptureBridge()
+{
+	BeginTest("offline_capture_bridge");
+	Fixture f;
+	auto& core = f.core;
+	f.LoadSyntheticClip();
+	int actor{};
+	SceneActorObservation first;
+	first.actor = &actor;
+	first.instanceId = 1;
+	core.sceneActorRegistry.Publish({first});
+	core.initialized = core.controlActive = core.performancePanel.writable = true;
+	core.currentActor = core.player.controller.targetActor = &actor;
+	core.player.state = PlaybackState::Preview;
+	core.player.SyncClockState(2);
+	static uint64_t ticket{}, accepted{}, length{};
+	static int stops{}, rt{};
+	static bool available = true, audio{}, rangeSupported = true;
+	static std::string mix;
+	StageCaptureClient client([](GakuStageCaptureServiceV1&) { return false; },
+		[](GakuStageCaptureServiceV2& api) {
+			api = {2, sizeof(api)};
+			api.command = [](const char* action, uint64_t id, const char* options, uint64_t frames,
+				const char* wav, GakuStageCaptureStateV1* state) -> GakuStatus {
+				std::string_view op(action);
+				if (op == "rangeSupport") return rangeSupported ? GAKU_OK : GAKU_E_INVALID_ARGUMENT;
+				if (op == "startRange") {
+					const auto args = ParseJson(options);
+					Check(!id && !ticket && args.BoolPath("offline", false) && args.BoolPath("clean", false) &&
+						args.BoolPath("whole", false) && args.IntPath("preRollFrames", -1) == 60 && frames == 120 &&
+						!args.Find("inPoint") && !args.Find("outPoint"), "only selected samples go to the encoder");
+					Check(args.StringPath("rateControl", "")=="vbr" && args.IntPath("bitrateMbps",0)==18 &&
+						args.IntPath("peakMbps",0)==36 && args.IntPath("width",0)==1080 && args.IntPath("height",0)==1920,
+						"forwards VBR and portrait output settings");
+					accepted = 0;
+					length = 60 + frames;
+					id = ticket = 42;
+				} else if (op == "start") {
+					const auto args = ParseJson(options);
+					Check(!id && !ticket && args.BoolPath("offline", false) && args.BoolPath("whole", false) &&
+						args.BoolPath("clean", false), "whole and clean are enforced even for raw RPC");
+					Check(frames == 480 && args.IntPath("fps", 0) == 120, "exact duration on v2");
+					Check(audio ? wav && wav == mix : !wav, "no source substitution");
+					accepted = 0;
+					length = frames;
+					id = ticket = 42;
+				} else if (op == "stop") {
+					Check(id == ticket && id, "cancel own take");
+					++stops;
+					ticket = 0;
+				} else if (op == "photo") {
+					Check(ParseJson(options).BoolPath("clean", false), "clean still routed to v2");
+					id = ticket = 17;
+				}
+				state->ticket = ticket == id ? ticket : 0;
+				state->busy = ticket != 0;
+				return GAKU_OK;
+			};
+			api.update = [](uint64_t id, uint32_t playing, uint64_t frame, uint64_t unityFrame,
+				void* target, uint32_t* action) -> GakuStatus {
+				if (!ticket || ticket != id) return GAKU_E_CONFLICT;
+				Check(target == &rt, "provides the borrowed texture");
+				if (ticket == 17) { ticket = 0; return GAKU_OK; }
+				if (!playing) {
+					Check(frame == UINT64_MAX, "no sampling before ready");
+					*action = GAKU_STAGE_CAPTURE_PLAY;
+				} else {
+					Check(frame == accepted && unityFrame == frame + 10, "sequential source frames");
+					*action = ++accepted == length ? GAKU_STAGE_CAPTURE_FINISHED : GAKU_STAGE_CAPTURE_ACCEPTED;
+				}
+				return GAKU_OK;
+			};
+			return available;
+		}, [](const Core::OfflineCaptureInfo&, const std::string&, const std::string& path) {
+			mix = path;
+			std::ofstream(MotionPathFromUtf8(path)) << "synthetic";
+			return std::string{};
+		});
+	HostHooks hooks;
+	hooks.captureSession = [&](const jsonlite::Value& params) { return client.Command(core, params); };
+	f.bridge = std::make_unique<Bridge>(core, hooks);
+	constexpr auto method = "capture.session";
+	constexpr auto mute = R"({"op":"start","offline":true,"whole":false,"clean":false,"fps":120,"audio":false})";
+	constexpr auto sound = R"({"op":"start","offline":true,"fps":120,"audio":true})";
+	const auto texture = +[]() -> void* { return &rt; };
+	Check(!f.Ok(f.Req(method, sound)) && !core.captureReserved, "missing audio must not silently mute");
+	Check(!f.Ok(f.Req(method, R"({"op":"start","offline":true,"fps":30})")) && !ticket, "unsupported offline rate");
+	Check(f.Ok(f.Req(method, mute)) && core.captureReserved && ticket, "start offline");
+	Check(f.ErrorCode(f.Req("player.stepFrame", R"({"delta":1})")) == "busy", "cannot step during export");
+	client.Tick(core, 9, texture);
+	for (uint64_t i=0; i<480; ++i) {
+		++core.player.evaluatedFrameSerial;
+		client.Tick(core, i+10, texture);
+	}
+	Check(accepted == 480 && core.captureReserved && core.player.state == PlaybackState::Paused &&
+		!stops && !f.Ok(f.Req(method, mute)), "exact end holds final pose and drains before next take");
+	ticket = 0;
+	client.Tick(core);
+	Check(!core.captureReserved && f.Ok(f.Req(method, mute)), "can start again after drain");
+	client.Tick(core, 9, texture);
+	client.Tick(core, 10, texture);
+	Check(!core.captureReserved && stops == 1 && !accepted, "missing pose cannot duplicate a frame");
+	Check(f.Ok(f.Req(method, mute)), "restart after pose loss");
+	client.Tick(core, 9, texture, []{return 88;});
+	++core.player.evaluatedFrameSerial;
+	client.Tick(core, 10, texture, []{return 88;});
+	Check(!core.captureReserved && stops == 2 && !accepted, "no render despite actor tick cannot repeat a frame");
+	Check(f.Ok(f.Req(method, R"({"op":"photo","clean":true})")), "clean photo admitted");
+	client.Tick(core, 12, texture);
+	client.Tick(core);
+	Check(!core.captureReserved && stops == 2, "photo releases without movie stop");
+	constexpr auto cut = R"({"op":"start","range":true,"offline":true,"inPoint":0.5,"outPoint":1.5,"audio":false,"fps":120,"size":"custom","width":1080,"height":1920,"rateControl":"vbr","bitrateMbps":18,"peakMbps":36})";
+	for (auto invalid : {
+		R"({"op":"start","range":true,"inPoint":0,"outPoint":1})",
+		R"({"op":"start","offline":true,"range":true,"inPoint":1,"outPoint":1})",
+		R"({"op":"start","offline":true,"range":true,"inPoint":0,"outPoint":5})",
+		R"({"op":"start","offline":true,"range":true,"inPoint":0,"outPoint":2,"generation":9854})",
+		R"({"op":"start","offline":true,"inPoint":1,"outPoint":2})"})
+		Check(!f.Ok(f.Req(method,invalid)) && !ticket && !core.captureReserved,"reject bad or stale ranges before reserving");
+	rangeSupported = false;
+	Check(!f.Ok(f.Req(method,cut)) && !ticket && !core.captureReserved,"legacy Stage cannot downgrade a range to a whole take");
+	rangeSupported = true;
+	Check(f.Ok(f.Req(method,cut)) && ticket, "custom offline range accepted");
+	client.Tick(core, 9, texture);
+	for (uint64_t i=0; i<180; ++i) {
+		++core.player.evaluatedFrameSerial;
+		client.Tick(core, i+10, texture);
+		if (i==29 || i==119) {
+			auto status = ParseJson(f.Req(method,R"({"op":"status"})"));
+			const auto& view = *status.Find("result");
+			Check(view.BoolPath("range",false) && view.FloatPath("duration",0)==1 &&
+				view.FloatPath("elapsed",-1)==(i==29 ? 0.f : .5f) &&
+				(i!=29 || view.StringPath("phase","")=="preroll"), "pre-roll excluded from export progress");
+		}
+	}
+	Check(accepted==180 && !core.player.endHeld && core.player.state==PlaybackState::Paused &&
+		std::abs(core.player.preciseTimeSeconds-179./120)<1.e-9,"range ends on last selected sample");
+	ticket=0;
+	client.Tick(core);
+	Check(!core.captureReserved,"range releases after drain");
+	auto temp = std::filesystem::temp_directory_path().u8string();
+	core.configRoot.assign(temp.begin(), temp.end());
+	core.player.currentMotionDir = "synthetic/no-track-files";
+	core.player.hasResolvedAudio = audio = true;
+	Check(f.Ok(f.Req(method, sound)) && !ticket && core.captureReserved, "mixing reserves clock before starting encoder");
+	for (int i=0; i<200 && !ticket && core.captureReserved; ++i) {
+		std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		client.Tick(core, 9, texture);
+	}
+	Check(ticket && !mix.empty() && std::filesystem::exists(MotionPathFromUtf8(mix)), "local mix lifetime");
+	available = false;
+	client.Tick(core, 10, texture);
+	Check(!core.captureReserved && core.player.clockConfig.runMode == performance::PlaybackRunMode::Realtime &&
+		!std::filesystem::exists(MotionPathFromUtf8(mix)), "provider loss restores clock and removes temporary mix");
+}
+
+static void TestRealtimeCaptureTransport()
+{
+	BeginTest("realtime_capture_transport");
+	Fixture f;
+	auto& core = f.core;
+	auto& player = core.player;
+	uint64_t lease{};
+	Check(!core.CanStartCapture() && !core.ReserveCapture(true), "whole take requires an active performance");
+	Check(core.ReserveCapture(false) && !core.StartCapturePlayback(), "photo/manual does not require a song");
+	Check(!core.ReserveCapture(false) && !core.CaptureShouldStop(), "reservation is exclusive");
+	Check(core.AcquireRecordingLease("lockstep", 60, 1, &lease) == GAKU_E_CONFLICT &&
+		core.SetClockRunMode(GAKUMOTION_RUN_RECORDING) == GAKU_E_CONFLICT &&
+		core.ConfigureClock(GAKUMOTION_CLOCK_EXTERNAL, 60, 1) == GAKU_E_CONFLICT &&
+		core.NotifyFrameRendered(0, 0, 1) == GAKU_E_CONFLICT, "manual capture rejects external clock writes");
+	core.ReleaseCapture();
+	Check(core.AcquireRecordingLease("lockstep", 60, 1, &lease) == GAKU_OK &&
+		!core.ReserveCapture(false) && core.SetClockAutoMode(true) == GAKU_E_CONFLICT &&
+		core.NotifyFrameRendered(0, 0, 1) == GAKU_E_CONFLICT, "an external owner cannot be bypassed");
+	core.ReleaseCapture();
+	Check(core.ReleaseRecordingLease(lease) == GAKU_OK, "foreign lease left intact");
+	player.clockConfig.source = performance::ClockSource::FixedStep;
+	Check(!core.ReserveCapture(false), "fixed step is incompatible with realtime video");
+	player.clockConfig = {};
+	f.LoadSyntheticClip();
+	Check(core.AcquireRecordingLease("lockstep", 60, 1, &lease) == GAKU_OK &&
+		core.RecordingBegin(lease, player.TimelineDuration()) == GAKU_OK &&
+		core.NotifyFrameRendered(lease, 0, 1) == GAKU_OK &&
+		player.state == PlaybackState::Paused && player.endHeld && !player.finished &&
+		player.currentTime == player.TimelineDuration(), "external capture finishes without playlist or actor release");
+	Check(core.RecordingBegin(lease, 1.) == GAKU_OK && !player.endHeld && player.currentTime == 1 &&
+		core.RecordingStop(lease) == GAKU_OK && core.ReleaseRecordingLease(lease) == GAKU_OK,
+		"new external take clears the prior hold and releases its own lease");
+	int actor{}, second{};
+	SceneActorObservation first;
+	first.actor = &actor;
+	first.instanceId = 1;
+	core.sceneActorRegistry.Publish({first});
+	core.initialized = core.controlActive = true;
+	core.performancePanel.writable = true;
+	core.currentActor = &actor;
+	player.state = PlaybackState::Preview;
+	Check(!core.CanStartCapture(), "unbound cast cannot start a whole take");
+	player.controller.targetActor = &actor;
+	player.SyncClockState(2);
+	player.audioSourceDuration = 5.f;
+	static int starts{};
+	starts = 0;
+	player.fnPlayAudio = [](const std::string&) { ++starts; };
+	Check(core.CanStartCapture() && core.ReserveCapture(true) && !core.CaptureShouldStop() &&
+		player.currentTime == 2 && player.state == PlaybackState::Preview && !starts,
+		"waiting for encoder preserves the current position");
+	Check(core.StartCapturePlayback() && !core.StartCapturePlayback() && starts == 1 &&
+		player.currentTime == 0 && player.state == PlaybackState::Playing, "starts with audio exactly once from zero");
+	player.AdvancePerformance(4.25f);
+	Check(!core.CaptureShouldStop(), "longer soundtrack runs to completion");
+	player.AdvancePerformance(2);
+	Check(core.CaptureShouldStop() && player.state == PlaybackState::Paused && !player.finished &&
+		player.currentTime == 5 && player.loop && core.playlist.mode == PlaylistMode::SingleLoop,
+		"late frame holds the end without looping or advancing the playlist");
+	core.EndCapturePlayback();
+	Check(core.captureReserved && !core.ReserveCapture(false) &&
+		core.AcquireRecordingLease("lockstep", 60, 1, &lease) == GAKU_E_CONFLICT,
+		"encoder drain keeps the reservation");
+	core.ReleaseCapture();
+	player.Play();
+	Check(player.state == PlaybackState::Playing && player.currentTime == 0 && !player.endHeld,
+		"replaying a completed take starts immediately at zero");
+	player.AdvancePerformance(1);
+	Check(player.state == PlaybackState::Playing && player.currentTime == 1, "normal looping resumes");
+	Check(core.ReserveCapture(false), "manual take while playing");
+	player.AdvancePerformance(1);
+	core.ReleaseCapture();
+	Check(player.state == PlaybackState::Playing && player.currentTime == 2, "manual release does not pause or seek");
+
+	Check(core.ReserveCapture(true), "reserve before track change");
+	++core.loadedMotionGeneration;
+	Check(core.CaptureShouldStop() && !core.StartCapturePlayback(), "stale start cannot rewind a replacement song");
+	core.ReleaseCapture();
+	Check(core.ReserveCapture(true) && core.StartCapturePlayback(), "reserve after replacement");
+	++core.loadedMotionGeneration;
+	core.ReleaseCapture();
+	Check(player.state == PlaybackState::Playing && !player.capturePlayOnce, "release leaves replacement playing");
+	Check(core.ReserveCapture(true) && core.StartCapturePlayback(), "start before seek");
+	player.Seek(2.5f);
+	Check(core.CaptureShouldStop(), "seek interrupts the take");
+	core.EndCapturePlayback();
+	Check(player.state == PlaybackState::Paused && player.currentTime == 2.5f, "stop pauses the owned take");
+	player.Resume();
+	core.ReleaseCapture();
+	Check(player.state == PlaybackState::Playing, "late release does not pause a user restart");
+	Check(core.ReserveCapture(true) && core.StartCapturePlayback(), "start before scene change");
+	++core.injectionSession;
+	Check(core.CaptureShouldStop(), "scene change interrupts recording");
+	core.ReleaseCapture();
+
+	SceneActorObservation other;
+	other.actor = &second;
+	other.instanceId = 2;
+	core.sceneActorRegistry.Publish({first, other});
+	core.formation.active = true;
+	core.formation.actorEpoch = core.sceneActorRegistry.Epoch();
+	for (const auto& entry : core.sceneActorRegistry.Entries())
+	{
+		auto& slot = core.formation.slots.emplace_back();
+		slot.occupied = true;
+		slot.actorToken = entry.token;
+		auto& track = core.formationTracks[entry.token];
+		track = std::make_unique<MotionPlayer>();
+		track->clip.total_frames = 240;
+		track->clip.duration_seconds = entry.actor == &second ? 8.f : 4.f;
+	}
+	core.UpdateFormationDuration();
+	core.playlist.mode = PlaylistMode::ListLoop;
+	player.loop = false;
+	Check(core.ReserveCapture(true) && core.StartCapturePlayback(), "ensemble take starts");
+	player.AdvancePerformance(6);
+	Check(!core.CaptureShouldStop(), "longer secondary track extends recording");
+	player.AdvancePerformance(3);
+	Check(core.CaptureShouldStop() && !player.finished && player.currentTime == 8 &&
+		!player.loop && core.playlist.mode == PlaylistMode::ListLoop, "ensemble stops without selecting the next song");
+	core.ReleaseCapture();
+	for (const auto& kv : core.formationTracks)
+		Check(kv.second->state == PlaybackState::Paused && kv.second->currentTime == 8, "ensemble clocks retained");
+}
 
 static void TestWireFraming()
 {
@@ -484,8 +871,9 @@ static void TestFacialPositionSettings()
 	Check(f.Ok(f.Req("position.set", "{\"x\":0.5,\"y\":1,\"z\":-2}")), "position.set accepted");
 	const auto* position = f.FindCommand(Core::GuiAction::InitialPosition);
 	Check(position && position->position.y == 1.0f && position->position.z == -2.0f, "position forwarded");
-	Check(f.ErrorCode(f.Req("position.set", "{\"x\":11,\"y\":0,\"z\":0}")) == "invalid_params",
-		"position beyond 10m rejected");
+	Check(f.Ok(f.Req("position.set", R"({"x":11,"y":-256,"z":256})")), "initial XYZ accepts both 256m limits");
+	Check(f.ErrorCode(f.Req("position.set", R"({"x":256.01,"y":0,"z":0})")) == "invalid_params",
+		"initial position beyond 256m rejected");
 	Check(f.Ok(f.Req("position.save")), "position.save accepted");
 	Check(f.FindCommand(Core::GuiAction::SaveInitialPosition) != nullptr, "position.save queued");
 
@@ -1962,6 +2350,116 @@ static void TestCoverEditingScreenshotAndDuplicateTitleImport(ImportAttributionC
 	fs::remove_all(root, ec);
 }
 
+static void TestPerformancePanel()
+{
+	BeginTest("performance panel mailbox");
+	Fixture f;
+	auto& p = f.core.performancePanel;
+	p.epoch = f.core.sceneActorRegistry.Epoch();
+	p.live = p.viewing = true;
+	p.duration = 100;
+	const auto now = std::chrono::steady_clock::now();
+	p.output.Sample(200,now);
+	p.output.Sample(230,now+std::chrono::milliseconds(500));
+	Check(p.output.frames==30 && p.output.fps==60,"rendered frames use elapsed wall time");
+	p.output.Sample(230,now+std::chrono::seconds(1));
+	Check(p.output.frames==30 && p.output.fps==0,"no new frame while stalled");
+	p.output.Sample(2,now+std::chrono::seconds(2));
+	Check(p.output.frames==0 && p.output.fps<0,"reset render counter");
+	const auto send = [&](std::string action, double value, int revision=1) {
+		return f.Req("performance.control", "{\"action\":\"" + action +
+			"\",\"value\":" + std::to_string(value) + ",\"key\":\"17\",\"revision\":" + std::to_string(revision) + "}");
+	};
+	Check(!f.Ok(send("takeover",1)), "commands require a current panel");
+	Check(f.Ok(f.Req("performance.get")), "panel snapshot");
+	Check(!f.Ok(send("seek",101)) && !f.Ok(send("lead",0.4)) && !f.Ok(send("unknown",1)), "reject invalid controls");
+	Check(!f.Ok(send("step",0)) && !f.Ok(send("step",29.5)), "reject invalid frame grid");
+	Check(f.Ok(send("step",-60)) && p.pending=="step", "queue a native frame step");
+	p.pending.clear();
+	Check(!f.Ok(send("seek",1,2)), "reject stale revision");
+	Check(f.Ok(send("seek",32)) && p.pending=="seek" && p.value==32 && !p.dispatch, "queue seek without touching Unity");
+	Check(!f.Ok(send("takeover",1)), "one outstanding command");
+	p.pending.clear();
+	Check(f.Ok(send("takeover",1)), "explicit session takeover");
+	p.pending.clear();
+	const auto filter = [&](bool enabled) {
+		return f.Req("performance.control", std::string(R"({"action":"effect","key":"paraffin","revision":1,"value":)") +
+			(enabled ? "1}" : "0}"));
+	};
+	p.live = false;
+	p.writable = true;
+	const auto drag = [&](std::string key, double value) {
+		return f.Req("performance.control", R"({"action":"effect","revision":1,"key":")" + key +
+			R"(","value":)" + std::to_string(value) + "}");
+	};
+	for (const auto key : {"key","fill","rim","weight","keyX","keyY","rimX","rimY","share","axis","keyColor"}) {
+		f.core.effects.lockAxis = false;
+		Check(f.Ok(drag(key,0)) && f.Ok(drag(key,1)) && p.pending=="effect" && p.key==key &&
+			p.value==1 && !p.dispatch, "same drag replaces a pending sample");
+		Check(!f.Ok(drag("fillColor",0)) && !f.Ok(drag(key,20000000)) && p.key==key && p.value==1,
+			"other or invalid writes cannot overwrite the final value");
+		p.dispatch = true;
+		Check(!f.Ok(drag(key,0)) && p.value==1, "dispatched commands cannot be overwritten");
+		f.core.SetPerformanceOption(p.key,p.value);
+		p.dispatch = false;
+		p.pending.clear();
+	}
+	Check(f.core.actorLightingStrengths.key==1 && f.core.actorLightingStyle.weight==1 &&
+		f.core.actorLightingStyle.rimAngle.y==1, "last legal values applied to lighting");
+	f.core.effects.paraffinReady = false;
+	Check(!f.Ok(filter(false)), "unavailable Photography filter fails closed");
+	f.core.effects.paraffinReady = true;
+	for (const bool enabled : {false, true}) {
+		Check(f.Ok(filter(enabled)) && p.pending == "effect" && p.key == "paraffin" &&
+			!p.active && !p.sessionEnabled, "Photography filter does not take over Live");
+		f.core.SetPerformanceOption(p.key, p.value);
+		p.pending.clear();
+		Check(f.core.effects.paraffin == enabled && !f.core.effects.photoDof &&
+			!f.core.ValidEffect("autoProps", 1), "Photography filter leaves depth of field and Live props independent");
+	}
+	GakuMotion::VisualHandoff::Request(1);
+	Check(!f.Ok(filter(false)), "handoff blocks Photography filter");
+	GakuMotion::VisualHandoff::Request(0);
+	p.live = true;
+	Check(!f.Ok(filter(false)), "Live filter requires active takeover");
+	p.active=p.writable=true;
+	f.core.effects.paraffinReady = true;
+	for (const bool enabled : {false, true}) {
+		Check(f.Ok(filter(enabled)) && p.pending == "effect" && p.key == "paraffin" && p.value == int(enabled),
+			"Live filter command preserves native enable polarity");
+		f.core.SetPerformanceOption(p.key, p.value);
+		p.pending.clear();
+		const auto snapshot = f.Req("performance.get");
+		Check(snapshot.find(enabled ? "\"paraffin\":true" : "\"paraffin\":false") != std::string::npos &&
+			snapshot.find("\"paraffinReady\":true") != std::string::npos && !f.core.effects.liveDof,
+			"Live filter round trip leaves depth of field unchanged");
+	}
+	Check(!f.Ok(send("pause",1)), "no native pause during takeover");
+	p.viewing=false;
+	p.paused=false;
+	Check(!f.Ok(send("seek",7)), "no scene changes without confirmed pause");
+	p.paused=true;
+	Check(f.Ok(send("seek",7)) && p.value==7, "frozen Live seek");
+	p.pending.clear();
+	Check(f.Ok(send("step",30)), "frozen Live step");
+	p.pending.clear();
+	Check(!f.Ok(send("pause",0)) && !f.Ok(send("repeat",1)), "frozen Live cannot run");
+	p.writable=false;
+	Check(!f.Ok(send("seek",8)), "protected capture blocks seek");
+	Check(!f.Ok(filter(false)), "protected capture blocks Live filter changes");
+	p.writable=true;
+	Check(!f.Ok(send("actor",1)), "reject missing token");
+	p.actors.push_back({"17","actor","actor",false,true});
+	Check(f.Ok(send("actor",1)), "validated actor mask");
+	p.pending.clear();
+	p.props.push_back({"17","light","light",false,false});
+	Check(!f.Ok(send("prop",1)), "light cannot be hidden");
+	GakuMotion::VisualHandoff::Request(1);
+	Check(!f.Ok(send("actor",1)) && !f.Ok(send("scan",1)), "Actors handoff blocks visual operations");
+	GakuMotion::VisualHandoff::Request(0);
+	Check(f.Ok(send("scan",0)) && p.pending=="scan", "scan is independent of hiding");
+}
+
 static void TestM4PortraitsAndFormation()
 {
 	BeginTest("m4_portraits_and_formation");
@@ -2013,6 +2511,13 @@ static void TestM4PortraitsAndFormation()
 	const auto* fm = res ? res->Find("formation") : nullptr;
 	Check(fm && fm->Find("slotCount")->numberValue == 2.0, "formation snapshot present with 2 slots");
 	Check(f.Ok(f.Req("formation.selectSlot", "{\"slotIndex\":1}")), "formation.selectSlot ok");
+	Check(f.Ok(f.Req("formation.setSlotOffset", R"({"slotIndex":1,"x":-256,"y":10.01,"z":256,"yawDegrees":30})")),
+		"formation accepts XYZ beyond 10m through both limits");
+	f.core.ProcessPendingGuiCommands();
+	const auto moved = f.core.formation.slots[1].offset;
+	Check(moved.x == -256 && moved.y == 10.01f && moved.z == 256, "full XYZ reaches the selected runtime slot");
+	Check(f.ErrorCode(f.Req("formation.setSlotOffset", R"({"slotIndex":1,"x":0,"y":-256.01,"z":0})")) == "invalid_params",
+		"formation rejects a coordinate below -256m");
 	Check(f.Ok(f.Req("formation.setSlotOffset", "{\"slotIndex\":1,\"x\":0.75,\"y\":0,\"z\":-0.5,\"yawDegrees\":30}")),
 		"formation.setSlotOffset ok");
 	f.core.ProcessPendingGuiCommands();
@@ -2024,8 +2529,51 @@ static void TestM4PortraitsAndFormation()
 		if (ev.Find("name") && ev.Find("name")->stringValue == "formation.changed") sawFormationEvent = true;
 	}
 	Check(sawFormationEvent, "formation.changed emitted on tick");
+	f.events.clear();
+	Check(f.ErrorCode(f.Req("formation.hideUnbound", R"({"value":1})")) == "invalid_params",
+		"visibility requires a boolean");
+	Check(f.Ok(f.Req("formation.hideUnbound", R"({"value":false})")) && !f.core.hideUnboundPhotographyActors,
+		"visibility preference updates without editing slots");
+	f.bridge->OnUiTick();
+	Check(std::any_of(f.events.begin(), f.events.end(), [](const auto& event) {
+		return event.find("formation.changed") != std::string::npos &&
+			event.find("\"hideUnboundPhotographyActors\":false") != std::string::npos;
+	}), "visibility-only change reaches other panels");
+	GakuMotion::VisualHandoff::Request(1);
+	auto waiting = f.Req("state.get");
+	Check(waiting.find("\"visualHandoff\":1") != std::string::npos, "pending handoff reported");
+	GakuMotion::VisualHandoff::Request(0);
+	Check(f.Req("state.get").find("\"visualHandoff\":0") != std::string::npos,
+		"handback reported without changing the preference");
 	Check(!f.Ok(f.Req("formation.swapSlots", "{\"fromSlotIndex\":0,\"toSlotIndex\":99}")),
 		"formation.swapSlots rejects out-of-range index");
+	f.core.currentMotionIndex=0;
+	f.core.loadedMotionKey="grp";
+	f.core.player.controller.SetTargetActor(&a1);
+	f.core.player.clip.total_frames=150;
+	f.core.player.state=PlaybackState::Preview;
+	f.core.performancePanel.writable=true;
+	auto& formation=f.core.formation;
+	const std::string align=R"({"slotIndex":1,"operation":"align","motion":"","song":"grp","token":)" +
+		std::to_string(formation.slots[1].actorToken) + ",\"epoch\":" + std::to_string(formation.actorEpoch) + "}";
+	Check(f.Ok(f.Req("formation.selectSlot",align)), "queue alignment for current actor");
+	++f.core.loadedMotionGeneration;
+	f.core.ProcessPendingGuiCommands();
+	Check(formation.slots[1].offset.x==0.75f,"ignore alignment queued before reload");
+	Check(f.Ok(f.Req("formation.selectSlot",align)), "accept fresh alignment");
+	f.core.ProcessPendingGuiCommands();
+	Check(formation.slots[1].offset.x==0.5f, "align without selecting or binding");
+	Check(f.Req("state.get").find("\"hasTrackMotion\":true")!=std::string::npos,"preview shows bound master");
+	f.bridge->OnUiTick();
+	f.events.clear();
+	f.core.StopPerformance();
+	f.bridge->OnUiTick();
+	Check(!f.Ok(f.Req("formation.selectSlot",align)) &&
+		f.Req("state.get").find("\"hasTrackMotion\":true")==std::string::npos,
+		"unload hides cached tracks and rejects automatic assignment");
+	Check(std::any_of(f.events.begin(), f.events.end(), [](const auto& event) {
+		return event.find("formation.changed")!=std::string::npos && event.find("\"hasTrackMotion\":true")==std::string::npos;
+	}),"unload refreshes binding badges without a roster change");
 }
 
 static void TestAsyncTrackCoverCache()
@@ -2492,6 +3040,9 @@ int main()
 {
 	std::setvbuf(stdout, nullptr, _IONBF, 0);
 	TestWireFraming();
+	TestRealtimeCaptureTransport();
+	TestStageCaptureBridge();
+	TestOfflineCaptureBridge();
 	TestHelloCapabilities();
 	TestStateSnapshot();
 	TestTransportQueue();
@@ -2523,6 +3074,7 @@ int main()
 	TestCoverEditingScreenshotAndDuplicateTitleImport(ImportAttributionCase::LegacySingleTrack);
 	TestCoverEditingScreenshotAndDuplicateTitleImport(ImportAttributionCase::CommittedWithConcurrentTrack);
 	TestCoverEditingScreenshotAndDuplicateTitleImport(ImportAttributionCase::LegacyAmbiguous);
+	TestPerformancePanel();
 	TestM4PortraitsAndFormation();
 	TestAsyncTrackCoverCache();
 	TestPerSlotTimingAndRootOriginProbe();

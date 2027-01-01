@@ -1,15 +1,5 @@
-import { useState } from 'react'
+import { LibraryFolders } from '../components/LibraryFolders'
 import { RiFolderOpenFill } from '@remixicon/react'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
@@ -50,6 +40,8 @@ function StudioFocusSettings() {
   const notice = useMotionStore((state) => state.camera.notice)
   const supported = useMotionStore((state) => state.capabilities.includes('camera.set'))
   const canSave = useMotionStore((state) => state.capabilities.includes('camera.save'))
+  // The acknowledgement returns the native float's exact value.
+  const setDistance = (distance: number) => motionStore.patchCameraDraft({ studioFocusDistance: Math.fround(distance) })
 
   const focusOptions = Object.fromEntries(
     STUDIO_FOCUS_MODES.map((_, index) => [String(index), studioFocusModeLabel(lang, index)]),
@@ -89,10 +81,8 @@ function StudioFocusSettings() {
             step={0.05}
             unit="m"
             disabled={!supported}
-            onCommit={(studioFocusDistance) => {
-              // The acknowledgement returns the native float's exact value.
-              motionStore.patchCameraDraft({ studioFocusDistance: Math.fround(studioFocusDistance) })
-            }}
+            onChange={setDistance}
+            onCommit={setDistance}
           />
         </PropertyRow>
       )}
@@ -148,22 +138,17 @@ export function SettingsPage() {
   const capabilities = useMotionStore((state) => state.capabilities)
   const physicsSupported = capabilities.includes('settings.setPhysics')
   const openFolderSupported = capabilities.includes('library.openFolder')
-  const rebakeSupported = capabilities.includes('library.rebakeAll')
-  const playback = useMotionStore((state) => state.player.state)
   const importProgress = useMotionStore((state) => state.importProgress)
   const previousRebakeResult = useMotionStore((state) => state.rebakeResult)
   const maintenanceBusy = useMotionStore((state) => state.library.refreshing || state.importUi.visible)
-  const [rebakeOpen, setRebakeOpen] = useState(false)
-  const playbackBlocksRebake = playback === 'playing' || playback === 'paused'
-  const canRebake = rebakeSupported && !playbackBlocksRebake && !importProgress?.active && !maintenanceBusy
   const rebakeStatus = importProgress?.stage === 'REBAKE' ? importProgress : previousRebakeResult
 
   return (
-    <div className="mx-auto max-w-4xl space-y-4" data-testid="settings-page">
+    <div className="mx-auto max-w-4xl space-y-4" data-gm-group="settings" data-testid="settings-page">
       <h1 className="text-title font-semibold tracking-tight text-foreground">{t(lang, 'settings.title')}</h1>
 
       {/* Physics & Runtime */}
-      <PropertySection
+      <PropertySection moduleId="engine"
         title={t(lang, 'settings.physicsSectionTitle')}
         badge={!physicsSupported ? <PendingBadge /> : undefined}
       >
@@ -203,7 +188,7 @@ export function SettingsPage() {
       </PropertySection>
 
       {/* Keyboard Shortcuts (Progressive disclosure) */}
-      <CollapsiblePropertySection
+      <CollapsiblePropertySection moduleId="shortcuts"
         title={t(lang, 'settings.shortcutsTitle')}
         defaultOpen
         summary={t(lang, 'settings.shortcutsSummary', {
@@ -259,8 +244,9 @@ export function SettingsPage() {
         </div>
       </CollapsiblePropertySection>
 
+      {capabilities.includes('settings.folders') && <LibraryFolders />}
       {/* Workspace & Developer Options */}
-      <PropertySection title={t(lang, 'settings.workspaceTitle')}>
+      <PropertySection moduleId="workspace" title={t(lang, 'settings.workspaceTitle')}>
         <PropertyRow
           label={t(lang, 'settings.motionsRoot')}
           description={<code className="font-mono text-xs">{motionsRoot || 'gakumas-local/motions'}</code>}
@@ -277,53 +263,23 @@ export function SettingsPage() {
           </Button>
         </PropertyRow>
 
-        <PropertyRow
-          label={t(lang, 'settings.rebakeLabel')}
-          description={
-            rebakeStatus ? (
+        {rebakeStatus && (
+          <PropertyRow
+            label={t(lang, 'settings.rebakeLabel')}
+            description={
               <span role="status" className="whitespace-pre-line">
                 {rebakeStatus.errorDetail || rebakeStatus.statusText}
               </span>
-            ) : t(lang, playbackBlocksRebake ? 'settings.rebakeStop' : 'settings.rebakeRecommended')
-          }
-        >
-          {!rebakeSupported && <PendingBadge />}
-          {(rebakeStatus?.finished || previousRebakeResult) && (
-            <Button variant="outline" size="sm" disabled={maintenanceBusy || importProgress?.active}
-              onClick={() => motionStore.showRebakeResult()}>
-              {t(lang, 'settings.rebakeViewResult')}
-            </Button>
-          )}
-          <Button variant="outline" size="sm" disabled={!canRebake} onClick={() => setRebakeOpen(true)}>
-            {t(lang, 'settings.rebakeAction')}
-          </Button>
-        </PropertyRow>
-        <AlertDialog open={rebakeOpen} onOpenChange={setRebakeOpen}>
-          <AlertDialogContent className="max-h-[calc(100%-2rem)] w-[calc(100%-2rem)] overflow-y-auto rounded-lg">
-            <AlertDialogHeader>
-              <AlertDialogTitle>{t(lang, 'settings.rebakeTitle')}</AlertDialogTitle>
-              <AlertDialogDescription className="space-y-3">
-                <strong className="block rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-foreground">
-                  {t(lang, 'settings.rebakeIrreversible')}
-                </strong>
-                <span className="block">{t(lang, 'settings.rebakeConfirm')}</span>
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>{t(lang, 'app.cancel')}</AlertDialogCancel>
-              <AlertDialogAction
-                className="border border-destructive/70 bg-destructive/20 text-foreground hover:bg-destructive/30"
-                disabled={!canRebake}
-                onClick={() => {
-                  setRebakeOpen(false)
-                  void motionStore.rebakeLibrary()
-                }}
-              >
-                {t(lang, 'settings.rebakeStart')}
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
+            }
+          >
+            {(rebakeStatus.finished || previousRebakeResult) && (
+              <Button variant="outline" size="sm" disabled={maintenanceBusy || importProgress?.active}
+                onClick={() => motionStore.showRebakeResult()}>
+                {t(lang, 'settings.rebakeViewResult')}
+              </Button>
+            )}
+          </PropertyRow>
+        )}
 
         <PropertyRow label={t(lang, 'settings.developerMode')} htmlFor="developer-mode">
           <span className="rounded-[4px] border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-micro text-muted-foreground">

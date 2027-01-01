@@ -5,9 +5,10 @@ import {
   RiPlayFill,
   RiRepeatFill,
   RiRepeatOneFill,
-  RiRewindFill,
+  RiSkipBackFill,
   RiShuffleFill,
-  RiSpeedFill,
+  RiSkipForwardFill,
+  RiEyeLine,
   RiStopFill,
 } from '@remixicon/react'
 import { Button } from '@/components/ui/button'
@@ -63,7 +64,6 @@ export function TransportBar() {
   const clockRunMode = useMotionStore((state) => state.clock.runMode)
   const audioEffect = useMotionStore((state) => state.audioEffect)
   const capabilities = useMotionStore((state) => state.capabilities)
-  const seekStepSeconds = useMotionStore((state) => state.seekStepSeconds)
   const precisionOpen = useMotionStore((state) => state.precisionPanelOpen)
   const precisionJumpOpen = useMotionStore((state) => state.precisionJumpOpen)
   const scrubActive = useMotionStore((state) => state.scrub.active)
@@ -75,6 +75,7 @@ export function TransportBar() {
   const duration = player.duration > 0 ? player.duration : 0
   const scrubEnabled = hasClip && duration > 0 && supports('player.scrubBegin')
   const transportSupported = supports('player.play')
+  const canStep = hasClip && !scrubActive && supports('player.stepFrame')
 
   const isPlaying = player.state === 'playing'
   const isPaused = player.state === 'paused'
@@ -126,7 +127,7 @@ export function TransportBar() {
         />
 
         {/* Main 3-Zone Player Bar */}
-        <div className="flex min-h-[72px] items-center justify-between gap-4 px-5 py-2.5">
+        <div className="gm-transport flex min-h-[68px] items-center justify-between gap-4 px-5 py-2.5">
           {/* Left: Album cover + Title + Status */}
           <div className="flex min-w-0 flex-1 items-center gap-3">
             {currentEntry ? (
@@ -175,7 +176,8 @@ export function TransportBar() {
                 )}
                 {!supports('player.scrubBegin') && <PendingBadge />}
               </div>
-              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+                <span className="shrink-0 text-micro">{lang === 'en' ? 'Follow lead' : lang === 'ja' ? 'メインに追従' : lang === 'zh-TW' ? '跟隨主角色' : '跟随主角色'}</span>
                 <span className="truncate">
                   {currentSubtitle || (hasClip ? t(lang, 'transport.loadedState') : '')}
                 </span>
@@ -183,8 +185,8 @@ export function TransportBar() {
             </div>
           </div>
 
-          {/* Center: PlayMode hot-toggle + Rewind + Play/Pause + Fast-Forward + Preview First Frame */}
-          <div className="flex shrink-0 items-center gap-1.5">
+          {/* Center: play mode, frame stepping, playback, first frame and unload */}
+          <div className="gm-controls flex shrink-0 items-center gap-1.5">
             <IconTooltip label={t(lang, 'transport.playModeTooltip', { mode: currentPlayModeLabel })}>
               <Button
                 type="button"
@@ -200,17 +202,17 @@ export function TransportBar() {
               </Button>
             </IconTooltip>
 
-            <IconTooltip label={t(lang, 'transport.rewindTooltip', { seconds: seekStepSeconds })}>
+            <IconTooltip label={t(lang, 'precision.prevFrame') + ' (Shift + ←)'}>
               <Button
                 type="button"
                 variant="ghost"
                 size="icon"
                 className="size-9 rounded-md text-foreground/85 hover:bg-accent"
-                aria-label={t(lang, 'transport.rewindAria')}
-                disabled={!hasClip || !supports('player.seek')}
-                onClick={() => void motionStore.seekRelative(-seekStepSeconds)}
+                aria-label={t(lang, 'precision.prevFrame')}
+                disabled={!canStep}
+                onClick={() => void motionStore.stepFrame(-1)}
               >
-                <RiRewindFill className="size-[18px]" />
+                <RiSkipBackFill className="size-[18px]" />
               </Button>
             </IconTooltip>
 
@@ -236,20 +238,21 @@ export function TransportBar() {
               </Button>
             </IconTooltip>
 
-            <IconTooltip label={t(lang, 'transport.forwardTooltip', { seconds: seekStepSeconds })}>
+            <IconTooltip label={t(lang, 'precision.nextFrame') + ' (Shift + →)'}>
               <Button
                 type="button"
                 variant="ghost"
                 size="icon"
                 className="size-9 rounded-md text-foreground/85 hover:bg-accent"
-                aria-label={t(lang, 'transport.forwardAria')}
-                disabled={!hasClip || !supports('player.seek')}
-                onClick={() => void motionStore.seekRelative(seekStepSeconds)}
+                aria-label={t(lang, 'precision.nextFrame')}
+                disabled={!canStep}
+                onClick={() => void motionStore.stepFrame(1)}
               >
-                <RiSpeedFill className="size-[18px]" />
+                <RiSkipForwardFill className="size-[18px]" />
               </Button>
             </IconTooltip>
 
+            <span aria-hidden="true" className="mx-1 h-4 w-px bg-border" />
             <IconTooltip label={t(lang, 'transport.previewFirstFrameTooltip')}>
               <Button
                 type="button"
@@ -259,6 +262,19 @@ export function TransportBar() {
                 aria-label={t(lang, 'transport.previewFirstFrame')}
                 disabled={!hasClip || !supports('player.seekFrame') || scrubActive}
                 onClick={() => void motionStore.seekFrame('0')}
+              >
+                <RiEyeLine className="size-4" />
+              </Button>
+            </IconTooltip>
+            <IconTooltip label={t(lang, 'transport.stopTooltip')}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="size-9 rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                aria-label={t(lang, 'transport.unload')}
+                disabled={!hasClip || !supports('player.stop') || scrubActive}
+                onClick={() => void motionStore.stop()}
               >
                 <RiStopFill className="size-[18px]" />
               </Button>

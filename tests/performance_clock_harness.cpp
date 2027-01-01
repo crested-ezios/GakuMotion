@@ -299,10 +299,11 @@ static void TestMotionPlayerAdapter()
         "native-rate loop retains stop/reopen transport");
     player.loop = false;
     clock.SetPlaybackRate(2); clock.Seek(PerformanceTime{19.9}); tick(0.2f);
-    Check(clock.Paused() && clock.Time().seconds == 0 && player.finished && player.state == PlaybackState::Stopped,
-        "non-loop finish retains stop/finished behavior");
+    Check(clock.Paused() && clock.Time().seconds == 20 && player.finished && player.endHeld &&
+        player.state == PlaybackState::Paused, "non-loop finish keeps the last pose and signals the playlist once");
     clock.Seek(PerformanceTime{100});
-    Check(clock.Time().seconds == 20 && player.IsPreviewing(), "adapter preserves legacy seek upper bound and preview");
+    Check(clock.Time().seconds == 20 && clock.Paused() && !player.endHeld && !player.finished,
+        "manual seek clamps at the endpoint and supersedes the end hold");
     clock.Seek(PerformanceTime{-2});
     Check(clock.Time().seconds == 0 && !clock.Seek(PerformanceTime{inf}), "adapter validates seeks before narrowing");
     player.timing.motion = {2, 1};

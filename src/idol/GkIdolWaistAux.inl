@@ -277,6 +277,8 @@ namespace GakuMotion
 			// 避免多项式在未见姿态上的自由外插。
 			if (angleDeg > 180.0f) angleDeg = 180.0f;
 			else if (angleDeg < -180.0f) angleDeg = -180.0f;
+			if (forearmHContinuity)
+				angleDeg = aux_model::BlendUpperArmHalfTurn(m, srcLocal[hid], angleDeg);
 
 			const float half = angleDeg * 0.5f * 0.01745329252f;
 			const float s = std::sin(half);

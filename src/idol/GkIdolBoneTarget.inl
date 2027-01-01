@@ -2,7 +2,7 @@ namespace GakuMotion
 {
 	inline bool IdolController::ComputeMainBoneTarget(IdolBoneBinding& b, const MotionClip& clip, size_t i, int hid, void* trans,
 	                                                  const Quaternion& rVmd, const Quaternion& rRestRel, const Quaternion& curActorRot,
-	                                                  bool overridesActive, bool hasDynamicArm,
+	                                                  const BoneRotationOffset* edit, bool hasDynamicArm,
 	                                                  const Quaternion& qArmLeft, const Quaternion& qArmRight,
 	                                                  const std::array<Quaternion, 64>& writtenWorldRots,
 	                                                  const std::array<bool, 64>& writtenWorldRotValid,
@@ -252,50 +252,14 @@ namespace GakuMotion
 			rTarget = parentWorld * gkLocalOut;
 		}
 
-		// 4a. 覆盖表注入：local = 局部后乘；world = 世界左乘
-		//
-		// In the gkclip path the quantity actually written is gkLocalOut
-		// (see the write at the bottom of this loop), so the correction has
-		// to be applied to BOTH: gkLocalOut for the local write, rTarget for
-		// the aux solver and writtenWorldRots[]. Correcting only rTarget --
-		// which is what an earlier revision did -- silently discarded every
-		// override and every dynamic-arm offset for .gkclip playback.
-		if (overridesActive)
+		// A gkclip World edit needs the live parent and the completed local
+		// rotation. Apply it just before the transform write in GkIdolPose.
+		if (edit && !(isGkClip && edit->spaceWorld))
 		{
-			if (const BoneRotationOffset* off = boneOverrides->Find(hid, clip.bones[i].name))
-			{
-				const Quaternion qOff = off->Resolve();
-				rTarget = off->spaceWorld ? (qOff * rTarget) : (rTarget * qOff);
-				if (isGkClip)
-				{
-					// A world-space offset cannot be pushed into a local
-					// write; convert it to the bone's parent frame first.
-					// Quaternions commute with the parent extraction only if
-					// the offset is conjugated by the parent, so do it
-					// explicitly rather than silently dropping the override.
-					// writtenWorldRots[] is hid-indexed -> bone_parent_hids,
-					// for the same reason as the main path above.
-					//
-					// 2026-10-07: this seeded the parent with curActorRot, the
-					// same defect fixed in the main path above -- curActorRot
-					// is the actor ROOT's orientation, not a bone's, and
-					// seeding a bone chain with it injects a rigid Ry(90).
-					// A chain root's world rotation is its local, full stop.
-					const int pHid = (i > 0 && i < clip.bone_parent_hids.size())
-						                 ? clip.bone_parent_hids[i]
-						                 : -1;
-					Quaternion parentWorld = Quaternion::Identity();
-					if (pHid >= 0 && pHid < 64 && writtenWorldRotValid[pHid])
-					{
-						parentWorld = writtenWorldRots[pHid];
-					}
-					const Quaternion qOffLocal = parentWorld.Inverse() * qOff * parentWorld;
-					gkLocalOut = off->spaceWorld
-						             ? (qOffLocal * gkLocalOut)
-						             : (gkLocalOut * qOff);
-				}
-				++appliedOverrides;
-			}
+			const Quaternion qOff = edit->Resolve();
+			rTarget = edit->spaceWorld ? (qOff * rTarget) : (rTarget * qOff);
+			if (isGkClip) gkLocalOut = gkLocalOut * qOff;
+			++appliedOverrides;
 		}
 
 		// 4b. Optional Dynamic arm offset微调 (LeftUpperArm = 13, RightUpperArm = 14)

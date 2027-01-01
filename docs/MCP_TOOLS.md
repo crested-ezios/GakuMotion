@@ -136,9 +136,11 @@ GakuMotion 启动就绪后，会向 `GakuAutoTools` 的进程内注册表（`own
 ### 3.4 团曲与多人编排
 
 #### `motion.formation`
+
+主轨预览或暂停后，可用 `assign_track` 给已有角色绑定独立副轨。先从 status 读取副槽序号和当前 actorInstanceId，再传入动作库中的完整键名。例如 `{"action":"assign_track","slot_index":1,"actor_instance_id":1001,"motion_key":"synthetic-B"}`。槽序从 0 起，主槽受保护。重复指定相同绑定可安全重试，其他已有绑定不会被替换。不自动对齐，不修改站位。成功后检查 slots 的 hasTrack 与 bound。若客户端尚未刷新工具列表，可通过 gaku_call 调用 motion.formation。
 管理多人舞台的逻辑槽位、站位互换、每槽位世界偏移与朝向、以及超编槽位的动作来源复用。
 - **参数**：
-  - `action`（`"status" | "select_slot" | "swap_slots" | "set_offset" | "reset_offset" | "save_offset" | "set_source"`，默认 `"status"`）
+  - `action`（`"status" | "select_slot" | "swap_slots" | "set_offset" | "reset_offset" | "save_offset" | "set_source" | "assign_track"`，默认 `"status"`）
   - `slot_index`（别名 `slotIndex`，整数 `0..slotCount-1`）：用于 `select_slot`、`set_offset`、`reset_offset`、`save_offset`、`set_source`。
   - `from_slot` / `to_slot`（别名 `fromSlot` / `fromSlotIndex`、`toSlot` / `toSlotIndex`）：用于 `swap_slots`，需为两个不同有效槽位索引。
   - 位置与朝向（用于 `set_offset`，至少传坐标或 `yaw_degrees` 之一；未传字段保持该槽当前值）：

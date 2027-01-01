@@ -1168,7 +1168,7 @@ namespace GakuMotion::autotools
 					kOwnerPluginId,
 					"motion.formation",
 					"Query or update multi-idol StageFormation slot status, selection, swapping, offsets, and source reuse.",
-					R"({"type":"object","properties":{"action":{"type":"string","enum":["status","select_slot","swap_slots","set_offset","reset_offset","save_offset","set_source"],"default":"status"},"slot_index":{"type":"integer"},"from_slot":{"type":"integer"},"to_slot":{"type":"integer"},"source_slot_index":{"type":"integer"},"offset":{"type":["array","object"]},"x":{"type":"number"},"y":{"type":"number"},"z":{"type":"number"},"yaw_degrees":{"type":"number"}}})",
+					R"({"type":"object","properties":{"action":{"type":"string","enum":["status","select_slot","swap_slots","set_offset","reset_offset","save_offset","set_source","assign_track"],"default":"status"},"motion_key":{"type":"string"},"actor_instance_id":{"type":"integer"},"slot_index":{"type":"integer"},"from_slot":{"type":"integer"},"to_slot":{"type":"integer"},"source_slot_index":{"type":"integer"},"offset":{"type":["array","object"]},"x":{"type":"number"},"y":{"type":"number"},"z":{"type":"number"},"yaw_degrees":{"type":"number"}}})",
 					GAKU_AUTOTOOLS_THREAD_ANY,
 					0u,
 					&InvokeMotionFormation,
@@ -2078,7 +2078,33 @@ namespace GakuMotion::autotools
 				return MakeErrorJson(ControlErrorMessage(fmErr), ControlErrorName(fmErr), action);
 			}
 
-			if (action == "select_slot")
+			if (action == "assign_track")
+			{
+				int64_t index = 0, actor = 0;
+				const auto* key = args.Find("motion_key");
+				if (!IsFiniteInt(args.Find("slot_index"), index) || index <= 0 || index >= fm.slotCount ||
+					!IsFiniteInt(args.Find("actor_instance_id"), actor) || !actor ||
+					!key || !key->IsString() || key->stringValue.empty() ||
+					key->stringValue.size() >= KeyCapacity || key->stringValue.find('\0') != std::string::npos)
+					return MakeErrorJson("Provide secondary slot_index, actor_instance_id and motion_key", "InvalidArgument", action);
+				FormationSlot slot{};
+				if (cv1.getFormationSlot(fm.revision, static_cast<uint32_t>(index), sizeof(slot), &slot) != Error::Ok ||
+					!slot.occupied || slot.actorInstanceId != actor)
+					return MakeErrorJson("Formation actor changed", "StaleMotion", action);
+				Command cmd{};
+				PopulateControlTokens(cmd, st);
+				cmd.kind = CommandKind::FormationAssignTrack;
+				cmd.libraryRevision = st.libraryRevision;
+				cmd.formationRevision = fm.revision;
+				cmd.actorEpoch = fm.actorEpoch;
+				cmd.formation.slotIndex = static_cast<int32_t>(index);
+				std::snprintf(cmd.load.motionKey, sizeof(cmd.load.motionKey), "%s", key->stringValue.c_str());
+				Result res{};
+				const auto err = SubmitControlV1AndWait(cv1, cmd, res);
+				if (err != Error::Ok)
+					return MakeErrorJson(ControlErrorMessage(err), ControlErrorName(err), action);
+			}
+			else if (action == "select_slot")
 			{
 				int64_t slotIdx = -1;
 				if (!IsFiniteInt(FindAlias(args, "slot_index", "slotIndex"), slotIdx) ||
@@ -2310,26 +2336,12 @@ namespace GakuMotion::autotools
 				const auto& s = slots[i];
 				if (i) slotsJson += ",";
 				const bool occupied = (s.occupied != 0);
-				const bool hasTrack = occupied && motionLoaded;
-				const bool bound = hasTrack && (s.actorToken != 0 || s.actorInstanceId != 0);
-				const bool built = hasTrack || bound;
-				std::string sourceMode = "empty";
-				if (occupied)
-				{
-					if (hasTrack)
-					{
-						const int posCount = (std::max)(1, fm.trackPositionCount);
-						if (s.sourceSlotIndex < posCount)
-							sourceMode = "slot_" + std::to_string(s.sourceSlotIndex + 1);
-						else
-							sourceMode = "fallback_slot_" + std::to_string(posCount);
-					}
-					else
-					{
-						sourceMode = "unloaded";
-					}
-				}
-				slotsJson += "{\"index\":" + JNum(s.slotIndex) +
+				const bool hasTrack = occupied && s.reserved!=0;
+                const bool bound = st.playback != 0 && hasTrack && s.actorToken!=0;
+                const bool built = hasTrack;
+                const std::string sourceMode = !occupied ? "empty" : hasTrack ?
+                    "slot_"+std::to_string(s.reserved) : motionLoaded ? "unbound" : "unloaded";
+                slotsJson += "{\"index\":" + JNum(s.slotIndex) +
 					",\"slotIndex\":" + JNum(s.slotIndex) +
 					",\"occupied\":" + JBool(occupied) +
 					",\"actorToken\":" + JUInt(s.actorToken) +

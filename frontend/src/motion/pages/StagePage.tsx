@@ -1,3 +1,4 @@
+import { PerformanceControls } from '../components/PerformanceControls'
 import * as React from 'react'
 import {
   RiPaletteFill,
@@ -48,6 +49,7 @@ export function StagePage() {
   const rawNodes = useMotionStore((state) => state.stageNodes)
   const safeNodes = Array.isArray(rawNodes) ? rawNodes : []
   const supported = useMotionStore((state) => state.capabilities.includes('stage.set'))
+  const hasEffects = useMotionStore(s => s.capabilities.includes('performance.get') && s.capabilities.includes('performance.control'))
   const scanSupported = useMotionStore((state) => state.capabilities.includes('stage.scan'))
   const [scanning, setScanning] = React.useState(false)
   const [nodeFilter, setNodeFilter] = React.useState('')
@@ -79,11 +81,11 @@ export function StagePage() {
   }, [safeNodes, nodeFilter, lang])
 
   return (
-    <div className="mx-auto max-w-5xl space-y-4" data-testid="stage-page">
+    <div className="mx-auto max-w-5xl space-y-4" data-gm-group="stage" data-testid="stage-page">
       <h1 className="text-title font-semibold tracking-tight text-foreground">{t(lang, 'stage.title')}</h1>
 
       {/* Stage Context Overview */}
-      <PropertySection title={t(lang, 'stage.overviewTitle')}>
+      <PropertySection moduleId="scene" title={t(lang, 'stage.overviewTitle')}>
         <PropertyRow label={t(lang, 'stage.currentScene')}>
           <span className="rounded-[4px] border border-border bg-muted/60 px-2 py-0.5 text-xs text-foreground">
             {stage.sceneName ? localizeStageSceneName(lang, stage.sceneName) : t(lang, 'stage.defaultScene')}
@@ -113,8 +115,10 @@ export function StagePage() {
         )}
       </PropertySection>
 
+      {hasEffects && <PerformanceControls stageOnly />}
+
       {/* Stage Visual Controls */}
-      <PropertySection
+      <PropertySection moduleId="visual"
         title={t(lang, 'stage.visualTitle')}
         badge={!supported ? <PendingBadge /> : undefined}
       >
@@ -205,89 +209,90 @@ export function StagePage() {
       </PropertySection>
 
       {/* Advanced Scene Nodes */}
-      <CollapsiblePropertySection
-        title={t(lang, 'stage.advancedNodesTitle')}
-        badge={!supported ? <PendingBadge /> : undefined}
-        summary={safeNodes.length > 0 ? t(lang, 'stage.nodesScanned', { count: safeNodes.length }) : t(lang, 'stage.nodesUnscanned')}
-      >
-        <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Checkbox
-                id="stage-custom-nodes"
-                checked={settings.customNodeControl}
-                disabled={disabled}
-                onCheckedChange={(checked) => {
-                  const enabled = checked === true
-                  motionStore.patchStage({ customNodeControl: enabled })
-                  if (enabled && safeNodes.length === 0 && scanSupported) void triggerScan()
-                }}
-              />
-              <Label htmlFor="stage-custom-nodes">{t(lang, 'stage.customNodes')}</Label>
+      <PropertySection moduleId="nodes" title={t(lang, 'stage.advancedNodesTitle')}
+        badge={!supported ? <PendingBadge /> : undefined} divided={false} bodyClassName="p-3">
+        <CollapsiblePropertySection title={t(lang, 'stage.nodeManagement')} defaultOpen={false}
+          summary={safeNodes.length > 0 ? t(lang, 'stage.nodesScanned', { count: safeNodes.length }) : t(lang, 'stage.nodesUnscanned')}
+        >
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  id="stage-custom-nodes"
+                  checked={settings.customNodeControl}
+                  disabled={disabled}
+                  onCheckedChange={(checked) => {
+                    const enabled = checked === true
+                    motionStore.patchStage({ customNodeControl: enabled })
+                    if (enabled && safeNodes.length === 0 && scanSupported) void triggerScan()
+                  }}
+                />
+                <Label htmlFor="stage-custom-nodes">{t(lang, 'stage.customNodes')}</Label>
+              </div>
+
+              {settings.customNodeControl && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative">
+                    <RiSearchFill className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                      className="h-7 w-44 pl-7 text-xs"
+                      placeholder={t(lang, 'stage.filterNodesPlaceholder')}
+                      aria-label={t(lang, 'stage.filterNodesAria')}
+                      value={nodeFilter}
+                      onChange={(event) => setNodeFilter(event.target.value)}
+                    />
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-7 text-xs"
+                    disabled={!scanSupported || scanning}
+                    onClick={() => void triggerScan()}
+                  >
+                    <RiRefreshFill className={cn('size-3.5', scanning && 'animate-spin')} />
+                    {scanning ? t(lang, 'stage.scanning') : t(lang, 'stage.scanNodes')}
+                  </Button>
+                  {!scanSupported && <PendingBadge />}
+                </div>
+              )}
             </div>
 
             {settings.customNodeControl && (
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative">
-                  <RiSearchFill className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    className="h-7 w-44 pl-7 text-xs"
-                    placeholder={t(lang, 'stage.filterNodesPlaceholder')}
-                    aria-label={t(lang, 'stage.filterNodesAria')}
-                    value={nodeFilter}
-                    onChange={(event) => setNodeFilter(event.target.value)}
-                  />
+              <>
+                <p className="text-xs text-warning">{t(lang, 'stage.customNodesWarn')}</p>
+                <div className="max-h-72 divide-y divide-border/40 overflow-y-auto rounded-md border bg-background/60 p-1.5" data-testid="stage-node-tree">
+                  {filteredNodes.length === 0 ? (
+                    <p className="py-4 text-center text-xs text-muted-foreground">{t(lang, 'stage.noNodes')}</p>
+                  ) : (
+                    filteredNodes.map((node) => {
+                      const parentInactive = safeNodes.some(
+                        (candidate) => candidate.index === node.parentIndex && !candidate.currentlyActive,
+                      )
+                      return (
+                        <div
+                          key={node.index}
+                          className="flex items-center gap-2 rounded px-2 py-1 hover:bg-accent/45"
+                          style={{ paddingLeft: `${8 + node.depth * 14}px` }}
+                        >
+                          <Checkbox
+                            checked={node.currentlyActive}
+                            disabled={node.isColliderLocked || parentInactive || !scanSupported}
+                            onCheckedChange={(checked) => void motionStore.toggleStageNode(node.index, checked === true)}
+                          />
+                          <span className="text-xs text-foreground">{node.displayName}</span>
+                          {node.isLightingRoot && <Badge variant="secondary" className="rounded-[4px]">{t(lang, 'stage.nodeLighting')}</Badge>}
+                          {node.isIdentifiedBackground && <Badge variant="secondary" className="rounded-[4px]">{t(lang, 'stage.nodeBg')}</Badge>}
+                          {node.isColliderLocked && <Badge variant="outline" className="rounded-[4px]">{t(lang, 'stage.nodeLocked')}</Badge>}
+                        </div>
+                      )
+                    })
+                  )}
                 </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-7 text-xs"
-                  disabled={!scanSupported || scanning}
-                  onClick={() => void triggerScan()}
-                >
-                  <RiRefreshFill className={cn('size-3.5', scanning && 'animate-spin')} />
-                  {scanning ? t(lang, 'stage.scanning') : t(lang, 'stage.scanNodes')}
-                </Button>
-                {!scanSupported && <PendingBadge />}
-              </div>
+              </>
             )}
           </div>
-
-          {settings.customNodeControl && (
-            <>
-              <p className="text-xs text-warning">{t(lang, 'stage.customNodesWarn')}</p>
-              <div className="max-h-72 divide-y divide-border/40 overflow-y-auto rounded-md border bg-background/60 p-1.5" data-testid="stage-node-tree">
-                {filteredNodes.length === 0 ? (
-                  <p className="py-4 text-center text-xs text-muted-foreground">{t(lang, 'stage.noNodes')}</p>
-                ) : (
-                  filteredNodes.map((node) => {
-                    const parentInactive = safeNodes.some(
-                      (candidate) => candidate.index === node.parentIndex && !candidate.currentlyActive,
-                    )
-                    return (
-                      <div
-                        key={node.index}
-                        className="flex items-center gap-2 rounded px-2 py-1 hover:bg-accent/45"
-                        style={{ paddingLeft: `${8 + node.depth * 14}px` }}
-                      >
-                        <Checkbox
-                          checked={node.currentlyActive}
-                          disabled={node.isColliderLocked || parentInactive || !scanSupported}
-                          onCheckedChange={(checked) => void motionStore.toggleStageNode(node.index, checked === true)}
-                        />
-                        <span className="text-xs text-foreground">{node.displayName}</span>
-                        {node.isLightingRoot && <Badge variant="secondary" className="rounded-[4px]">{t(lang, 'stage.nodeLighting')}</Badge>}
-                        {node.isIdentifiedBackground && <Badge variant="secondary" className="rounded-[4px]">{t(lang, 'stage.nodeBg')}</Badge>}
-                        {node.isColliderLocked && <Badge variant="outline" className="rounded-[4px]">{t(lang, 'stage.nodeLocked')}</Badge>}
-                      </div>
-                    )
-                  })
-                )}
-              </div>
-            </>
-          )}
-        </div>
-      </CollapsiblePropertySection>
+        </CollapsiblePropertySection>
+      </PropertySection>
     </div>
   )
 }

@@ -126,8 +126,8 @@ namespace NativeAudio
 			player.state != GakuMotion::PlaybackState::Stopped;
 		// Ownership follows the performance, including preview, pause, scrub,
 		// muted songs and clips without song.wav. Stop/scene loss releases it.
-		const Status bgmStatus = g_bgmLease.Sync(BackendFor(bgm), active, 1);
-		const Status voiceStatus = g_voiceLease.Sync(BackendFor(voice), active, 1);
+		const Status bgmStatus = g_bgmLease.Sync(BackendFor(bgm), active && GakuMotion::Core::Instance().effects.muteBgm, 1);
+		const Status voiceStatus = g_voiceLease.Sync(BackendFor(voice), active && GakuMotion::Core::Instance().effects.muteVoice, 1);
 		const bool muteSe = active &&
 			GakuMotion::Core::Instance().guiMuteNativeSoundEffects.load(std::memory_order_acquire);
 		const Status seStatus = g_seLease.Sync(BackendFor(se), muteSe, 1);

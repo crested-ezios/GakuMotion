@@ -226,6 +226,7 @@ static void TestControlV1()
 
         const uint64_t tok0 = core.formation.slots[0].actorToken;
         const uint64_t tok1 = core.formation.slots[1].actorToken;
+        Check(!core.TrackForSlot(1) && core.BindPanelTrack(tok1,{"song_b",0,false}), "manual secondary song");
         auto track0 = [&]() -> GakuMotion::MotionPlayer* {
             const auto it = core.formationTracks.find(tok0);
             return it != core.formationTracks.end() ? it->second.get() : nullptr;

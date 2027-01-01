@@ -9,6 +9,8 @@ namespace MultiBridgeFixture {
     inline std::array<Context,8> contexts;
     inline uint64_t next=1;
     inline int fail=-1, stale=-1;
+    inline bool discovery=false;
+    inline unsigned primed=0;
     inline bool refuseClear=false,refuseDestroy=false;
     inline unsigned shutdowns=0;
     inline Context* Find(GbbContext token) { for (auto& c:contexts) if (token && c.token==token) return &c; return nullptr; }
@@ -25,6 +27,7 @@ namespace MultiBridgeFixture {
         const auto index=static_cast<int>(c-contexts.data()); ++c->publishes;
         c->flags=frame->flags;
         if (index==fail) return GBB_E_FAULT;
+        if (discovery) { c->status.state=GBB_STATE_DISCOVERING; return GBB_PENDING; }
         for (const auto& other : contexts) {
             if (&other == c || !other.token || other.status.actor != frame->actor) continue;
             c->status.last_result = GBB_E_BINDING;
@@ -84,6 +87,14 @@ static void TestBurstBridgeMultiClient() {
         auto& b=bindings[i]; b.actor=reinterpret_cast<void*>(uintptr_t(i+1));
         b.cachedAnimator=reinterpret_cast<void*>(uintptr_t(i+11));
         b.boneTransforms={reinterpret_cast<void*>(0x20),reinterpret_cast<void*>(0x21)}; b.boneHids={0,10};
+        if (!i) {
+            nativeGraphInput=[](const GbbFrame&,const GbbStatus&,bool pending){ if (pending) ++primed; };
+            discovery=true;
+            Check(!client.Publish(i,b,ctrl,1.f,60) && primed==1 && client.State(i).reason=="native_pending",
+                "discovery primes the actor graph without claiming a physics write");
+            discovery=false;
+            nativeGraphInput=nullptr;
+        }
         Check(client.Publish(i,b,ctrl,1.f,60),"each actor consumes only its own confirmed native context");
     }
     {
@@ -272,7 +283,13 @@ namespace EnsemblePhysicsRuntimeFixture {
         core.player.state = PlaybackState::Paused;
         for (size_t i = 0; i < actors.size(); ++i) {
             const auto& slot = core.formation.slots[i];
-            core.ConfigureFormationTrackForSlot(slot, nullptr, false);
+            // Synthetic physics tracks explicitly opt in; no motion files are loaded.
+            core.CheckTrackSession();
+            core.trackChoices[slot.actorToken] = {};
+            MotionEntry group{};
+            group.isGroup = true;
+            group.positionCount = static_cast<int>(actors.size());
+            core.ConfigureFormationTrackForSlot(slot, &group, false);
             auto& binding = core.TrackForSlot(static_cast<int>(i))->controller.bindings[&actors[i]];
             binding.actor = &actors[i];
             binding.cachedAnimator = &animators[i];
@@ -458,7 +475,13 @@ namespace EnsemblePhysicsRuntimeFixture {
         core.player.currentTime = 12.5f;
         for (size_t i = 0; i < actors.size(); ++i) {
             const auto& slot = core.formation.slots[i];
-            core.ConfigureFormationTrackForSlot(slot, nullptr, false);
+            // Synthetic physics tracks explicitly opt in; no motion files are loaded.
+            core.CheckTrackSession();
+            core.trackChoices[slot.actorToken] = {};
+            MotionEntry group{};
+            group.isGroup = true;
+            group.positionCount = static_cast<int>(actors.size());
+            core.ConfigureFormationTrackForSlot(slot, &group, false);
             auto& binding = core.TrackForSlot(static_cast<int>(i))->controller.bindings[&actors[i]];
             binding.actor = &actors[i];
             binding.cachedAnimator = &animators[i];

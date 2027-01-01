@@ -3,6 +3,7 @@
 #include "../GkGuiOverlay.hpp"
 #include "../GkBoneOverride.hpp"
 #include "../GkIdolController.hpp"
+#include "../GkStageFormation.hpp"
 #include "GkGuiThemeColors.hpp"
 
 #ifdef GKMOTION_GUI_ACTIVE
@@ -83,7 +84,7 @@ namespace GakuMotion
 			editing |= ImGui::IsItemActive();
 			ImGui::SameLine();
 			ImGui::SetNextItemWidth(180.0f);
-			changed |= ImGui::SliderFloat("##slider", &initialPositionEdit[axis], -10.0f, 10.0f, "%.2f m");
+			changed |= ImGui::SliderFloat("##slider", &initialPositionEdit[axis], -ActorOffsetLimitMeters, ActorOffsetLimitMeters, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
 			editing |= ImGui::IsItemActive();
 			ImGui::SameLine();
 			if (ImGui::Button("归零"))

@@ -270,7 +270,8 @@ namespace GakuMotion
                 if (item && item->IsString() && MotionPathFromUtf8(item->stringValue).is_absolute())
                     motionFolders.push_back(item->stringValue);
             }
-		if (const jsonlite::Value* v = root.FindPath("native_audio.mute_sound_effects"))
+		ReadFolderList();
+        if (const jsonlite::Value* v = root.FindPath("native_audio.mute_sound_effects"))
 		{
 			if (v->IsBool()) muteNativeSoundEffects = v->AsBool(true) ? 1 : 0;
 		}
@@ -283,6 +284,8 @@ namespace GakuMotion
 				else if (v->stringValue == "native") secondaryPhysicsBackend = 2;
 			}
 		}
+		const auto* liveEnableTakeoverOption = root.FindPath("live.enable_takeover");
+		liveEnableTakeover = liveEnableTakeoverOption && liveEnableTakeoverOption->IsBool() && liveEnableTakeoverOption->boolValue;
 		// Pre-Quartz sync is internalized as always-on whenever native backend is active.
 		beforeQuartzExperiment = (secondaryPhysicsBackend == 2);
 		independentActorGraph = true;

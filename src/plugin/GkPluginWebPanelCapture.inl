@@ -122,6 +122,14 @@
 		};
 
 		auto executeOnMainThread = [](CaptureJob& job) {
+			if (g_stageCapture.BlocksCover())
+			{
+				std::lock_guard<std::mutex> lock(job.mtx);
+				job.error = "请等待拍摄结束后再抓取封面";
+				job.done = true;
+				job.cv.notify_one();
+				return;
+			}
 			GkScreenshotServiceV1 svc{};
 			if (!ResolveScreenshotService(svc))
 			{
@@ -340,9 +348,12 @@
 		};
 		hooks.getScreenshotCapabilities = WebPanelGetScreenshotCapabilities;
 		hooks.captureScreenshot = WebPanelCaptureScreenshot;
+		hooks.captureSession = [](const GakuMotion::jsonlite::Value& params) {
+			return g_stageCapture.Command(GakuMotion::Core::Instance(), params);
+		};
 		hooks.getAudioEffectsState = WebPanelGetAudioEffectsState;
 		hooks.setAudioEffectPreset = WebPanelSetAudioEffectPreset;
-		hooks.pluginVersion = "0.2.0";
+		hooks.pluginVersion = "0.3.0-beta.3";
 		return hooks;
 	}
 

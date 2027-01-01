@@ -1,6 +1,11 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include "GkLiveViewingGate.hpp"
+#include "GkLiveAudio.hpp"
+#include "GkSwingCheckpointReport.hpp"
+#include "GkLiveWindLeasePolicy.hpp"
+#include "GkDofRenderGate.hpp"
 #include "GkCaptureGuard.hpp"
 #include "GkCaptureSafety.hpp"
 #include "GkGmlClient.hpp"
@@ -8,8 +13,10 @@
 #include "GkActorRosterServiceTable.hpp"
 #include "GakuPluginMetadata.h"
 #include "GkAudioPluginClient.hpp"
+#include "GkEmbeddedAudio.hpp"
 #include "GkWicCover.hpp"
 #include "GkWebPanelBridge.hpp"
+#include "GkStageCaptureClient.hpp"
 #include "GakuMotionActorRelease.h"
 #include "GakuMotionControl.h"
 #include "GakuMotionControlV1.h"
@@ -36,8 +43,14 @@
 #include "GakuPhysicsDiagnostics.h"
 #include "plugin/GkAutoToolsAdapter.hpp"
 #include <windows.h>
+#include "GkLivePreEndLoop.hpp"
+#include "GkLiveAspectLifecycle.hpp"
+#include "GkRenderEvents.hpp"
+#include "GkLiveAspectProjection.hpp"
 #include <mmsystem.h>
 #include <commdlg.h>
+#include <functional>
+#include "GkLiveActorPropPolicy.hpp"
 #include <fstream>
 #include <algorithm>
 #include <string>
@@ -73,6 +86,18 @@
 namespace
 {
 #include "plugin/GkPluginContextAndPhysics.inl"
+	GakuMotion::webpanel::StageCaptureClient g_stageCapture([](GakuStageCaptureServiceV1& api) {
+		return GakuMotion::host::active && GakuMotion::host::api.queryService &&
+			GakuMotion::host::Query(GAKU_STAGE_CAPTURE_SERVICE, api) == GAKU_OK;
+	}, [](GakuStageCaptureServiceV2& api) {
+		// host::Query is pinned to the Loader's v1 built-in service ABI.
+		const auto& host = GakuMotion::host::api;
+		return GakuMotion::host::active && host.queryService &&
+			host.queryService(host.hostContext, GAKU_STAGE_CAPTURE_SERVICE_V2,
+				GAKU_STAGE_CAPTURE_VERSION_V2, sizeof(api), &api) == GAKU_OK;
+	}, [](const GakuMotion::Core::OfflineCaptureInfo& info, const std::string& preset, const std::string& wav) {
+		return GakuMotion::capture::Bake(GakuMotion::audio::EmbeddedAudio({}), info, preset, wav);
+	});
 #include "plugin/GkPluginIl2CppDecls.inl"
 #include "plugin/GkPluginTransformHelpers.inl"
 #include "plugin/GkPluginDialogsAndImport.inl"
@@ -90,7 +115,6 @@ namespace
 #endif
 
 #include "GkStageRuntime.hpp"
-#include "plugin/GkNativeActorGraph.inl"
 #include "GkActorGroundShadow.hpp"
 #include "GkNativeAudio.hpp"
 #include "GkGroundShadowProbe.hpp"
@@ -103,9 +127,18 @@ namespace
 			GakuMotion::host::mainThread.isMainThread(GakuMotion::host::mainThread.context);
 	}
 
+	GakuMotion::live_takeover::Api g_liveApi;
+	GakuMotion::live_takeover::ViewingGate g_liveViewingGate;
 #include "GkSceneOwnerRuntime.hpp"
 #include "GkPhotographyEnsembleProbeRuntime.inl"
 #include "GkStudioRuntime.hpp"
+#include "plugin/GkNativeActorGraph.inl"
+#include "GkModelRendererMask.hpp"
+#include "plugin/GkPhotographyMask.inl"
+#include "plugin/GkRosterVisibility.inl"
+#include "GkFixedActorLighting.hpp"
+#include "GkLiveWindOverride.hpp"
+#include "plugin/GkPerformanceEffects.inl"
 #include "plugin/GkPluginStageInterop.inl"
 #include "GkStageLoadOverride.hpp"
 #include "GkStudioLightingRuntime.hpp"
@@ -117,6 +150,7 @@ namespace
 	namespace SleeveVolumeTrial { inline bool ReleaseAll(); }
 #endif
 #include "plugin/GkPluginProtectedContext.inl"
+#include "plugin/GkPerformanceRuntime.inl"
 #include "plugin/GkPluginHostAndPortraits.inl"
 #ifdef GKMOTION_ENABLE_WRIST_MESH_PROBE
 #include "plugin/GkWristMeshIdentity.inl"
@@ -191,6 +225,7 @@ namespace
 #include "plugin/GkPluginRuntimeReady.inl"
 #include "plugin/GkPluginSceneActors.inl"
 #include "plugin/GkPluginActorTickHelpers.inl"
+#include "GkLiveArmSnapshot.hpp"
 #include "plugin/GkPluginActorTick.inl"
 
 extern "C" GAKU_PLUGIN_EXPORT int GakuMotion_GetPhysicsDiagnostics(
@@ -268,16 +303,20 @@ void MotionShutdown(void*)
 	std::lock_guard<std::mutex> lifecycleLock(g_lifecycleMutex);
 	if (!g_pluginInitialized) return;
 	g_runtimeReady.store(false, std::memory_order_release);
+	GakuMotion::render_events::observer.Disconnect();
 	ShutdownAutoToolsAdapter();
 		if (g_webPanelBridge) g_webPanelBridge->Invalidate("plugin-shutdown");
 	GakuMotion::host::UnregisterHotkey(kShowGuiActionId);
 	GakuMotion::host::UnregisterHotkey(kReloadOverridesActionId);
 	GakuMotion::host::UnregisterHotkey(kToggleOverridesActionId);
 	auto& core = GakuMotion::Core::Instance();
+	g_stageCapture.Shutdown(core);
 	std::lock_guard<std::recursive_mutex> stateLock(core.stateMutex);
 	core.WaitForLibraryRefresh();
 	core.SetControlActive(false);
 	core.injectionPolicy.SetSceneAllowed(false);
+	if (ProtectionOnUnityThread())
+		LiveRuntime::Tick(SceneOwnerRuntime::Read(g_currentSceneName,true),g_currentSceneName,true);
 	core.injectionPolicy.SetCaptureHooksReady(false);
 	if (GakuMotion::host::mainThread.isMainThread &&
 		GakuMotion::host::mainThread.isMainThread(GakuMotion::host::mainThread.context))
@@ -290,6 +329,7 @@ void MotionShutdown(void*)
 		g_hostContext.logWarn("[GakuMotion][ActorGraph] shutdown release skipped (no off-thread game call)");
 	}
 	GakuMotion::capture::Shutdown();
+	GakuMotion::VisualHandoff::Request(0);
 	StageLoadOverride::Shutdown();
 	StageInterop::photographyOwner = {};
 	core.fnQueryStagePlacementAnchor = nullptr;
@@ -337,6 +377,8 @@ void MotionShutdown(void*)
 	{
 		g_hostContext.logInfo("[GakuMotion] Plugin shut down.");
 	}
+	g_audioPlugin.BindDirectService(nullptr);
+	GakuMotion::audio::ShutdownEmbeddedAudio();
 	g_pluginInitialized = false;
 }
 
@@ -380,7 +422,7 @@ extern "C" GAKU_PLUGIN_EXPORT GakuStatus GakuPlugin_Query(
 	if (!output) return GAKU_E_INVALID_ARGUMENT;
 	if (outputSize < sizeof(GakuPluginDescriptor)) return GAKU_E_SIZE;
 	const GakuPluginDescriptor descriptor{GAKU_ABI_VERSION, sizeof(GakuPluginDescriptor),
-		"gakumotion", "GakuMotion", "0.2.0",
+		"gakumotion", "GakuMotion", "0.3.0-beta.3",
 		MotionActivate, MotionRuntimeReady, MotionTick, MotionActorTick,
 #if defined(GKMOTION_ENABLE_IMGUI) || defined(HAS_IMGUI)
 		RenderGmlMotion,
@@ -404,9 +446,6 @@ extern "C" GAKU_PLUGIN_EXPORT GakuStatus GakuPlugin_QueryMetadata(
 		{"zh-Hans", "适用于 GakuLoader 的自定义 VMD/动作回放、表情重定向、镜头与舞台摄影棚插件。"},
 		{"zh-Hant", "適用於 GakuLoader 的自訂 VMD/動作回放、表情重定向、鏡頭與舞台攝影棚外掛。"},
 		{"ja", "GakuLoader 向けのカスタム VMD・モーション再生、表情リターゲット、カメラおよびステージスタジオプラグイン。"},
-	};
-	static const GakuPluginDependencyV1 kDependencies[] = {
-		{"gakuaudio", "GakuAudio", ">=0.1.0", GAKU_DEPENDENCY_OPTIONAL, 0u},
 	};
 	static const char* const kAuxiliaryDlls[] = {
 		"GakuBurstBridge.dll",
@@ -435,9 +474,9 @@ extern "C" GAKU_PLUGIN_EXPORT GakuStatus GakuPlugin_QueryMetadata(
 		"https://github.com/crested-ezios/GakuMotion/issues",
 		"MIT",
 		"1.1.0",
-		static_cast<uint32_t>(std::size(kDependencies)),
 		0u,
-		kDependencies,
+		0u,
+		nullptr,
 		static_cast<uint32_t>(std::size(kAuxiliaryDlls)),
 		0u,
 		kAuxiliaryDlls,

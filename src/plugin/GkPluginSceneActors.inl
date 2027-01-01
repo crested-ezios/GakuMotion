@@ -82,7 +82,13 @@ static bool RefreshSceneActors(GakuMotion::Core& core, bool force = false, void*
 	const int unityFrame = g_faceUnityFrame ? g_faceUnityFrame() : -1;
 	if (!core.InjectionAllowed() || !g_sceneOwner.Valid() || g_currentSceneHandle != g_sceneOwner.sceneHandle)
 		return false;
-	if (callbackActor && !core.sceneActorRegistry.Find(callbackActor))
+	static GakuMotion::StageCastCallbacks stageCast;
+	const auto& registry = core.sceneActorRegistry;
+	const auto* observed = callbackActor ? registry.Find(callbackActor) : nullptr;
+	const bool stageOwned = core.stageManager.ExternalBackgroundOwned();
+	if (stageOwned) stageCast.Observe(registry.Epoch(), observed, unityFrame);
+	else stageCast.Observe(0, nullptr, -1);
+	if (callbackActor && !observed)
 		force = true;
 	if (!force && unityFrame >= 0 && unityFrame == lastScanFrame)
 		return true;
@@ -97,15 +103,35 @@ static bool RefreshSceneActors(GakuMotion::Core& core, bool force = false, void*
 		{
 			return true;
 		}
+		if (stageOwned && stageCast.Current(registry.Epoch(), registry.Entries().size(), unityFrame))
+			return true;
 		if (now - lastScan < std::chrono::milliseconds(250))
 			return true;
+		// Stage may suspend non-performing actors. Resolve by ID before using
+		// any Unity object; cached addresses are only identity comparisons.
+		// New callbacks, forced scans and pending selections bypass this path.
+		if (stageOwned && g_sceneOwner.AllowedContext() == GakuMotion::injection::Context::Photography &&
+			StageLoader::findByInstanceId &&
+			stageCast.VerifySilent(registry.Epoch(), registry.Entries(), unityFrame, [](const auto& entry) {
+				int id = entry.instanceId;
+				void* args[]{&id};
+				void* actor = StageLoader::Invoke(StageLoader::findByInstanceId, nullptr, args);
+				if (actor != entry.actor || StageLoader::ReadInt(StageLoader::instanceId, actor) != id) return false;
+				void* go = StageLoader::Invoke(StageLoader::componentGo, actor);
+				return go && StageLoader::SceneOfFreshGo(go) == g_sceneOwner.sceneHandle;
+			}))
+		{
+			lastScan = now;
+			lastScanFrame = unityFrame;
+			return true;
+		}
 	}
 	lastScan = now;
 	lastScanFrame = unityFrame;
 	auto unavailable = [&]
 	{
 		// A failed fresh check must not admit a command through yesterday's token.
-		if (core.PublishSceneActors({}))
+		if (core.PublishGameSceneActors({}))
 		{
 			ClearSecondaryPhysics(true);
 			HelperClearActorAnimatorCache();
@@ -147,12 +173,14 @@ static bool RefreshSceneActors(GakuMotion::Core& core, bool force = false, void*
 				std::string character = identity.character;
 				if (character.empty()) character = GakuMotion::DetectIdolCharacterCode(faceName);
 				const auto actorName = HelperGetActorName(actor);
+				const auto external = GakuMotion::ExternalActorLabel(actorName, id);
 				const auto presetName = GakuMotion::GakuActorsPresetName(actorName);
-				if (character.empty()) character = GakuMotion::DetectIdolCharacterCode(
+				if (external.empty() && character.empty()) character = GakuMotion::DetectIdolCharacterCode(
 					presetName.empty() ? actorName : actorName.substr(0, actorName.find(" | GakuActors[")));
 				if (!includeInactive && !character.empty()) g_portraitCache.EnqueueIfUncached(character);
 				out.push_back({actor, id, std::move(character), identity.displayName,
 					GakuMotion::facial_fit::StripCloneSuffix(std::move(faceName)), presetName});
+				if (!external.empty()) GakuMotion::ApplyExternalActorLabel(out.back(), external);
 			}
 		}
 		return true;
@@ -169,6 +197,18 @@ static bool RefreshSceneActors(GakuMotion::Core& core, bool force = false, void*
 		});
 	};
 	const auto oldEntries = core.sceneActorRegistry.Entries();
+	// Our sleeping actors are absent from the active-only census. Include only
+	// matching live instances so they cannot block arrivals or real departures.
+	if (!HiddenRest::leases.empty() &&
+		g_sceneOwner.AllowedContext() == GakuMotion::injection::Context::Photography)
+	{
+		std::vector<GakuMotion::SceneActorObservation> loaded;
+		if (!readSceneActors(loaded, true)) return unavailable();
+		for (const auto& entry : oldEntries)
+			if (HiddenRest::leases.contains(entry.token) && !observedActor(observations, entry) &&
+				observedActor(loaded, entry))
+				observations.push_back(entry);
+	}
 	const bool hadActors = !oldEntries.empty();
 	const auto oldEpoch = core.sceneActorRegistry.Epoch();
 	const bool previousActorMissing = hadActors && std::any_of(oldEntries.begin(), oldEntries.end(),
@@ -219,7 +259,7 @@ static bool RefreshSceneActors(GakuMotion::Core& core, bool force = false, void*
 		}
 	}
 
-	if (core.PublishSceneActors(observations))
+	if (core.PublishGameSceneActors(observations))
 	{
 		ClearSecondaryPhysics(true);
 		HelperClearActorAnimatorCache();
@@ -243,12 +283,17 @@ static void TickPhotographyEnsemble(GakuMotion::Core& core, int nativeFrame, voi
 {
 	const bool probeEnabled = core.InjectionAllowed();
 	PhotographyEnsembleProbe::SetEnabled(probeEnabled);
-	if (nativeFrame > 0 && probeEnabled) PhotographyEnsembleProbe::Tick(static_cast<uint64_t>(nativeFrame), callbackActor);
+	bool newlyStable = false;
+	if (nativeFrame > 0 && probeEnabled) PhotographyEnsembleProbe::Tick(static_cast<uint64_t>(nativeFrame), callbackActor, &newlyStable);
 	else if (!probeEnabled) PhotographyEnsembleProbe::Tick(0);
 	const auto& observed = PhotographyEnsembleProbe::CurrentFrame();
 	core.formation.available = nativeFrame > 0 && PhotographyEnsembleProbe::Eligible() &&
 		PhotographyEnsembleProbe::resolved && observed.available && observed.number == static_cast<uint64_t>(nativeFrame);
 	core.formation.verified = core.formation.available && PhotographyEnsembleProbe::ReadyForInjection();
+	if (newlyStable && core.formation.available && callbackActor &&
+		g_sceneOwner.AllowedContext() == GakuMotion::injection::Context::Photography &&
+		core.AdmitStableActor(callbackActor, HelperGetActorName(callbackActor)))
+		RefreshSceneActors(core, true, callbackActor);
 	if (core.formation.active && !probeEnabled && HasEnsemblePhysics())
 	{
 		ClearSecondaryPhysics(true);

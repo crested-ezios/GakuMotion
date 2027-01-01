@@ -19,7 +19,8 @@ import { CAMERA_FOLLOW_TARGETS, type CameraSettings, type CameraTransform } from
 import { cameraControlModeIndex, setCameraControlMode, upgradePerModeTransforms } from '../cameraMode'
 import { motionStore, useMotionLanguage, useMotionStore } from '../store'
 import { Vector3Field } from '../components/NumberField'
-import { CollapsiblePropertySection, PropertyRow, PropertySection } from '../components/PropertyGroup'
+import { PropertyRow, PropertySection } from '../components/PropertyGroup'
+import { PerformanceControls } from '../components/PerformanceControls'
 import { PendingBadge } from '../components/Unsupported'
 
 const MODE_OPTIONS: Array<{
@@ -46,6 +47,7 @@ export function CameraPage() {
   const formationSlotCount = useMotionStore((state) => state.formation.slotCount)
   const actorCount = useMotionStore((state) => state.actors.actors.length)
   const supported = useMotionStore((state) => state.capabilities.includes('camera.set'))
+  const hasEffects = useMotionStore(s => s.capabilities.includes('performance.get') && s.capabilities.includes('performance.control'))
   const saveSupported = useMotionStore((state) => state.capabilities.includes('camera.save'))
   const slotCount = Math.max(formationSlotCount, actorCount)
 
@@ -84,11 +86,11 @@ export function CameraPage() {
   const disabled = !supported
 
   return (
-    <div className="mx-auto max-w-5xl space-y-4" data-testid="camera-page">
+    <div className="mx-auto max-w-5xl space-y-4" data-gm-group="camera" data-testid="camera-page">
       <h1 className="text-title font-semibold tracking-tight text-foreground">{t(lang, 'camera.title')}</h1>
 
       {/* Camera Mode & Status */}
-      <PropertySection
+      <PropertySection moduleId="mode"
         title={t(lang, 'camera.modeTitle')}
         badge={
           !supported ? (
@@ -140,23 +142,129 @@ export function CameraPage() {
           )}
         </div>
 
-        <div className="flex items-center justify-between gap-3 border-t border-border/60 px-3.5 py-2.5">
-          <Label htmlFor="camera-follow-placement-yaw" className="cursor-pointer text-sm font-medium">
-            {t(lang, 'camera.followPlacementYaw')}
-          </Label>
-          <Checkbox
-            id="camera-follow-placement-yaw"
-            checked={draft.followPlacementYaw}
-            disabled={disabled || !draft.enabled}
-            onCheckedChange={(checked) => patch({ followPlacementYaw: checked === true })}
-          />
+        {hasEffects && <PerformanceControls cameraOnly />}
+        <div className="divide-y divide-border/60 border-t border-border/60">
+        {userMode === 0 && (
+          <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+            <Label htmlFor="camera-follow-actor" className="cursor-pointer text-sm font-medium">
+              {t(lang, 'camera.followActor')}
+            </Label>
+            <Checkbox
+              id="camera-follow-actor"
+              checked={draft.followActor}
+              disabled={disabled || !draft.enabled}
+              onCheckedChange={(checked) => patch({ followActor: checked === true })}
+            />
+          </div>
+        )}
+
+        <div className="space-y-2.5 px-3.5 py-3">
+          <div className="flex items-center justify-between gap-3">
+            <Label htmlFor="camera-limit-scene" className="cursor-pointer text-sm font-medium">
+              {t(lang, 'camera.limitToScene')}
+            </Label>
+            <Checkbox
+              id="camera-limit-scene"
+              checked={draft.limitToScene}
+              disabled={disabled || !draft.enabled}
+              onCheckedChange={(checked) => patch({ limitToScene: checked === true })}
+            />
+          </div>
+          {draft.limitToScene && (
+            <div className="space-y-2 pt-1">
+              <Label className="block text-xs text-muted-foreground">{t(lang, 'camera.boundsMin')}</Label>
+              <Vector3Field
+                labelPrefix={t(lang, 'camera.boundsMin')}
+                value={draft.boundsMin}
+                min={-50}
+                max={50}
+                step={0.1}
+                decimals={1}
+                disabled={disabled || !draft.enabled}
+                onChange={(boundsMin) => patch({ boundsMin })}
+                onCommit={(boundsMin) => patch({ boundsMin })}
+              />
+              <Label className="block text-xs text-muted-foreground">{t(lang, 'camera.boundsMax')}</Label>
+              <Vector3Field
+                labelPrefix={t(lang, 'camera.boundsMax')}
+                value={draft.boundsMax}
+                min={-50}
+                max={50}
+                step={0.1}
+                decimals={1}
+                disabled={disabled || !draft.enabled}
+                onChange={(boundsMax) => patch({ boundsMax })}
+                onCommit={(boundsMax) => patch({ boundsMax })}
+              />
+            </div>
+          )}
+        </div>
+        {(userMode === 1 || userMode === 2 || draft.followActor) && (
+          <div className="space-y-2 px-3.5 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-sm font-medium">{t(lang, 'camera.followFactorTitle')}</h4>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 px-2 text-xs"
+                disabled={disabled || !draft.enabled}
+                onClick={() => patch({ followFactor: { x: 1, y: 1, z: 1 } })}
+              >
+                {t(lang, 'camera.resetFollowFactor')}
+              </Button>
+            </div>
+            <Vector3Field
+              labelPrefix={t(lang, 'camera.followFactorPrefix')}
+              value={draft.followFactor}
+              min={0}
+              max={1}
+              step={0.01}
+              disabled={disabled || !draft.enabled}
+              onChange={(followFactor) => patch({ followFactor })}
+              onCommit={(followFactor) => patch({ followFactor })}
+            />
+          </div>
+        )}
+
+        {(userMode === 1 || userMode === 2) && (
+          <div className="space-y-3 px-3.5 py-3">
+            <h4 className="text-sm font-medium">{t(lang, 'camera.targetOffsetTitle')}</h4>
+            <Vector3Field
+              labelPrefix={t(lang, 'camera.targetOffsetPrefix')}
+              value={draft.targetOffset}
+              min={-5}
+              max={5}
+              step={0.01}
+              disabled={disabled || !draft.enabled}
+              onChange={(targetOffset) => patch({ targetOffset })}
+              onCommit={(targetOffset) => patch({ targetOffset })}
+            />
+            <div className="flex items-center gap-3 pt-1">
+              <span className="w-20 shrink-0 text-xs font-medium text-muted-foreground">{t(lang, 'camera.fovLabel')}</span>
+              <Slider
+                aria-label={t(lang, 'camera.fovLabel')}
+                className="max-w-xs flex-1"
+                min={15}
+                max={90}
+                step={0.5}
+                disabled={disabled || !draft.enabled}
+                value={[draft.followFov]}
+                onValueChange={([value]) => patch({ followFov: value })}
+              />
+              <span className="text-xs font-semibold tabular-nums text-primary">
+                {draft.followFov.toFixed(1)}°
+              </span>
+            </div>
+          </div>
+        )}
+
         </div>
       </PropertySection>
 
       {draft.enabled && (
-        <div className="grid items-start gap-4 lg:grid-cols-2">
+        <div className="gm-module-pair grid items-start gap-4 lg:grid-cols-2">
           {/* Position & Rotation Offset */}
-          <PropertySection
+          <PropertySection moduleId="transform"
             title={t(lang, 'camera.transformTitle')}
             actions={
               <Button variant="outline" size="sm" className="h-7 px-2 text-xs" disabled={disabled} onClick={resetTransform}>
@@ -197,7 +305,20 @@ export function CameraPage() {
             )}
 
             <div className="space-y-1.5 px-3.5 py-2.5">
-              <Label className="text-xs text-muted-foreground">{t(lang, 'camera.posLabel')}</Label>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Label className="text-xs text-muted-foreground">{t(lang, 'camera.posLabel')}</Label>
+                <Button
+                  size="sm"
+                  className="h-7 px-2 text-xs"
+                  variant={draft.followPlacementYaw ? 'default' : 'outline'}
+                  aria-pressed={draft.followPlacementYaw}
+                  disabled={disabled}
+                  onClick={() => patch({ followPlacementYaw: !draft.followPlacementYaw })}
+                >
+                  <RiCompass3Fill aria-hidden="true" className="size-3.5" />
+                  {t(lang, 'camera.followPlacementYaw')}
+                </Button>
+              </div>
               <Vector3Field
                 labelPrefix={t(lang, 'camera.posPrefix')}
                 value={activeTransform.position}
@@ -228,7 +349,7 @@ export function CameraPage() {
 
           {/* Follow target & rate */}
           {(userMode === 1 || userMode === 2 || draft.followActor) && (
-            <PropertySection
+            <PropertySection moduleId="follow"
               title={t(lang, 'camera.followRateTitle')}
               actions={
                 <Button
@@ -319,128 +440,10 @@ export function CameraPage() {
         </div>
       )}
 
-      {/* Progressive Disclosure: Advanced Camera Settings */}
-      <CollapsiblePropertySection
-        title={t(lang, 'camera.advancedTitle')}
-        disabled={!draft.enabled}
-        bodyClassName="divide-y divide-border/60 p-0"
-      >
-        {userMode === 0 && (
-          <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
-            <Label htmlFor="camera-follow-actor" className="cursor-pointer text-sm font-medium">
-              {t(lang, 'camera.followActor')}
-            </Label>
-            <Checkbox
-              id="camera-follow-actor"
-              checked={draft.followActor}
-              disabled={disabled}
-              onCheckedChange={(checked) => patch({ followActor: checked === true })}
-            />
-          </div>
-        )}
 
-        {(userMode === 1 || userMode === 2 || draft.followActor) && (
-          <div className="space-y-2 px-3.5 py-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h4 className="text-sm font-medium">{t(lang, 'camera.followFactorTitle')}</h4>
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-7 px-2 text-xs"
-                disabled={disabled}
-                onClick={() => patch({ followFactor: { x: 1, y: 1, z: 1 } })}
-              >
-                {t(lang, 'camera.resetFollowFactor')}
-              </Button>
-            </div>
-            <Vector3Field
-              labelPrefix={t(lang, 'camera.followFactorPrefix')}
-              value={draft.followFactor}
-              min={0}
-              max={1}
-              step={0.01}
-              disabled={disabled}
-              onChange={(followFactor) => patch({ followFactor })}
-              onCommit={(followFactor) => patch({ followFactor })}
-            />
-          </div>
-        )}
-
-        {(userMode === 1 || userMode === 2) && (
-          <div className="space-y-3 px-3.5 py-3">
-            <h4 className="text-sm font-medium">{t(lang, 'camera.targetOffsetTitle')}</h4>
-            <Vector3Field
-              labelPrefix={t(lang, 'camera.targetOffsetPrefix')}
-              value={draft.targetOffset}
-              min={-5}
-              max={5}
-              step={0.01}
-              disabled={disabled}
-              onChange={(targetOffset) => patch({ targetOffset })}
-              onCommit={(targetOffset) => patch({ targetOffset })}
-            />
-            <div className="flex items-center gap-3 pt-1">
-              <span className="w-20 shrink-0 text-xs font-medium text-muted-foreground">{t(lang, 'camera.fovLabel')}</span>
-              <Slider
-                aria-label={t(lang, 'camera.fovLabel')}
-                className="max-w-xs flex-1"
-                min={15}
-                max={90}
-                step={0.5}
-                disabled={disabled}
-                value={[draft.followFov]}
-                onValueChange={([value]) => patch({ followFov: value })}
-              />
-              <span className="text-xs font-semibold tabular-nums text-primary">
-                {draft.followFov.toFixed(1)}°
-              </span>
-            </div>
-          </div>
-        )}
-
-        <div className="space-y-2.5 px-3.5 py-3">
-          <div className="flex items-center justify-between gap-3">
-            <Label htmlFor="camera-limit-scene" className="cursor-pointer text-sm font-medium">
-              {t(lang, 'camera.limitToScene')}
-            </Label>
-            <Checkbox
-              id="camera-limit-scene"
-              checked={draft.limitToScene}
-              disabled={disabled}
-              onCheckedChange={(checked) => patch({ limitToScene: checked === true })}
-            />
-          </div>
-          {draft.limitToScene && (
-            <div className="space-y-2 pt-1">
-              <Label className="block text-xs text-muted-foreground">{t(lang, 'camera.boundsMin')}</Label>
-              <Vector3Field
-                labelPrefix={t(lang, 'camera.boundsMin')}
-                value={draft.boundsMin}
-                min={-50}
-                max={50}
-                step={0.1}
-                decimals={1}
-                disabled={disabled}
-                onCommit={(boundsMin) => patch({ boundsMin })}
-              />
-              <Label className="block text-xs text-muted-foreground">{t(lang, 'camera.boundsMax')}</Label>
-              <Vector3Field
-                labelPrefix={t(lang, 'camera.boundsMax')}
-                value={draft.boundsMax}
-                min={-50}
-                max={50}
-                step={0.1}
-                decimals={1}
-                disabled={disabled}
-                onCommit={(boundsMax) => patch({ boundsMax })}
-              />
-            </div>
-          )}
-        </div>
-      </CollapsiblePropertySection>
 
       {/* Save Camera Settings */}
-      <PropertySection
+      <PropertySection moduleId="saveCamera"
         divided={false}
         bodyClassName="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5"
       >

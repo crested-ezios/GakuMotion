@@ -202,9 +202,16 @@ void MotionRuntimeReady(void*)
 	uint32_t sceneAlignment = 0;
 	if (!StageLoader::valueSize || StageLoader::valueSize(sceneClass, &sceneAlignment) != sizeof(int))
 		g_activeSceneMethod = nullptr;
+	g_liveApi = GakuMotion::live_takeover::Api::Resolve(FindClass, StageLoader::metadata);
+	auto readStaticField = reinterpret_cast<void (*)(void*, void*)>(
+		GetProcAddress(g_gameAssembly, "il2cpp_field_static_get_value"));
+	g_liveViewingGate = GakuMotion::live_takeover::ViewingGate::Resolve(FindClass, StageLoader::metadata,
+		g_faceRuntime.findField, g_faceRuntime.fieldType, g_faceRuntime.fieldFlags,
+		readStaticField, StageLoader::valueSize);
 	const GakuMotion::capture::Callbacks protection{
-		CustomCaptureActive, nullptr, nullptr, ManualCaptureFault, ProtectedPageChanged,
-		ObserveCapture, nullptr};
+		CustomCaptureActive, BeginProtectedCapture, EndProtectedCapture, ManualCaptureFault, ProtectedPageChanged,
+		ObserveCapture, ContinueProtectedCapture,
+		[]() { return LiveRuntime::active.load(std::memory_order_acquire); }, ProtectionOnUnityThread};
 	const bool captureReady = GakuMotion::capture::Install(g_gameAssembly, FindClass, protection);
 	const bool ownerSceneReady = SceneOwnerRuntime::Resolve();
 	StageLoadOverride::nestedTypes = reinterpret_cast<decltype(StageLoadOverride::nestedTypes)>(
@@ -284,17 +291,6 @@ void MotionRuntimeReady(void*)
 			                      : (g_setWorldRotNative
 				                         ? "setWorldRotation (DEGRADED -- will back-subtract parent chain)"
 				                         : "NEITHER -- gkclip will not write bone rotations at all"));
-	}
-	{
-		GakuMotion::audio::AudioPluginClient::PluginAvailability audioAvail{};
-		if (g_audioPlugin.TryClaimUnavailableNotice(audioAvail, true) && g_hostContext.logInfo)
-		{
-			g_hostContext.logInfo(
-				"[GakuMotion][Audio] GakuAudio plugin unavailable via %s (state=%s); skipping %s probes and keeping MCI/offline fallback",
-				GAKU_SERVICE_PLUGINS,
-				GakuMotion::audio::AudioPluginClient::PluginStateName(audioAvail.state),
-				GAKU_SERVICE_AUDIO_CORE);
-		}
 	}
 	g_runtimeReady.store(true, std::memory_order_release);
 	if (auto adapter = EnsureAutoToolsAdapter()) adapter->OnRuntimeReady();

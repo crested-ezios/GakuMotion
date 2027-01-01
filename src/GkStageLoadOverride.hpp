@@ -3,6 +3,7 @@
 // Included in the plugin's private namespace after SceneOwnerRuntime.
 // Rewrite a Photography resource-name result BEFORE native bundle/scene load.
 // Native asynchronous tasks, cancellation and scene ownership are untouched.
+#include "GkVisualHandoff.hpp"
 namespace StageLoadOverride
 {
     using GetEnvFn = void* (*)(void*, int, const void*);
@@ -58,7 +59,7 @@ namespace StageLoadOverride
     {
         if (!enabled.load(std::memory_order_acquire) ||
             !g_runtimeReady.load(std::memory_order_acquire) || !ProtectionOnUnityThread() ||
-            StageInterop::OwnsPhotographyBackground()) return false;
+            GakuMotion::VisualHandoff::Requested() || StageInterop::OwnsPhotographyBackground()) return false;
         RefreshProtectedContext(true);
         return g_activeSceneVerified &&
             GakuMotion::stage_load::receipt.Context(SceneOwnerRuntime::cachedActiveScene,
@@ -81,6 +82,15 @@ namespace StageLoadOverride
             GakuMotion::host::Info(
                 "[GakuMotion][StageLoad] key entry allowed=%d main=%d runtime=%d original=%s time=%d",
                 allowed, main, runtime, observed.c_str(), timeType);
+        }
+        // A new native room may already be active when its key is requested.
+        // Bind the original photography request to the verified presenter, never to a scene prefix alone.
+        if (main && runtime && enabled.load() && g_activeSceneVerified &&
+            !GakuMotion::VisualHandoff::Requested() && !StageInterop::OwnsPhotographyBackground() &&
+            g_verifiedOwnerSceneName == "Photography")
+        {
+            std::string native;
+            if (ReadKey(result, native)) GakuMotion::stage_load::receipt.RecordNative(g_sceneOwner, native);
         }
         if (!allowed) return result;
         const std::string replacement = GakuMotion::Core::Instance().stageManager.GetLoadReplacementKey();

@@ -10,6 +10,28 @@
 
 namespace GakuMotion::aux_model
 {
+	// The fitted upper-arm channels use a rotation vector. At a half turn the
+	// shortest quaternion changes hemisphere and the vector reverses direction.
+	// Both representatives are already outside the fitted radii (140/148 deg)
+	// past 150 degrees. Blend their bounded predictions only in that band.
+	inline float BlendUpperArmHalfTurn(const AuxChannelModel& channel, const Quaternion& canonical,
+	                                   float boundedAngle) noexcept
+	{
+		constexpr float limit = 0.2588190451f; // cos(150 degrees / 2)
+		if (channel.kind != AuxModelKind::kPolySurrogate ||
+		    (channel.sourceHid != 13 && channel.sourceHid != 14) || canonical.w >= limit)
+			return boundedAngle;
+
+		const Quaternion opposite(-canonical.x, -canonical.y, -canonical.z, -canonical.w);
+		const float other = std::clamp(EvaluateAuxAngleDeg(channel, opposite), -180.f, 180.f);
+		// Canonical w >= 0. Smoothstep from weight 0 to 1/2 at the seam.
+		// Use the signed local angles: wrapping their difference would create
+		// another branch cut whenever the two predictions differ by 180 deg.
+		const float t = 0.5f * (1.f - canonical.w / limit);
+		const float blend = t * t * (3.f - 2.f * t);
+		return (1.f - blend) * boundedAngle + blend * other;
+	}
+
 	inline bool IsForearmBendSupport(const AuxChannelModel& channel) noexcept
 	{
 		return channel.kind == AuxModelKind::kTwistExact && channel.sourceAxis == 1 &&

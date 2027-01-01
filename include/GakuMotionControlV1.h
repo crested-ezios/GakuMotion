@@ -151,17 +151,18 @@ namespace GakuMotion::control::v1
         SetStudio,
         ResetStudio,
         // Experiments / Physics
-        SetExperiments
+        SetExperiments,
+        FormationAssignTrack // existing load.motionKey and formation.slotIndex payloads
     };
 
     constexpr std::uint64_t Mask(CommandKind kind) noexcept
     {
-        return static_cast<std::uint32_t>(kind) <= static_cast<std::uint32_t>(CommandKind::SetExperiments)
+        return static_cast<std::uint32_t>(kind) <= static_cast<std::uint32_t>(CommandKind::FormationAssignTrack)
             ? (std::uint64_t{1} << static_cast<std::uint32_t>(kind))
             : 0;
     }
     inline constexpr std::uint64_t AllCommandsMask =
-        (std::uint64_t{1} << (static_cast<std::uint32_t>(CommandKind::SetExperiments) + 1u)) - 1u;
+        (std::uint64_t{1} << (static_cast<std::uint32_t>(CommandKind::FormationAssignTrack) + 1u)) - 1u;
 
     // Bitmask flags for Command::flags.
     inline constexpr std::uint32_t CommandFlag_None = 0u;

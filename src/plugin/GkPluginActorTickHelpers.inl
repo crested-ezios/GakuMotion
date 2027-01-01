@@ -207,12 +207,13 @@ static void RunActorPhysicsAndProbes(
 {
 	if (!core.formation.active && HasEnsemblePhysics())
 		for (size_t i = 0; i < g_ensemblePhysics.size(); ++i) ClearEnsemblePhysicsSlot(i, true);
-	const bool filterSceneForces = g_sceneOwner.AllowedContext() == GakuMotion::injection::Context::Photography;
+	const bool filterSceneForces = g_sceneOwner.AllowedContext() == GakuMotion::injection::Context::Live ||
+		g_sceneOwner.AllowedContext() == GakuMotion::injection::Context::Photography;
 	if (core.formation.active)
 	{
 		if (ClearSoloPhysicsForEnsemble(core))
 			DispatchEnsemblePhysics(core, activeActor, unityFrame >= 0 ? unityFrame : fallbackFrame, realDeltaTime, bodyBegin,
-				filterSceneForces, unityFrame >= 0);
+				filterSceneForces, unityFrame >= 0, g_sceneOwner.AllowedContext() == GakuMotion::injection::Context::Photography);
 		else if (const int slotIndex = core.SlotIndexForActor(activeActor);
 			slotIndex >= 0 && static_cast<size_t>(slotIndex) < core.formation.slots.size())
 			core.formation.slots[static_cast<size_t>(slotIndex)].physicsBackend = "capture_destroy_unconfirmed";
@@ -233,6 +234,7 @@ static void RunActorPhysicsAndProbes(
 				g_capturePhysicsUnconfirmed |= !fallbackClean || !bridgeClean;
 			}
 			if (g_physicsActor) ClearSecondaryPhysics();
+			for (auto& slot:core.formation.slots) slot.physicsBackend.clear();
 		}
 		else if (frame != g_physicsFrame || g_physicsActor != activeActor)
 		{
@@ -281,14 +283,18 @@ static void RunActorPhysicsAndProbes(
 			bool native = requested == 2 && g_burstBridge.Publish(binding->second, player.controller,
 			                                                      player.currentTime, frame,
 			                                                      false,
-			                                                      core.config.sleeveMuscleDiagnostics, filterSceneForces,
+			                                                      core.config.sleeveMuscleDiagnostics, filterSceneForces && core.effects.suppressWind,
                 photography && core.config.photographySwingRenderAlignment && unityFrame >= 0 &&
-                player.state == GakuMotion::PlaybackState::Playing && !timelineDiscontinuity && !structuralChange);
+                player.state == GakuMotion::PlaybackState::Playing && !timelineDiscontinuity && !structuralChange,
+                g_sceneOwner.AllowedContext() == GakuMotion::injection::Context::Photography);
 			const std::string reason = requested == 2 ? g_burstBridge.reason : requested == 1 ? "fallback" : "off";
 			const bool pending = IsNativePhysicsPending(requested, reason);
 			const int actual = SelectSecondaryPhysicsBackend(requested, native, filterSceneForces);
 			if (g_physicsActual == 1 && actual != 1) g_fallbackPhysics.Restore(player.controller);
 			g_physicsActual = actual;
+			const int soloSlot=core.SlotIndexForActor(activeActor);
+			if (core.HasSlot(soloSlot))
+				core.formation.slots[soloSlot].physicsBackend=PhysicsStatus(requested,actual,pending,reason);
 			SyncFallbackAnimatorMute(player.controller, activeActor, binding->second, actual == 1 && !pending);
 			if (g_physicsActual == 1)
 			{

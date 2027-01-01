@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
-    <Version>0.2.0</Version>
+    <Version>0.3.0-beta.3</Version>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
@@ -22,6 +22,10 @@
     <UseSystemResourceKeys>false</UseSystemResourceKeys>
   </PropertyGroup>
 
+  <ItemGroup Condition="'$(Configuration)'=='Release' and '$(RuntimeIdentifier)'=='win-x64'">
+    <LinkerArg Include="/PDBALTPATH:$(AssemblyName).pdb" />
+  </ItemGroup>
+
   <ItemGroup>
     <!-- The parity harness runs the same product wiring in-process so the
          managed and AOT artifacts can be compared on identical input. -->
@@ -32,6 +36,7 @@
     <InternalsVisibleTo Include="GakuMotion.EditTrackTests" />
     <InternalsVisibleTo Include="GakuMotion.MikuRawSourceTests" />
     <InternalsVisibleTo Include="GakuMotion.DeformLegTests" />
+    <InternalsVisibleTo Include="GakuMotion.HandContactTests" />
   </ItemGroup>
 
   <ItemGroup>

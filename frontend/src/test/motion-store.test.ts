@@ -461,6 +461,31 @@ describe('MotionStore import transaction', () => {
 })
 
 describe('MotionStore camera and stage', () => {
+  it('ignores an earlier camera preview failure and accepts native float precision', async () => {
+    const { bridge, store } = await startedStore()
+    try {
+      let fail!: (err: Error) => void
+      vi.spyOn(bridge, 'request')
+        .mockImplementationOnce(() => new Promise<never>((_, reject) => { fail = reject }))
+        .mockResolvedValueOnce({})
+      const { camera } = store.getState()
+      store.patchCameraDraft({ boundsMin: { ...camera.settings.boundsMin, x: -1 } })
+      store.patchCameraDraft({ boundsMin: { ...camera.settings.boundsMin, x: -1.2 } })
+      fail(new Error('Earlier drag failed'))
+      await Promise.resolve()
+      expect(store.getState().actionError).toBeNull()
+      expect(store.getState().cameraPending).toBe(true)
+      expect(store.getState().cameraDraft.boundsMin.x).toBe(-1.2)
+      const boundsMin = { ...camera.settings.boundsMin, x: Math.fround(-1.2) }
+      bridge.push('camera.changed', { ...camera, settings: { ...camera.settings, boundsMin } })
+      expect(store.getState().cameraPending).toBe(false)
+      expect(store.getState().cameraDraft.boundsMin).toEqual(boundsMin)
+    } finally {
+      store.reset()
+      bridge.close()
+    }
+  })
+
   it('runs the draft-expected-pending camera acknowledgement', async () => {
     const { bridge, store } = await startedStore()
     const promise = store.setCameraQuickMode(2)

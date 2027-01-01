@@ -6,14 +6,14 @@ namespace GakuMotion::webpanel
 		// must not trigger a full slow-domain refresh on every RPC.
 		if (method == "bridge.hello" || method == "bridge.ping" || method == "motion.hello" ||
 			method == "state.get" || method == "telemetry.get" || method == "appearance.get" ||
-			method == "fork.get" ||
+			method == "performance.get" || method == "fork.get" ||
 			method == "dialog.pickFile" || method == "dialog.poll" ||
 			method == "drop.setTarget" || method == "drop.poll" || method == "drop.peek" ||
 			method == "shell.setTextInputActive" ||
 			method == "library.openFolder" || method == "library.probeFiles" ||
 			method == "library.startEdit" || method == "library.probeAudio" ||
 			method == "library.getCover" || method == "library.readImagePreview" ||
-			method == "screenshot.capabilities" || method == "screenshot.capture" ||
+			method == "screenshot.capabilities" || method == "screenshot.capture" || method == "capture.session" ||
 			method == "actors.getPortrait" ||
 			method == "bone.tree" || method == "bone.get" ||
 			method == "gaze.get" ||
@@ -98,6 +98,8 @@ namespace GakuMotion::webpanel
 			std::lock_guard<std::recursive_mutex> lock(core_.stateMutex);
 			if (const auto guard = MutationGuardLocked(); !guard.ok) return guard;
 			if (!core_.player.clip.total_frames) return CmdResult::Err("not_ready", "No motion is loaded");
+			if (core_.captureReserved || core_.player.recordingLeaseId || core_.player.scrubbing)
+				return CmdResult::Err("busy", "拍摄或拖动进度期间无法逐帧移动");
 			core_.QueueStepFrame(static_cast<int>(delta));
 			ForcePlayerEvent();
 			return CmdResult::Ok();
@@ -223,6 +225,9 @@ namespace GakuMotion::webpanel
 		if (method == "library.readImagePreview") return LibraryReadImagePreview(params);
 		if (method == "screenshot.capabilities") return ScreenshotCapabilitiesMethod();
 		if (method == "screenshot.capture") return ScreenshotCaptureMethod();
+		if (method == "capture.session")
+			return hooks_.captureSession ? hooks_.captureSession(params)
+				: CmdResult::Err("not_implemented", "当前版本没有拍摄接口");
 
 		// Clock & Audio Effects ---------------------------------------------
 		if (method == "clock.setRunMode") return ClockSetRunMode(params);
@@ -250,6 +255,16 @@ namespace GakuMotion::webpanel
 		if (method == "actors.getPortrait") return ActorsGetPortrait(params);
 
 		// Formation ---------------------------------------------------------
+		if (method == "formation.hideUnbound")
+		{
+			bool value = false;
+			if (!BoolParam(params, "value", value)) return CmdResult::Err("invalid_params", "expected boolean value");
+			std::lock_guard<std::recursive_mutex> lock(core_.stateMutex);
+			if (const auto guard = MutationGuardLocked(); !guard.ok) return guard;
+			core_.hideUnboundPhotographyActors = value;
+			forceDomainRefresh_.store(true, std::memory_order_release);
+			return CmdResult::Ok();
+		}
 		if (method == "formation.selectSlot") return FormationSelectSlot(params);
 		if (method == "formation.swapSlots") return FormationSwapSlots(params);
 		if (method == "formation.setSlotOffset") return FormationSetSlotOffset(params);
@@ -293,8 +308,8 @@ namespace GakuMotion::webpanel
 			if (!NumberParam(params, "x", x) || !NumberParam(params, "y", y) || !NumberParam(params, "z", z))
 				return CmdResult::Err("invalid_params", "x/y/z numbers are required");
 			for (const double value : {x, y, z})
-				if (value < -10.0 || value > 10.0)
-					return CmdResult::Err("invalid_params", "Position offset must be within -10..10 meters");
+				if (value < -ActorOffsetLimitMeters || value > ActorOffsetLimitMeters)
+					return CmdResult::Err("invalid_params", "Position offset must be within -256..256 meters");
 			std::lock_guard<std::recursive_mutex> lock(core_.stateMutex);
 			if (const auto guard = MutationGuardLocked(); !guard.ok) return guard;
 			core_.QueueInitialPosition({static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)});
@@ -342,6 +357,143 @@ namespace GakuMotion::webpanel
 		}
 		if (method == "stage.toggleNode") return StageToggleNode(params);
 		if (method == "stage.setLoadReplacement") return StageSetLoadReplacement(params);
+		if (method == "performance.get" || method == "performance.control")
+		{
+			std::lock_guard<std::recursive_mutex> lock(core_.stateMutex);
+			auto& p = core_.performancePanel;
+			const auto now = std::chrono::steady_clock::now();
+			if (method == "performance.get")
+			{
+				p.poll = now + std::chrono::seconds(2);
+				p.snapshotRequested = true;
+				auto rows = [](const auto& list) {
+					std::string json = "[";
+					for (const auto& row : list)
+					{
+						if (json.size() > 1) json += ",";
+						json += "{\"key\":" + JString(row.key) + ",\"label\":" + JString(row.label) +
+							",\"group\":" + JString(row.group) + ",\"hidden\":" + JBool(row.hidden) +
+							",\"writable\":" + JBool(row.writable) + "}";
+					}
+					return json + "]";
+				};
+				std::string tracks="[";
+				for (const auto& [token,choice] : core_.trackChoices) {
+					if (tracks.size()>1) tracks+=",";
+					tracks+="{\"token\":"+JString(std::to_string(token))+",\"motion\":"+JString(choice.motion)+
+						",\"delay\":"+JNum(choice.delay)+",\"detached\":"+JBool(choice.detached)+"}";
+				}
+				tracks+="]";
+				const auto& e=core_.effects;
+				const auto& st=core_.actorLightingStyle;
+				const auto& l=core_.actorLightingStrengths;
+				const auto rgb=[](const auto& color) {
+					auto byte=[](float v){return int(std::clamp(v,0.f,1.f)*255.f+0.5f);};
+					return (byte(color.x)<<16)|(byte(color.y)<<8)|byte(color.z);
+				};
+				std::string options="{";
+				auto add=[&](const char* key, std::string v){
+					if (options.size()>1) options+=",";
+					options+=JString(key)+":"+v;
+				};
+				#define MOTION_OPTION(k,v) add(#k,JBool(v))
+				#define MOTION_NUMBER(k,v) add(#k,JNum(double(v)))
+				MOTION_OPTION(initialize,e.initialize); MOTION_OPTION(resetSkin,e.resetSkin);
+                MOTION_OPTION(lockAxis,e.lockAxis); MOTION_OPTION(clockTrial,e.clockTrial);
+                MOTION_NUMBER(aux,core_.player.controller.auxDriveMode);
+                MOTION_NUMBER(armSlot,e.armSlot); MOTION_NUMBER(slotCount,core_.formation.slots.size());
+                const auto& arms=core_.config.forearmSlots;
+                MOTION_NUMBER(share,e.armSlot<int(arms.size())?arms[e.armSlot].share:0);
+                MOTION_NUMBER(axis,e.armSlot<int(arms.size())?arms[e.armSlot].degrees:0);
+                add("history",JString(e.history)); add("wrist",JString(e.wrist));
+                MOTION_OPTION(dof,p.live?e.liveDof:e.photoDof); MOTION_OPTION(dofReady,e.dofReady);
+				MOTION_OPTION(paraffin,e.paraffin); MOTION_OPTION(paraffinReady,e.paraffinReady);
+				MOTION_OPTION(wind,e.suppressWind); MOTION_OPTION(forceSupported,e.forceSupported);
+				MOTION_OPTION(windHeld,e.windHeld); MOTION_OPTION(graph,core_.config.independentActorGraph);
+				MOTION_OPTION(arms,core_.config.sleeveMuscleDiagnostics);
+				MOTION_OPTION(alignment,core_.config.photographySwingRenderAlignment);
+				MOTION_OPTION(autoProps,e.autoProps); MOTION_OPTION(bgm,e.muteBgm);
+				MOTION_OPTION(voice,e.muteVoice); MOTION_OPTION(se,core_.guiMuteNativeSoundEffects.load());
+				MOTION_OPTION(lighting,core_.fixedActorLighting); MOTION_OPTION(sampled,core_.actorLightingSampled);
+				MOTION_NUMBER(key,l.key); MOTION_NUMBER(fill,l.fill); MOTION_NUMBER(rim,l.rim);
+				MOTION_NUMBER(keyX,st.keyAngle.x); MOTION_NUMBER(keyY,st.keyAngle.y);
+				MOTION_NUMBER(rimX,st.rimAngle.x); MOTION_NUMBER(rimY,st.rimAngle.y);
+				MOTION_NUMBER(weight,st.weight); MOTION_NUMBER(keyColor,rgb(st.colors[0]));
+				MOTION_NUMBER(fillColor,rgb(st.colors[1])); MOTION_NUMBER(rimColor,rgb(st.colors[2]));
+				MOTION_NUMBER(swing,e.swing); MOTION_NUMBER(matches,e.matches); MOTION_NUMBER(failures,e.failures);
+				MOTION_NUMBER(graphs,e.graphs); MOTION_NUMBER(faults,e.faults);
+				MOTION_NUMBER(sources,e.sources); MOTION_NUMBER(audioTime,e.audioTime);
+				MOTION_NUMBER(audioDuration,e.audioDuration); MOTION_NUMBER(backend,core_.config.secondaryPhysicsBackend);
+				#undef MOTION_OPTION
+				#undef MOTION_NUMBER
+				add("audioStatus",JString(e.audioStatus)); add("report",JString(e.report));
+				add("lightingNotice",JString(core_.fixedActorLightingNotice));
+				return CmdResult::Ok("{\"effects\":"+options+"},\"tracks\":"+tracks+",\"revision\":" + JNum(double(p.revision)) +
+					",\"live\":" + JBool(p.live) + ",\"viewing\":" + JBool(p.viewing) +
+					",\"active\":" + JBool(p.active) + ",\"enabled\":" + JBool(p.enabled) +
+					",\"paused\":" + JBool(p.paused) + ",\"repeat\":" + JBool(p.repeat) +
+					",\"outputFrames\":" + JNum(p.output.frames) + ",\"outputFps\":" + JNum(p.output.fps) +
+					",\"wide\":" + JBool(p.wide) + ",\"time\":" + JNum(p.time) +
+					",\"duration\":" + JNum(p.duration) + ",\"lead\":" + JNum(p.lead) +
+					",\"busy\":" + JBool(!p.pending.empty() && p.Fresh()) +
+					",\"writable\":" + JBool(p.writable && !VisualHandoff::Requested()) +
+					",\"actors\":" + rows(p.actors) + ",\"props\":" + rows(p.props) +
+					",\"notice\":" + JString(p.notice) + "}");
+			}
+			std::string action, key;
+			int64_t revision{};
+			double value{};
+			if (!StringParam(params,"action",action) || !IntParam(params,"revision",revision) ||
+				!StringParam(params,"key",key) || !NumberParam(params,"value",value) || !std::isfinite(value))
+				return CmdResult::Err("invalid_params","invalid performance command");
+			if (!p.Polling() || revision != int64_t(p.revision) || p.epoch != core_.sceneActorRegistry.Epoch())
+				return CmdResult::Err("stale","场景或名单已变化");
+			const bool effect=action=="effect";
+			// The panel can deliver many pointer moves between Unity ticks. Only
+			// replace an unconsumed absolute value for the exact same control.
+			const bool continuous = action=="lead" || (effect && (key=="share" || key=="axis" ||
+				key=="audioSeek" || key=="weight" || key=="key" || key=="fill" || key=="rim" ||
+				key=="keyX" || key=="keyY" || key=="rimX" || key=="rimY" ||
+				key=="keyColor" || key=="fillColor" || key=="rimColor"));
+			if (p.dispatch || (!p.pending.empty() && p.Fresh() &&
+				(!continuous || action!=p.pending || key!=p.key)))
+				return CmdResult::Err("busy","上一条操作尚未完成");
+			if (effect && (key=="clockTrial" || !core_.ValidEffect(key,value)))
+				return CmdResult::Err("invalid_params","演出设置无效或来源已变化");
+			const bool binding=action=="bind" || action=="detach";
+			std::string motion;
+			if (binding && (!StringParam(params,"motion",motion) || std::abs(value)>60 ||
+				p.song!=core_.loadedMotionKey || p.formationRevision!=core_.formation.revision || !core_.formation.active ||
+				(!motion.empty() && std::none_of(core_.motions.begin(),core_.motions.end(),
+					[&](const auto& m){return m.name==motion;}))))
+				return CmdResult::Err("invalid_params","编队或曲目已变化");
+			const bool actor = binding || action=="actor" || action=="attached" || action=="restoreActors";
+			const bool prop = action=="scan" || action=="prop" || action=="group" || action=="allProps";
+			const bool transport = action=="clockTrial" || action=="step" || action=="pause" || action=="seek" || action=="repeat" || action=="wide" || action=="lead";
+			if (!effect && !actor && !prop && !transport && action!="takeover")
+				return CmdResult::Err("invalid_params","unknown performance command");
+			if (!effect && !binding && (action=="step" ? (std::abs(value)!=30 && std::abs(value)!=60) : action=="seek" ? value<0 || value>p.duration : action=="lead" ? value<0.5 || value>3 : value!=0 && value!=1))
+				return CmdResult::Err("invalid_params","value out of range");
+			if (effect || actor || prop)
+			{
+				if (!p.writable || VisualHandoff::Requested() || (prop && !p.active))
+					return CmdResult::Err("not_ready","当前无法控制显隐");
+				if (const auto guard = MutationGuardLocked(); !guard.ok) return guard;
+				const auto& list = actor ? p.actors : p.props;
+				if (!effect && action!="scan" && action!="restoreActors" && action!="allProps" &&
+					std::none_of(list.begin(),list.end(),[&](const auto& r){
+						return r.writable && (action=="group" ? r.group : r.key)==key;
+					})) return CmdResult::Err("stale","项目已失效");
+			}
+			else if (!p.live || (transport && (p.active
+                ? (!p.paused || !p.writable || VisualHandoff::Requested() || (action!="seek" && action!="step"))
+                : !p.viewing)) ||
+				(action=="takeover" && (!p.active && !p.viewing)))
+				return CmdResult::Err("not_ready","当前无法操作原生 Live");
+			p.motion=motion; p.pending=action; p.key=key; p.value=value; p.notice.clear();
+			p.deadline=now + std::chrono::seconds(1);
+			return CmdResult::Ok();
+		}
 		if (method == "fork.get")
 		{
 			std::lock_guard<std::recursive_mutex> lock(core_.stateMutex);
@@ -351,7 +503,24 @@ namespace GakuMotion::webpanel
 		}
 
 		// Settings / shell / appearance ---------------------------------------
-		if (method == "settings.setPhysics")
+		if (method=="settings.folders") {
+            std::lock_guard<std::recursive_mutex> lock(core_.stateMutex);
+            std::string op,path,error;
+            if (!StringParam(params,"op",op)) return CmdResult::Err("invalid_params","missing op");
+            if (op!="list") {
+                if (const auto guard=MutationGuardLocked(); !guard.ok) return guard;
+                if ((op!="add" && op!="remove") || !StringParam(params,"path",path))
+                    return CmdResult::Err("invalid_params","invalid folder operation");
+                if (!core_.ChangeMotionFolder(path,op=="add",error)) return CmdResult::Err("failed",error);
+            }
+            std::string result="[";
+            for (const auto& dir:core_.config.motionFolders) {
+                if (result.size()>1) result+=",";
+                result+=JString(dir);
+            }
+            return CmdResult::Ok("{\"folders\":"+result+"]}");
+        }
+        if (method == "settings.setPhysics")
 		{
 			int64_t backend = -1;
 			if (!IntParam(params, "backend", backend) || backend < 0 || backend > 2)

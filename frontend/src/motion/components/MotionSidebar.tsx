@@ -1,10 +1,13 @@
 import {
+  RiFilmFill,
   RiCameraFill,
+  RiRefreshFill,
   RiFlaskFill,
   RiMusic2Fill,
   RiPlayList2Fill,
   RiSettings3Fill,
   RiSparkling2Fill,
+  RiVideoFill,
   type RemixiconComponentType,
 } from '@remixicon/react'
 import wordmarkDark from '../../assets/gakumotion-wordmark-dark.svg'
@@ -19,6 +22,7 @@ const PRIMARY_NAV: Array<{ page: MotionPage; labelKey: I18nKey; icon: RemixiconC
   { page: 'motion', labelKey: 'nav.motion', icon: RiMusic2Fill },
   { page: 'camera', labelKey: 'nav.camera', icon: RiCameraFill },
   { page: 'stage', labelKey: 'nav.stage', icon: RiSparkling2Fill },
+  { page: 'capture', labelKey: 'nav.capture', icon: RiVideoFill },
 ]
 
 export function MotionSidebar() {
@@ -28,6 +32,8 @@ export function MotionSidebar() {
   const theme = useMotionStore((state) => state.appearance?.theme ?? 0)
   const lang = useMotionLanguage()
   const isLightTheme = theme === 2 || theme === 3
+
+  const live = useMotionStore(s => s.permission.liveTakeover)
 
   const renderItem = (page: MotionPage, label: string, Icon: RemixiconComponentType, badgeText?: string) => {
     const active = activePage === page
@@ -41,7 +47,7 @@ export function MotionSidebar() {
         className={cn(
           'relative h-10 w-full justify-start gap-3 rounded-lg px-3 text-base transition-colors',
           active
-            ? 'bg-sidebar-accent font-semibold text-sidebar-accent-foreground'
+            ? 'bg-primary/10 font-semibold text-primary'
             : 'font-normal text-sidebar-foreground/85 hover:bg-foreground/[0.06] hover:text-sidebar-foreground',
         )}
       >
@@ -70,22 +76,36 @@ export function MotionSidebar() {
 
   return (
     <nav
-      className="flex w-[212px] shrink-0 flex-col bg-sidebar px-3 py-3"
+      className="flex w-[192px] shrink-0 flex-col overflow-y-auto border-r border-border/60 bg-sidebar px-3 py-3"
       aria-label={t(lang, 'nav.mainAria')}
       data-testid="motion-sidebar"
     >
       {/* Brand header — original ImGui Light / Dark wordmark */}
-      <div className="mb-3.5 flex items-center px-2 pt-0.5">
+      <div className="mb-4 flex items-center gap-1 border-b border-border/60 pb-3">
         <img
           src={isLightTheme ? wordmarkLight : wordmarkDark}
           alt="GakuMotion"
-          className="h-11 w-auto select-none object-contain"
+          className="h-11 min-w-0 max-w-[132px] select-none object-contain"
           draggable={false}
         />
+        <Button variant="ghost" size="icon" className="ml-auto size-8 shrink-0 text-muted-foreground"
+          title={t(lang, 'motion.refreshUi')} aria-label={t(lang, 'motion.refreshUi')}
+          onClick={() => {
+            try {
+              sessionStorage.setItem('gakumotion.reload.page', activePage)
+              if (activePage === 'motion') {
+                const tab = document.querySelector('[data-motion-panel]')?.getAttribute('data-motion-panel')
+                sessionStorage.setItem('gakumotion.reload.motionPanel', tab ?? 'edit')
+              }
+            } catch { /* Refresh is still available without storage. */ }
+            window.location.reload()
+          }}>
+          <RiRefreshFill className="size-4" aria-hidden="true" />
+        </Button>
       </div>
 
       {/* Music & Stage workspace */}
-      <div className="px-2.5 pb-1.5 text-xs font-medium tracking-wider text-muted-foreground/80">
+      <div className="px-2.5 pb-1.5 text-xs font-medium tracking-wider text-muted-foreground">
         {t(lang, 'nav.workspace')}
       </div>
       <div className="flex flex-col gap-1">
@@ -100,7 +120,8 @@ export function MotionSidebar() {
       </div>
 
       {/* System & developer bottom rail */}
-      <div className="mt-auto space-y-1 pt-2">
+      <div className="mt-auto space-y-1 border-t border-border/60 pt-3">
+        {live && renderItem('live', t(lang, 'performance.live'), RiFilmFill)}
         {renderItem('settings', t(lang, 'nav.settings'), RiSettings3Fill)}
         {developerMode && renderItem('developer', t(lang, 'nav.developer'), RiFlaskFill)}
       </div>

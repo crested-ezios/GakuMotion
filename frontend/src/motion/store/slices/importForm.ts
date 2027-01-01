@@ -32,6 +32,15 @@ import {
 } from './importPositions'
 import type { ImportProgressHooks } from './importProgress'
 
+// An absent track is an existing state. Only an explicit clear should
+// request a destructive edit when the original motion is retained.
+function editTrack(hasTrack: boolean): ImportSlotState {
+  return {
+    candidates: [IMPORT_SLOT.clear, hasTrack ? IMPORT_SLOT.keepTrack : IMPORT_SLOT.keepEmpty],
+    selection: 1,
+  }
+}
+
 export function createImportFormSlice(
   ctx: StoreContext,
   helpers: ReturnType<typeof createImportHelpers>,
@@ -221,10 +230,7 @@ export function createImportFormSlice(
           if (info.isGroup && info.positions && info.positions.length >= 2) {
             form.positions = info.positions.map((pos, idx) => ({
               motion: { candidates: [IMPORT_SLOT.keepMotion], selection: 0 },
-              facial: {
-                candidates: pos.hasFacial ? [IMPORT_SLOT.clear, IMPORT_SLOT.keepTrack] : [IMPORT_SLOT.clear],
-                selection: pos.hasFacial ? 1 : 0,
-              },
+              facial: editTrack(pos.hasFacial),
               timing: slotTimingAt(idx),
               x: pos.x,
               y: pos.y,
@@ -238,10 +244,7 @@ export function createImportFormSlice(
             form.positions = [
               {
                 motion: { candidates: [IMPORT_SLOT.keepMotion], selection: 0 },
-                facial: {
-                  candidates: info.hasFacial ? [IMPORT_SLOT.clear, IMPORT_SLOT.keepTrack] : [IMPORT_SLOT.clear],
-                  selection: info.hasFacial ? 1 : 0,
-                },
+                facial: editTrack(info.hasFacial),
                 timing: slotTimingAt(0),
                 x: 0,
                 y: 0,
@@ -259,16 +262,8 @@ export function createImportFormSlice(
           }
           form.slots.motion = form.positions[0].motion
           form.slots.facial = form.positions[0].facial
-          form.slots.camera.candidates = [IMPORT_SLOT.clear]
-          form.slots.audio.candidates = [IMPORT_SLOT.clear]
-          if (info.hasCamera) {
-            form.slots.camera.candidates.push(IMPORT_SLOT.keepTrack)
-            form.slots.camera.selection = 1
-          }
-          if (info.hasAudio) {
-            form.slots.audio.candidates.push(IMPORT_SLOT.keepTrack)
-            form.slots.audio.selection = 1
-          }
+          form.slots.camera = editTrack(info.hasCamera)
+          form.slots.audio = editTrack(info.hasAudio)
           const existingCover = ctx.getState().coverCache[info.key] ?? ''
           if (existingCover) {
             form.coverDataUri = existingCover
@@ -455,6 +450,11 @@ export function createImportFormSlice(
           facial: { ...slot0Timing.facial },
         }
         const isDisk = (path: string) => !isSlotPlaceholder(path)
+        // A replacement VMD may contain its own facial keys. Keep an empty
+        // slot empty in that case, without rebaking an unchanged body.
+        const disableMorph = (motion: string, facial: string) =>
+          facial === IMPORT_SLOT.clear || facial === IMPORT_SLOT.skip ||
+          (facial === IMPORT_SLOT.keepEmpty && isDisk(motion))
         const isGroup = form.positions.length >= 2
         request.isGroup = isGroup
         const includePositions =
@@ -464,14 +464,17 @@ export function createImportFormSlice(
           request.positions = form.positions.map((pos, idx) => {
             const mPick = pos.motion.candidates[pos.motion.selection] ?? ''
             const fPick = pos.facial.candidates[pos.facial.selection] ?? ''
-            const preserveExisting = form.mode === 'edit' && pos.preserveExisting && isSlotPlaceholder(mPick)
-            const disableMorph = fPick === IMPORT_SLOT.clear || fPick === IMPORT_SLOT.skip
+            const preserveExisting = form.mode === 'edit' && pos.preserveExisting && mPick === IMPORT_SLOT.keepMotion
             return {
               slot: idx + 1,
-              ...(preserveExisting && pos.sourceSlot && pos.sourceSlot > 0 ? { sourceSlot: pos.sourceSlot } : {}),
+              // Existing metadata and independent facial tracks follow a
+              // moved slot even if its body file was replaced in the editor.
+              ...(pos.sourceSlot ? { sourceSlot: pos.sourceSlot } : {}),
               ...(isDisk(mPick) ? { motionFile: mPick, motionVmd: mPick } : {}),
               ...(isDisk(fPick) ? { facialFile: fPick, morphVmd: fPick } : {}),
-              disableMorph,
+              ...(form.sourceFps > 0 ? { sourceFps: form.sourceFps } : {}),
+              ...(request.rebakeOutput ? { rebakeOutput: true } : {}),
+              disableMorph: disableMorph(mPick, fPick),
               preserveExisting,
               hasExplicitPlacement: Boolean(pos.placementEdited),
               timing: {
@@ -489,11 +492,8 @@ export function createImportFormSlice(
         if (form.mode === 'edit') {
           request.editKey = form.editKey
           if (isDisk(picks.motion)) request.motionFile = picks.motion
-          if (picks.facial === IMPORT_SLOT.clear || picks.facial === IMPORT_SLOT.empty || picks.facial === IMPORT_SLOT.skip) {
-            request.disableMorph = true
-          } else if (isDisk(picks.facial)) {
-            request.facialFile = picks.facial
-          }
+          request.disableMorph = disableMorph(picks.motion, picks.facial)
+          if (isDisk(picks.facial)) request.facialFile = picks.facial
           if (picks.camera === IMPORT_SLOT.clear || picks.camera === IMPORT_SLOT.empty) {
             request.clearCamera = true
           } else if (isDisk(picks.camera)) {

@@ -11,7 +11,7 @@ using GakuMotion.VmdImporter.Native;
 using GakuMotion.VmdImporter.Output;
 using GakuMotion.VmdImporter.Vmd;
 
-internal static unsafe class Program
+internal static unsafe partial class Program
 {
     private static delegate* unmanaged<byte*, byte*, int, int> _run;
     private static delegate* unmanaged<byte*, byte*, int, int> _runCamera;
@@ -35,7 +35,14 @@ internal static unsafe class Program
         _root = Fixtures.NewTempRoot("edit-track");
         try
         {
+            Case("raised elbows retain a continuous hinge, wrist and hand through VMD conversion", RaisedElbows);
+            Case("only brief raised elbow reversals with a stable hand are repaired", ElbowFlips);
             Case("library body rebake preserves assets and continues after an atomic group failure", LibraryRebakePreservesAssets);
+            Case("face-only edits retain authored body, embedded camera and updated clip digest", FacialEditKeepsBody);
+            Case("adding and removing v5 eyes preserves the v4 authored body", FacialEditChangesEyeLayout);
+            Case("group facial changes leave other slots and placement intact", GroupFacialEditKeepsBody);
+            Case("face-only edits reject frame and bone conflicts atomically", FacialEditConflicts);
+            Case("global and per-slot clocks agree on new imports and group edits", GroupEditClocks);
             Case("body clock detection ignores a late facial tail", () =>
             {
                 string dir = Path.Combine(_root, "clock-detection");
@@ -1439,6 +1446,209 @@ internal static unsafe class Program
         _cases++;
         try { run(); Console.WriteLine("PASS " + name); }
         catch (Exception ex) { _failed++; Console.WriteLine("FAIL " + name + ": " + ex.Message); }
+    }
+
+    private static byte[] AuthorBody(string directory)
+    {
+        string path = Path.Combine(directory, "motion.gkclip");
+        var clip = GkClipDecoder.Decode(File.ReadAllBytes(path));
+        clip.RootScale = 0.09375f;
+        clip.RootPositions[1] = new Vector3(1.5f, -0.25f, 0.75f);
+        clip.CameraFrames = new float[clip.TotalFrames, 7];
+        clip.CameraFrames[1, 2] = 0.1875f;
+        for (int i = 0; i < clip.Bones.Count; i++)
+            clip.BoneDeltas[1, i] = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.125f + i * 0.01f);
+        byte[] authored = GkClipEncoder.Encode(clip);
+        File.WriteAllBytes(path, authored);
+        return authored;
+    }
+
+    private static void CheckBody(string directory, byte[] authored, bool expectFacial)
+    {
+        string path = Path.Combine(directory, "motion.gkclip");
+        byte[] actual = File.ReadAllBytes(path);
+        var before = GkClipDecoder.Decode(authored);
+        var after = GkClipDecoder.Decode(actual);
+        Require(before.RootScale == after.RootScale && before.RootPositions.SequenceEqual(after.RootPositions),
+            "edited root motion or scale");
+        Require(after.CameraFrames?[1, 2] == 0.1875f, "embedded camera lost");
+        Require((after.BlendshapeNames.Count > 0) == expectFacial, "facial channel update missing");
+        Require(before.TotalFrames == after.TotalFrames && before.Fps == after.Fps, "body clock changed");
+        int Payload(byte[] data, int count)
+        {
+            int offset = GkClipFormat.BoneTableOffset;
+            for (int i = 0; i < count; i++) offset += 4 + data[offset + 2];
+            return offset;
+        }
+        int oldBase = Payload(authored, before.Bones.Count), newBase = Payload(actual, after.Bones.Count);
+        for (int bone = 0; bone < before.Bones.Count; bone++)
+        {
+            var meta = before.Bones[bone];
+            if (meta.HumanoidId is 21 or 22) continue;
+            int target = after.Bones.FindIndex(b => b.HumanoidId == meta.HumanoidId &&
+                b.Name == meta.Name && b.Flags == meta.Flags);
+            Require(target >= 0, "body bone missing " + meta.Name);
+            for (int frame = 0; frame < before.TotalFrames; frame++)
+            {
+                int from = oldBase + frame * (12 + 16 * before.Bones.Count) + 12 + 16 * bone;
+                int to = newBase + frame * (12 + 16 * after.Bones.Count) + 12 + 16 * target;
+                Require(authored.AsSpan(from, 16).SequenceEqual(actual.AsSpan(to, 16)), "body changed " + meta.Name);
+            }
+        }
+        var report = JsonNode.Parse(File.ReadAllText(Path.Combine(directory, "motion.morph_report.json")))!;
+        Require(report["clip_sha256"]!.GetValue<string>() == Digest(path).ToLowerInvariant(), "stale morph report digest");
+    }
+
+    private static void FacialEditKeepsBody()
+    {
+        string track = Track();
+        string morph = WriteSyntheticVmdWithMorph(Path.Combine(_root, "face-only.vmd"), 5, "あ");
+        byte[] authored = AuthorBody(track);
+        var changed = Edit(track, ("morph_vmd", morph), ("fps", 60));
+        Require(changed.Ok, changed.Error);
+        CheckBody(track, authored, true);
+        var removed = Edit(track, ("disable_morph", true));
+        Require(removed.Ok, removed.Error);
+        CheckBody(track, authored, false);
+        File.Delete(Path.Combine(track, "source.vmd"));
+        string path = Path.Combine(track, "motion.gkclip"), previous = Digest(path);
+        var renamed = Edit(track, ("title", "keep empty"), ("disable_morph", false), ("source_fps", 30),
+            ("fps", 30), ("rebake_output", true));
+        Require(renamed.Ok && previous == Digest(path), "unchanged clocks rebaked a track without facial data: " + renamed.Error);
+    }
+
+    private static void GroupFacialEditKeepsBody()
+    {
+        string track = GroupTrack(2);
+        string secondary = Path.Combine(track, "positions", "slot_2");
+        byte[] authored = AuthorBody(secondary);
+        string first = Digest(Path.Combine(track, "motion.gkclip"));
+        File.Delete(Path.Combine(track, "source.vmd"));
+        string morph = WriteSyntheticVmdWithMorph(Path.Combine(_root, "group-face.vmd"), 6, "あ");
+        var before = Info(track)["positions"]![1]!;
+        Result EditFace(bool clear) => RunRequest(new JsonObject
+        {
+            ["edit_dir"] = track,
+            ["positions"] = new JsonArray(
+                new JsonObject { ["slot"] = 1, ["preserve_existing"] = true },
+                new JsonObject { ["slot"] = 2, ["preserve_existing"] = true, ["clear_morph"] = clear,
+                    ["morph_vmd"] = clear ? "" : morph })
+        });
+        foreach (bool clear in new[] { false, true })
+        {
+            var result = EditFace(clear);
+            Require(result.Ok, result.Error);
+            CheckBody(secondary, authored, !clear);
+            var after = Info(track)["positions"]![1]!;
+            foreach (string key in new[] { "x", "y", "z", "yaw_degrees", "source_root_origin" })
+                Require(JsonNode.DeepEquals(before[key], after[key]), "placement changed: " + key);
+            Require(first == Digest(Path.Combine(track, "motion.gkclip")), "untouched slot was rebaked");
+        }
+    }
+
+    private static void FacialEditChangesEyeLayout()
+    {
+        string dir = Path.Combine(_root, "eye-layout");
+        string source = WriteSyntheticVmdWithMorph(Path.Combine(dir, "body.vmd"), 5, "あ");
+        string eyes = Fixtures.WriteSyntheticVmd(Path.Combine(dir, "eyes"), 5);
+        var import = RunRequest(new JsonObject
+        {
+            ["motions_root"] = Path.Combine(dir, "motions"), ["motion_vmd"] = source, ["source_fps"] = 30
+        });
+        Require(import.Ok, import.Error);
+        string track = import.Directory;
+        byte[] authored = AuthorBody(track);
+        Require(GkClipDecoder.Decode(authored).Version == 4, "expected a v4 clip without eyes");
+        var result = Edit(track, ("morph_vmd", eyes));
+        Require(result.Ok, result.Error);
+        CheckBody(track, authored, false);
+        GkClipData Read() => GkClipDecoder.Decode(File.ReadAllBytes(Path.Combine(track, "motion.gkclip")));
+        var extended = Read();
+        Require(extended.Version == 5 && extended.Bones.Any(b => b.HeadSpaceEyeDelta), "eye track missing");
+        result = Edit(track, ("disable_morph", true));
+        Require(result.Ok, result.Error);
+        CheckBody(track, authored, false);
+        Require(Read().Version == 4, "standalone eyes still present");
+    }
+
+    private static void FacialEditConflicts()
+    {
+        foreach (bool badFrames in new[] { true, false })
+        {
+            string track = Track();
+            string path = Path.Combine(track, "motion.gkclip");
+            var clip = GkClipDecoder.Decode(File.ReadAllBytes(path));
+            if (badFrames) clip.Fps = 25;
+            else clip.Bones[0] = new GkClipBoneMeta(clip.Bones[0].HumanoidId, "unexpected");
+            File.WriteAllBytes(path, GkClipEncoder.Encode(clip));
+            var before = Snapshot(track);
+            Require(!Edit(track, ("disable_morph", true)).Ok, "incompatible body accepted");
+            Same(before, Snapshot(track));
+        }
+        string group = GroupTrack(2);
+        string second = Path.Combine(group, "positions", "slot_2", "motion.gkclip");
+        File.WriteAllBytes(second, GkClipEncoder.Encode(Fixtures.BuildClip(6, 30)));
+        var snapshot = Snapshot(group);
+        var result = RunRequest(new JsonObject
+        {
+            ["edit_dir"] = group,
+            ["positions"] = new JsonArray(
+                new JsonObject { ["slot"] = 1, ["disable_morph"] = true },
+                new JsonObject { ["slot"] = 2, ["disable_morph"] = true })
+        });
+        Require(!result.Ok, "incomplete body in the second slot was accepted");
+        Same(snapshot, Snapshot(group));
+
+        string malformed = Track();
+        var info = Info(malformed);
+        info["source_fps"] = "invalid";
+        File.WriteAllText(Path.Combine(malformed, "info.json"), info.ToJsonString());
+        snapshot = Snapshot(malformed);
+        Require(!Edit(malformed, ("disable_morph", true)).Ok, "invalid recorded source clock was silently replaced");
+        Same(snapshot, Snapshot(malformed));
+    }
+
+    private static void GroupEditClocks()
+    {
+        string dir = Path.Combine(_root, "group-clocks");
+        string vmd = WriteSyntheticVmdWithMorph(Path.Combine(dir, "clock.vmd"), 10, "あ");
+        var added = RunRequest(new JsonObject
+        {
+            ["motions_root"] = Path.Combine(dir, "motions"), ["source_fps"] = 25, ["fps"] = 30,
+            ["positions"] = new JsonArray(
+                new JsonObject { ["slot"] = 1, ["motion_vmd"] = vmd, ["disable_morph"] = true },
+                new JsonObject { ["slot"] = 2, ["motion_vmd"] = vmd, ["source_fps"] = 30 })
+        });
+        Require(added.Ok, added.Error);
+        string track = added.Directory;
+        string second = Path.Combine(track, "positions", "slot_2", "motion.gkclip");
+        void Check(int source, int fps)
+        {
+            var info = Info(track);
+            var firstClip = GkClipDecoder.Decode(File.ReadAllBytes(Path.Combine(track, "motion.gkclip")));
+            var other = GkClipDecoder.Decode(File.ReadAllBytes(second));
+            Require(firstClip.Fps == fps && other.Fps == fps && firstClip.TotalFrames == 10 * fps / source &&
+                other.TotalFrames == 10 * fps / 30, "global/slot output clock mismatch");
+            Require(info["positions"]![0]!["source_fps"]!.GetValue<float>() == source &&
+                info["positions"]![1]!["source_fps"]!.GetValue<float>() == 30, "source clock precedence lost");
+            Require(firstClip.BlendshapeNames.Count == 0 && other.BlendshapeNames.Count > 0, "clock edit changed facial selection");
+        }
+        Check(25, 30);
+        Result ChangeClock(int source, int fps, bool resample) => RunRequest(new JsonObject
+        {
+            ["edit_dir"] = track, ["source_fps"] = source, ["fps"] = fps, ["rebake_output"] = resample,
+            ["positions"] = new JsonArray(
+                new JsonObject { ["slot"] = 1, ["preserve_existing"] = true },
+                new JsonObject { ["slot"] = 2, ["preserve_existing"] = true, ["source_fps"] = 30 })
+        });
+        var changed = ChangeClock(0, 60, true);
+        Require(changed.Ok, changed.Error);
+        Check(25, 60);
+        string secondHash = Digest(second);
+        changed = ChangeClock(60, 0, false);
+        Require(changed.Ok, changed.Error);
+        Check(60, 60);
+        Require(secondHash == Digest(second), "per-slot source override must win over global edit");
     }
 
     private static string Track()

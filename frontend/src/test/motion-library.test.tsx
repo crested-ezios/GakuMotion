@@ -68,10 +68,10 @@ describe('LibraryPage', () => {
     expect(within(starlightRow).getByText('Starlight Step').className).toContain('text-primary')
     await user.click(starlightRow)
     expect(starlightRow).toHaveAttribute('aria-selected', 'true')
-    expect(starlightRow.className).toContain('shadow-[0_2px_8px_rgba(0,0,0,0.06)]')
+    expect(starlightRow.className).toContain('ring-primary/25')
     await user.click(screen.getByTestId('library-table-scroll'))
     expect(starlightRow).toHaveAttribute('aria-selected', 'false')
-    expect(starlightRow.className).toContain('hover:shadow-[0_2px_8px_rgba(0,0,0,0.06)]')
+    expect(starlightRow.className).toContain('hover:bg-accent/60')
 
     // Right-click context menu on a row opens single-track actions
     const row = screen.getByTestId('library-row-encore-demo')

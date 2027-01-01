@@ -15,7 +15,7 @@ namespace GakuMotion
 	{
 		friend struct BurstBridgeClientTestAccess;
 		HMODULE module_{};
-		bool supportsSceneForceFilter_{};
+		bool supportsSceneForceFilter_{}, supportsPhotoStep_{};
 		GbbApi api_{};
 		std::wstring path_;
 		bool attempted_{};
@@ -99,6 +99,7 @@ namespace GakuMotion
 		}
 
 	public:
+    bool SupportsSceneForces() const { return supportsSceneForceFilter_; }
 		std::string reason{"not_requested"};
 		GbbStatus status{};
 		GbbPerf perf{};
@@ -243,13 +244,14 @@ namespace GakuMotion
 				return false;
 			}
 			api_ = next;
-			supportsSceneForceFilter_ = GetProcAddress(module_, "GakuBurstBridge_SupportsSceneForceFilter") != nullptr;
+			supportsPhotoStep_ = GetProcAddress(module_, "GakuBurstBridge_PhotoNativeStepV1") != nullptr;
+        supportsSceneForceFilter_ = GetProcAddress(module_, "GakuBurstBridge_SupportsSceneForceFilter") != nullptr;
 			reason = "discovering";
 			return true;
 		}
 
 		bool Publish(const IdolBoneBinding& b, const IdolController& ctrl, float time, int frame,
-		             bool beforeQuartz = false, bool sleeveDiagnostics = false, bool filterSceneForces = false, bool alignPose = false)
+		             bool beforeQuartz = false, bool sleeveDiagnostics = false, bool filterSceneForces = false, bool alignPose = false, bool photoStep = false)
 		{
 			if (!alignPose) renderHistory_.Clear();
 			if (!Ensure()) return false;
@@ -274,7 +276,8 @@ namespace GakuMotion
 			packet.flags = GBB_FRAME_INJECT;
 			if (beforeQuartz) packet.flags |= GBB_FRAME_BEFORE_QUARTZ;
 			if (sleeveDiagnostics) packet.flags |= GBB_FRAME_SLEEVE_DIAGNOSTICS;
-			if (filterSceneForces && supportsSceneForceFilter_) packet.flags |= GBB_FRAME_NO_SCENE_FORCES;
+			if (photoStep && supportsPhotoStep_) packet.flags |= GBB_FRAME_PHOTOGRAPHY_NATIVE_STEP;
+        if (filterSceneForces && supportsSceneForceFilter_) packet.flags |= GBB_FRAME_NO_SCENE_FORCES;
 			packet.actor = b.actor;
 			packet.animator = b.cachedAnimator;
 			packet.clip_time = time;
@@ -303,7 +306,7 @@ namespace GakuMotion
 				return Fail("companion_observer_fault");
 			if (result != GBB_OK && result != GBB_PENDING) return Fail("companion_publish_rejected");
 			if (status.injection_fault || status.state == GBB_STATE_FAULTED) return Fail("companion_faulted");
-			if (result==GBB_OK && nativeGraphInput) nativeGraphInput(packet,status);
+			NotifyNativeGraph(packet,status,result);
 			if (status.state == GBB_STATE_INJECTING && status.injected && status.writes && status.actor == b.actor)
 			{
 				const auto now = std::chrono::steady_clock::now();

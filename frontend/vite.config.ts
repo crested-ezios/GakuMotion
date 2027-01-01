@@ -14,6 +14,7 @@ export default defineConfig(({ mode }) => ({
   },
   build: {
     outDir: mode === 'preview' ? 'dist-preview' : 'dist',
+    assetsInlineLimit: mode === 'preview' ? 1000000 : 4096,
     emptyOutDir: true,
     target: 'chrome110',
     sourcemap: false,

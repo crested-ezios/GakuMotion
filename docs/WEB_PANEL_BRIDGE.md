@@ -57,7 +57,7 @@ and [frontend/docs/motion-bridge-protocol.md](../frontend/docs/motion-bridge-pro
 ## Methods
 
 Advertised in `motion.hello.supportedMethods` (`kSupportedMethods` in
-`src/web/GkBridgeTypes.hpp`, `pluginVersion = "0.2.0-beta.1"`): `bridge.hello`,
+`src/web/GkBridgeTypes.hpp`, `pluginVersion = "0.3.0-beta.3"`): `bridge.hello`,
 `bridge.ping`, `motion.hello`, `state.get`,
 `player.play/pause/resume/stop/cycle/seek/seekFrame/stepFrame/scrubBegin/scrubUpdate/scrubEnd/setSpeed/setVolume/saveVolume/reload`,
 `playlist.setMode`, `library.refresh/select/delete/openFolder/import/probeFiles/

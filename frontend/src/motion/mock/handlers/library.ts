@@ -45,6 +45,7 @@ export function createLibraryHandlers(ctx: MockHandlerContext, simulateRebakeFai
       state.libraryRevision += 1
       if (state.loaded.motionKey === p.key) {
         state.loaded = { ...state.loaded, motionKey: '', generation: state.loaded.generation + 1 }
+        state.heldAtEnd = false
         state.player = {
           ...DEFAULT_PLAYER_STATE,
           volume: state.player.volume,

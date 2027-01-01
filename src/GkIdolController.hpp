@@ -41,6 +41,9 @@ namespace GakuMotion
 			unsigned mask{0};
 			std::array<void*, 2> transforms{};
 		} footPoseWriteStamp;
+        bool sampleArmRotation{};
+        std::array<float,6> armDeltaDegrees{-1,-1,-1,-1,-1,-1};
+        std::array<std::array<float,4>,6> armLocal{};
 
 #ifdef GKMOTION_ENABLE_WRIST_MESH_PROBE
 		struct BodySourceWriteStamp
@@ -200,7 +203,7 @@ namespace GakuMotion
 		void BindArmAuxiliaryChains(void* actor, IdolBoneBinding& b, const MotionClip& clip) const;
 		bool ComputeMainBoneTarget(IdolBoneBinding& b, const MotionClip& clip, size_t i, int hid, void* trans,
 		                           const Quaternion& rVmd, const Quaternion& rRestRel, const Quaternion& curActorRot,
-		                           bool overridesActive, bool hasDynamicArm,
+		                           const BoneRotationOffset* edit, bool hasDynamicArm,
 		                           const Quaternion& qArmLeft, const Quaternion& qArmRight,
 		                           const std::array<Quaternion, 64>& writtenWorldRots,
 		                           const std::array<bool, 64>& writtenWorldRotValid,
@@ -346,6 +349,28 @@ namespace GakuMotion
 		// accumulate translation. RestoreMute still returns to the original scene.
 		// Zero this extra placement before measuring the unmodified motion stream.
 		Vector3 initialPositionOffset{0.0f, 0.0f, 0.0f};
+
+		// Transient, per performer. Never serialize this into a song or rest pose.
+		struct HandoffOrigin
+		{
+			void* actor{};
+			void* hips{};
+			void* pivot{};
+			Vector3 standing{}, offsetAtStart{};
+			bool started{};
+			Vector3 cameraTranslation{};
+		} handoffOrigin;
+
+		bool HasHandoffOrigin(const IdolBoneBinding& b) const
+		{
+			return handoffOrigin.started && handoffOrigin.actor == b.actor &&
+				handoffOrigin.hips == b.rootTransform && handoffOrigin.pivot == b.actorTransform;
+		}
+		Vector3 PlacementOffset(const IdolBoneBinding& b) const
+		{
+			const auto offset = HasHandoffOrigin(b) ? initialPositionOffset - handoffOrigin.offsetAtStart : initialPositionOffset;
+			return referenceAnchorActive ? referenceAnchorRot.Rotate(offset) : offset;
+		}
 
 		bool SetInitialPositionOffset(const Vector3& offset)
 		{

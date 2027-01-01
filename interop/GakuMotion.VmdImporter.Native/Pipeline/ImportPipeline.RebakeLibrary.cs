@@ -187,10 +187,7 @@ internal static partial class ImportPipeline
 
         byte[] bytes = File.ReadAllBytes(clipPath);
         int payload = RebakeBodyOffset(bytes);
-        bool legacyMagic = bytes.AsSpan(0, 8).SequenceEqual("GKCLIP\0\0"u8);
-        if (legacyMagic) GkClipFormat.MagicBytes.CopyTo(bytes);
-        var old = GkClipDecoder.Decode(bytes);
-        if (legacyMagic) "GKCLIP\0\0"u8.CopyTo(bytes);
+        var old = DecodeEditableClip(bytes);
 
         float sourceFps = ReadJsonFloat(slot, "source_fps");
         if (sourceFps is not (25 or 30 or 60) && index == 1)
@@ -207,10 +204,30 @@ internal static partial class ImportPipeline
         if (old.Fps != baked.Clip.Fps || old.TotalFrames != baked.Clip.TotalFrames)
             throw new InvalidDataException($"站位 {index} 重烘后的帧布局无法保留原有轨道");
 
-        var freshBytes = baked.ClipBytes.AsSpan();
+        bool changed = CopyBodyTracks(index, bytes, payload, old, baked.ClipBytes, baked.Clip);
+        if (changed) File.WriteAllBytes(clipPath, bytes);
+        return changed;
+    }
+
+    private static GkClipData DecodeEditableClip(byte[] bytes)
+    {
+        if (!bytes.AsSpan().StartsWith("GKCLIP\0\0"u8))
+            return GkClipDecoder.Decode(bytes);
+        GkClipFormat.MagicBytes.CopyTo(bytes);
+        try { return GkClipDecoder.Decode(bytes); }
+        finally { "GKCLIP\0\0"u8.CopyTo(bytes); }
+    }
+
+    // Library rebakes take the body from the new clip. A face-only edit takes
+    // it from the existing clip, even if the eye tracks change the frame stride.
+    private static bool CopyBodyTracks(int index, Span<byte> destination, int payload, GkClipData old,
+        ReadOnlySpan<byte> freshBytes, GkClipData source, bool requireSameBody = false)
+    {
         int freshPayload = RebakeBodyOffset(freshBytes);
         var oldBody = GetRebakeBoneIndices(old);
-        var freshBody = GetRebakeBoneIndices(baked.Clip);
+        var freshBody = GetRebakeBoneIndices(source);
+        if (requireSameBody && oldBody.Count != freshBody.Count)
+            throw new InvalidDataException($"站位 {index} 身体骨表不一致，无法仅修改表情");
         var bones = new List<(int Old, int Fresh)>(oldBody.Count);
         foreach (var item in oldBody)
         {
@@ -218,15 +235,14 @@ internal static partial class ImportPipeline
                 throw new InvalidDataException($"站位 {index} 新旧身体骨表不一致，请重新导入");
             bones.Add((item.Value, fresh));
         }
-        if (!float.IsFinite(baked.Clip.RootScale) || baked.Clip.RootScale <= 0)
-            throw new InvalidDataException($"站位 {index} 新根运动比例无效");
+        if (!float.IsFinite(source.RootScale) || source.RootScale <= 0)
+            throw new InvalidDataException($"站位 {index} 根运动比例无效");
 
         // Re-encoding the old clip would normalize its untouched eye quaternions.
         // Copy only the checked interleaved body records and root scale.
-        var destination = bytes.AsSpan();
         bool changed = CopyRebakeBytes(destination.Slice(28, 4), freshBytes.Slice(28, 4));
         int oldStride = 12 + 16 * old.Bones.Count;
-        int freshStride = 12 + 16 * baked.Clip.Bones.Count;
+        int freshStride = 12 + 16 * source.Bones.Count;
         for (int frame = 0; frame < old.TotalFrames; frame++)
         {
             int to = payload + frame * oldStride;
@@ -236,7 +252,6 @@ internal static partial class ImportPipeline
                 changed |= CopyRebakeBytes(destination.Slice(to + 12 + 16 * bone.Old, 16),
                     freshBytes.Slice(from + 12 + 16 * bone.Fresh, 16));
         }
-        if (changed) File.WriteAllBytes(clipPath, bytes);
         return changed;
     }
 
