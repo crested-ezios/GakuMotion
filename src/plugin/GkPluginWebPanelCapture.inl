@@ -353,7 +353,7 @@
 		};
 		hooks.getAudioEffectsState = WebPanelGetAudioEffectsState;
 		hooks.setAudioEffectPreset = WebPanelSetAudioEffectPreset;
-		hooks.pluginVersion = "0.3.0-beta.2";
+		hooks.pluginVersion = "0.3.0-beta.3";
 		return hooks;
 	}
 
