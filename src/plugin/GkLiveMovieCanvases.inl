@@ -26,7 +26,6 @@ namespace Movies
         void* rect = FindClass("UnityEngine.CoreModule.dll","UnityEngine","Rect");
         void* matrix = FindClass("UnityEngine.CoreModule.dll","UnityEngine","Matrix4x4");
         void* vec = FindClass("UnityEngine.CoreModule.dll","UnityEngine","Vector3");
-        const void* getCanvas = StageLoader::metadata.Find(graphic,"get_canvas",false,{0x12,canvas},{});
         const void* getTransform = StageLoader::metadata.Find(graphic,"get_rectTransform",false,{0x12,rectTransform},{});
         const void* getRect = StageLoader::metadata.Find(rectTransform,"get_rect",false,{0x11,rect},{});
         const void* getModel = StageLoader::metadata.Find(StageLoader::transformClass,"get_localToWorldMatrix",false,{0x11,matrix},{});
@@ -36,14 +35,14 @@ namespace Movies
 
         bool CanMeasure() const
         {
-            return rect && matrix && vec && graphic && rectTransform && getCanvas && getTransform &&
-                getRect && getModel && getView && getScale && setScale;
+            return rect && matrix && getRect && getModel && getView;
         }
 
         bool Ready() const
         {
             return canvas && mode && camera && behaviour && type && raw && movie && parent && renderMode &&
-                worldCamera && active && align && StageLoader::instanceId && StageLoader::findByInstanceId &&
+                worldCamera && active && vec && graphic && rectTransform && getTransform && getScale && setScale &&
+                StageLoader::instanceId && StageLoader::findByInstanceId &&
                 StageLoader::newHandle && StageLoader::freeHandle && StageLoader::metadata.typeCode &&
                 il2cpp_class_get_type && il2cpp_type_get_object && g_faceRuntime.objectClass && g_faceRuntime.readField;
         }
@@ -51,68 +50,124 @@ namespace Movies
 
     inline const Api& Methods() { static const Api api; return api; }
 
-    using GakuMotion::live_aspect::VideoExtent;
     using GakuMotion::live_aspect::VideoScale;
     struct Image
     {
         int id;
         uintptr_t identity;
+        int canvasId;
+        uintptr_t canvasIdentity;
         bool seen{};
         GakuMotion::live_aspect::VideoFit fit{};
-        bool logged{};
+        bool logged{}, reported{};
     };
     inline std::vector<Image> images;
 
-    inline void Track(void* graphic)
+    inline void Track(void* graphic, void* canvas)
     {
-        const int id = StageLoader::ReadInt(StageLoader::instanceId,graphic);
-        if (!id) return;
-        const auto identity = reinterpret_cast<uintptr_t>(graphic);
+        const auto& api = Methods();
+        auto* tr = StageLoader::Invoke(api.getTransform,graphic);
+        if (!tr || !CameraBridge::IsAlive(tr)) return;
+        const int id = StageLoader::ReadInt(StageLoader::instanceId,tr);
+        const int canvasId = StageLoader::ReadInt(StageLoader::instanceId,canvas);
+        if (!id || !canvasId) return;
+        const auto identity = reinterpret_cast<uintptr_t>(tr);
+        const auto parent = reinterpret_cast<uintptr_t>(canvas);
         for (auto& target : images) {
-            if (target.id == id && target.identity == identity) { target.seen = true; return; }
+            if (target.id == id && target.identity == identity) {
+                target.seen = true;
+                target.canvasId = canvasId;
+                target.canvasIdentity = parent;
+                return;
+            }
         }
-        images.push_back({id,identity,true});
+        images.push_back({id,identity,canvasId,parent,true});
     }
 
-    inline void FitImage(Image& image, const Projection* view)
+    inline void* Resolve(int id, uintptr_t identity, void* klass)
     {
-        if (!view && image.fit.factor == 1.f) return;
+        void* args[]{&id};
+        auto* object = StageLoader::Invoke(StageLoader::findByInstanceId,nullptr,args);
+        return object && reinterpret_cast<uintptr_t>(object)==identity &&
+            g_faceRuntime.objectClass(object)==klass && CameraBridge::IsAlive(object) ? object : nullptr;
+    }
+
+    inline void FitImage(Image& image, void* camera, float factor = 1.f)
+    {
+        if (!camera && image.fit.factor == 1.f) return;
         const auto& api = Methods();
-        void* args[]{&image.id};
-        auto* graphic = StageLoader::Invoke(StageLoader::findByInstanceId,nullptr,args);
-        if (!graphic || reinterpret_cast<uintptr_t>(graphic) != image.identity ||
-            g_faceRuntime.objectClass(graphic) != api.raw || !CameraBridge::IsAlive(graphic)) {
-            image.fit = {};
+        auto* tr = Resolve(image.id,image.identity,api.rectTransform);
+        VideoScale scale{};
+        if (!tr || !Read(api.getScale,tr,scale)) {
+            if (!image.logged && g_hostContext.logWarn)
+                g_hostContext.logWarn("[GakuMotion][LiveAspect] movie transform unavailable id=%d",image.id);
+            image.logged = true;
             return;
         }
-        auto* tr = StageLoader::Invoke(api.getTransform,graphic);
-        VideoScale scale{};
-        if (!tr || !CameraBridge::IsAlive(tr) || !Read(api.getScale,tr,scale)) return;
-        std::array<float,4> rect{};
-        auto measure = [&]() -> VideoExtent {
-            Projection model{};
-            if (!view || !Read(api.getModel,tr,model)) return {};
-            return GakuMotion::live_aspect::ProjectVideo(rect,model,*view,written);
-        };
-        VideoExtent extent{};
-        if (view && StageLoader::ReadBool(api.active,graphic) &&
-            canvases.Aligned(StageLoader::Invoke(api.getCanvas,graphic)) && Read(api.getRect,tr,rect))
-            extent = measure();
+
+        // The CRI player may pause or hide a target while the last submitted
+        // quad is still visible. Bind both clips, independent of decoder flags.
+        if (camera) {
+            auto* canvas = Resolve(image.canvasId,image.canvasIdentity,api.canvas);
+            bool matches = canvas && StageLoader::ReadInt(api.renderMode,canvas,-1)==1 &&
+                StageLoader::Invoke(api.worldCamera,canvas)==camera;
+            if (!matches) {
+                if (!image.logged && g_hostContext.logWarn)
+                    g_hostContext.logWarn("[GakuMotion][LiveAspect] movie awaiting main canvas id=%d",image.id);
+                image.logged = true;
+                factor = 1.f;
+            }
+        }
         const float previous = image.fit.factor;
-        const float native = nativeSensorAspect > 0.f ? nativeSensorAspect : nativeAspect;
-        const bool ok = image.fit.Update(scale,extent,previewAspect/native,[&](VideoScale next) {
+        const bool ok = image.fit.Update(scale,factor,[&](VideoScale next) {
             return Invoke(api.setScale,tr,next.data());
         });
-        if (!ok) {
-            if (!image.logged && g_hostContext.logWarn)
-                g_hostContext.logWarn("[GakuMotion][LiveAspect] movie scale write failed id=%d",image.id);
+        if (!ok && !image.logged && g_hostContext.logWarn) {
             image.logged = true;
-        } else if (!image.logged && image.fit.factor != 1.f && previous != image.fit.factor) {
-            const auto actual = measure();
-            if (g_hostContext.logInfo)
-                g_hostContext.logInfo("[GakuMotion][LiveAspect] movie id=%d frame=%u width=%.5f height=%.5f factor=%.5f measured=%.5f,%.5f",
-                    image.id,lensFrames,extent.width,extent.height,image.fit.factor,actual.width,actual.height);
-            image.logged = true;
+            g_hostContext.logWarn("[GakuMotion][LiveAspect] movie scale write failed id=%d",image.id);
+        }
+        if (ok && previous != image.fit.factor && image.fit.factor != 1.f && g_hostContext.logInfo) {
+            VideoScale observed{};
+            const bool verified = Read(api.getScale,tr,observed) && observed==image.fit.applied;
+            if (!image.reported)
+                g_hostContext.logInfo("[GakuMotion][LiveAspect] movie layout id=%d factor=%.5f scale=%.4f,%.4f readback=%d",
+                    image.id,image.fit.factor,observed[0],observed[1],int(verified));
+            image.reported = true;
+        }
+    }
+
+    // Run on Unity's normal update, before the canvas batches are submitted.
+    // No per-frame dependence on the transient transform inside BeginCamera.
+    inline void Layout()
+    {
+        if (images.empty()) return;
+        auto* camera = CameraBridge::getMain ? CameraBridge::getMain(nullptr) : nullptr;
+        bool xr{};
+        float aspect{};
+        if (!camera || !CameraBridge::IsAlive(camera) || !Read(stereo,camera,xr) || xr ||
+            !Read(getAspect,camera,aspect) || std::abs(aspect-previewAspect)>.005f) camera = nullptr;
+        const float native = reinterpret_cast<uintptr_t>(camera)==aspectSession.camera &&
+            nativeSensorAspect>0.f ? nativeSensorAspect : nativeAspect;
+        const float factor = camera ? GakuMotion::live_aspect::MovieLensFactor(native,previewAspect) : 1.f;
+        for (auto& image : images) FitImage(image,camera,factor);
+    }
+
+    // Diagnostics only. Canvas.UpdateCanvasRectTransform can change what a
+    // projection query sees without changing the geometry already submitted.
+    inline void Inspect(void* camera)
+    {
+        const auto& api = Methods();
+        if (!g_hostContext.logInfo || !api.CanMeasure()) return;
+        Projection view{};
+        if (!Read(api.getView,camera,view)) return;
+        for (const auto& image : images) {
+            auto* tr = Resolve(image.id,image.identity,api.rectTransform);
+            Projection model{};
+            std::array<float,4> rect{};
+            if (!tr || !Read(api.getModel,tr,model) || !Read(api.getRect,tr,rect)) continue;
+            const auto size = GakuMotion::live_aspect::ProjectVideo(rect,model,view,written);
+            g_hostContext.logInfo("[GakuMotion][LiveAspect] movie sample id=%d frame=%u rect=%.0fx%.0f projected=%.5f,%.5f",
+                image.id,lensFrames,rect[2],rect[3],size.width,size.height);
         }
     }
 
@@ -162,7 +217,7 @@ namespace Movies
             auto* canvas = StageLoader::Invoke(api.parent,graphic,args);
             if (canvas && access.objectClass(canvas) == api.canvas && CameraBridge::IsAlive(canvas)) {
                 canvases.Add(StageLoader::ReadInt(StageLoader::instanceId,canvas),canvas);
-                if (api.CanMeasure()) Track(graphic);
+                Track(graphic,canvas);
             }
         });
         for (auto& image : images) if (!image.seen) FitImage(image,nullptr);
@@ -186,10 +241,7 @@ namespace Movies
             bool alignWithCamera = true;
             return Invoke(api.align,canvas,&alignWithCamera);
         });
-        if (!release && !images.empty()) {
-            Projection view{};
-            const bool usable = updated && Read(api.getView,camera,view);
-            for (auto& image : images) FitImage(image,usable ? &view : nullptr);
-        }
+        if (!release && updated && (lensFrames==2 || lensFrames==30 || lensFrames==120))
+            Inspect(camera);
     }
 }

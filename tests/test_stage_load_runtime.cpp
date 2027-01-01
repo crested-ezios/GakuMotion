@@ -579,39 +579,50 @@ int main()
                     model[0]=unit*local[0]; model[5]=unit*local[1];
                     return ProjectVideo(rect,model,view,lens);
                 };
-                for (float focal : {85.719f,75.f,75.f,35.f,120.f}) {
+                const float factor = MovieLensFactor(56.4015f/24.f,16.f/9.f);
+                for (float focal : {85.719f,75.f,75.f,50.f,50.f,35.f,120.f,135.f}) {
                     lens[0]=2.f*focal/56.4015f; lens[5]=lens[0]*16.f/9.f;
-                    if (!writes)
-                        Check(fit.Update(local,measure(1.f),ratio,write) && !writes,
-                            "first frame still has the wide sensor, no extra scale");
-                    Check(fit.Update(local,measure(ratio),ratio,write),"compensate the actual image after a no-op refresh");
+                    // Replay batching order: Unity lays out the quad with the
+                    // narrower sensor, then the camera hook changes projection.
+                    if (!writes) {
+                        Check(std::abs(measure(1.f).width-1.f)<.0001f,
+                            "a transient full-width transform cannot veto the pre-batch fit");
+                        Check(std::abs(measure(ratio).width-.75648f)<.0001f,
+                            "uncorrected submitted quad matches the observed inset");
+                    }
+                    Check(fit.Update(local,factor,write),"fit before submission even without active decoder flags");
                     const auto result=measure(ratio);
                     Check(std::abs(result.width-1.f)<.0001f && std::abs(result.height-544.f/720.f)<.0001f &&
                         local[0]==local[1] && local[2]==1 && writes==1,
                         "video spans both horizontal edges with Stage framing, no compounding on pause or cuts");
                 }
-                Check(fit.Update(local,measure(1.f),ratio,write) && local==VideoScale{1,1,1} && writes==2,
-                    "release scale once Unity refits the image itself");
-                Check(fit.Update(local,measure(ratio),ratio,write) && fit.Update(local,{},ratio,write) &&
+                Check(fit.Update(local,1.f,write) && local==VideoScale{1,1,1} && writes==2,
+                    "restore the authored scale on exit");
+                Check(fit.Update(local,factor,write) && fit.Update(local,1.f,write) &&
                     local==VideoScale{1,1,1} && writes==4,"restore on disable, capture, scene change or camera handoff");
-                const auto small = measure(.4f);
-                Check(fit.Update(local,small,ratio,write) && writes==4,"preserve intentionally small overlays");
-                Check(!fit.Update(local,measure(ratio),ratio,[](auto){return false;}) && fit.factor==1.f,
+                Check(!fit.Update(local,factor,[](auto){return false;}) && fit.factor==1.f,
                     "a failed scale write has no restoration claim");
-                fit.Update(local,measure(ratio),ratio,write);
+                fit.Update(local,factor,write);
                 local={.8f,.8f,1.f};
-                Check(fit.Update(local,{},ratio,write) && local[0]==.8f && writes==5,
+                Check(fit.Update(local,1.f,write) && local[0]==.8f && writes==5,
                     "external video animation wins over stale restoration");
+                Check(fit.Update(local,factor,write) && std::abs(measure(ratio).width-.8f)<.0001f &&
+                    fit.Update(local,1.f,write) && local[0]==.8f,"keep authored insets proportional");
                 model[12]=4.f+depth;
-                Check(measure(ratio).width==0,"ignore offset movie decorations");
+                Check(measure(ratio).width==0,"ignore offset movie decorations in diagnostics");
                 model[12]=4.f; model[14]=5.f+depth;
-                Check(measure(ratio).width==0,"skip behind-camera images");
+                Check(measure(ratio).width==0,"skip behind-camera images in diagnostics");
             }
-            VideoFit sample;
-            VideoScale observed{1,1,1};
-            Check(sample.Update(observed,{1452.f/1920.f,618.f/1080.f},ratio,[&](auto next) {observed=next;return true;}) &&
-                std::abs(1452.f*observed[0]-1920.f)<.01f && std::abs(618.f*observed[1]-816.f)<2.f,
-                "reproduce the captured inset using rounded pixel bounds and recover full width");
+            Check(MovieLensFactor(1.f,1.f)==1.f && MovieLensFactor(2.35f,0.f)==1.f &&
+                MovieLensFactor(NAN,16.f/9.f)==1.f,"invalid or unchanged lens is neutral");
+            for (float width : {1452.f,1454.f}) {
+                VideoFit sample;
+                VideoScale observed{1,1,1};
+                Check(sample.Update(observed,MovieLensFactor(56.4015f/24.f,16.f/9.f),
+                    [&](auto next) {observed=next;return true;}) &&
+                    std::abs(width*observed[0]-1920.f)<4.f && std::abs(618.f*observed[1]-816.f)<2.f,
+                    "both paused frames recover the authored 1920x816 area within edge rounding");
+            }
         }
         aspect.camera=7;
         Check(aspect.Allows(true,false,false,false),"in-Live preview can restore");

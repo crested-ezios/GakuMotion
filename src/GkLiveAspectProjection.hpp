@@ -54,25 +54,25 @@ namespace GakuMotion::live_aspect
         return {.5f*std::abs(b[0]-a[0]),.5f*std::abs(c[1]-a[1])};
     }
 
+    // Width-matched video is laid out before the render hook. Apply the
+    // reciprocal lens change to its own quad, never the entire Canvas.
+    inline float MovieLensFactor(float native, float preview)
+    {
+        const float factor = native/preview;
+        return preview>0.f && std::isfinite(factor) && factor>1.f && factor<2.f ? factor : 1.f;
+    }
+
     struct VideoFit
     {
         VideoScale original{}, applied{};
         float factor{1.f};
 
-        // Keep the adjustment through the UI batch rebuild. Reconcile against
-        // the authored size every frame, including the first sensor transition.
         template<class Write>
-        bool Update(VideoScale scale, VideoExtent extent, float cameraRatio, Write write)
+        bool Update(VideoScale scale, float desired, Write write)
         {
             if (factor != 1.f && scale != applied) factor = 1.f;
             if (factor == 1.f) original = scale;
-            const float width = extent.width/factor;
-            const float height = extent.height/factor;
-            // Fit to width only for the shrink produced by the Live lens. A
-            // wider-than-16:9 video should leave stage visible above and below.
-            const bool shrunk = cameraRatio > .5f && cameraRatio < 1.f &&
-                std::abs(width-cameraRatio)<.035f && height>0 && height<=width*1.01f;
-            const float desired = shrunk ? 1.f/width : 1.f;
+            if (!std::isfinite(desired) || desired < 1.f || desired >= 2.f) return false;
             if (std::abs(desired-factor)<.0001f) return true;
             VideoScale next{original[0]*desired,original[1]*desired,original[2]};
             for (float value : next) if (!std::isfinite(value)) return false;

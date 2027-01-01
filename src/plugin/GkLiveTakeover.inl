@@ -61,6 +61,7 @@ namespace LiveRuntime
             policy.captureDepth || !GakuMotion::capture::LiveAutoPhotoIdle());
         if (!LiveTransport::renderOwner || shutdown || GakuMotion::VisualHandoff::Requested())
             LiveTransport::Movies::RestoreImages();
+        else LiveTransport::Movies::Layout();
 #endif
         if (same && panel.Is("clockTrial") && panel.value && !token && !shutdown && !toggle &&
             panel.viewing && panel.paused && policy.captureHooksReady && !policy.captureDepth &&
