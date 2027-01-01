@@ -40,7 +40,7 @@ web-panel 服务（`gakumotion.web-panel/v1`，`src/web/GkBridgeTypes.hpp` / `sr
 {
   "protocol": 1,
   "sessionId": 1,
-  "pluginVersion": "0.3.0-beta.2",
+  "pluginVersion": "0.3.0-beta.3",
   "supportedMethods": ["bridge.hello", "bridge.ping", "motion.hello", "state.get", "player.play", "..."],
   "supportedEvents": ["player.stateChanged", "library.changed", "..."]
 }

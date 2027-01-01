@@ -109,6 +109,8 @@ namespace LiveTransport
     inline const void *getMatrix{}, *setMatrix{}, *resetMatrix{}, *getAspect{}, *stereo{},
         *getPhysical{}, *setPhysical{}, *getSensor{}, *getFocal{};
 
+#include "GkLiveMovieCanvases.inl"
+
     inline LensSample ReadLens(void* camera)
     {
         LensSample lens{};
@@ -138,7 +140,9 @@ namespace LiveTransport
                 g_hostContext.logWarn("[GakuMotion][LiveAspect] projection replaced before release frame=%u expected_x=%.5f actual_x=%.5f",
                     lensFrames,written[0],actual[0]);
             }
-        }
+            // Refit against the lens that actually survived the render pass.
+            Movies::Sync(target,true);
+        } else Movies::Clear();
         StageLoader::freeHandle(projected);
         projected = {};
     }
@@ -181,6 +185,8 @@ namespace LiveTransport
         if (!projected) return;
         if (!Invoke(setMatrix,camera,written.data())) { EndLens(nullptr,camera,role); return; }
         ++lensFrames;
+        // Unity laid out camera-space video before this temporary projection.
+        Movies::Sync(camera,false);
         if ((lensFrames <= 2 || lensFrames == 30 || lensFrames == 120) && g_hostContext.logInfo)
             g_hostContext.logInfo("[GakuMotion][LiveAspect] frame=%u physical=%d calibrated=%d motion=%d sensor=%.4f,%.4f focal=%.4f input=%.5f,%.5f output=%.5f,%.5f",
                 lensFrames,int(physical),int(calibrated),int(motionLens),lens.sensor[0],lens.sensor[1],lens.focal,
@@ -241,6 +247,7 @@ namespace LiveTransport
         float desired = enable ? wide : normal;
         if (!ratio) return false;
         if (!enable && !ownsAspect) {
+            Movies::Clear();
             previewCamera = 0;
             return Invoke(ratio,ui.fitter,&desired);
         }
@@ -255,6 +262,7 @@ namespace LiveTransport
             if (enable) {
                 lensFrames = 0;
                 displaced = false;
+                Movies::Discover(presenter,access,true);
                 if (std::abs(observed-normal)<.005f)
                     nativeSensorAspect = prior.MatchesNative(before,normal) ? prior.Aspect() : 0.f;
                 else if (!ownsAspect) nativeSensorAspect = 0.f;
@@ -262,6 +270,7 @@ namespace LiveTransport
                     g_hostContext.logInfo("[GakuMotion][LiveAspect] before switch aspect=%.5f sensor=%.4f,%.4f focal=%.4f projection=%.5f,%.5f",
                         observed,prior.sensor[0],prior.sensor[1],prior.focal,before[0],before[5]);
             }
+            if (!enable) Movies::Clear();
             previewCamera = enable ? reinterpret_cast<uintptr_t>(current) : 0;
             return true;
         }
@@ -285,6 +294,7 @@ namespace LiveTransport
         {
             owner=sample.owner.presenterIdentity; scene=sample.owner.sceneHandle;
             aspectSession = {};
+            if (!projected) Movies::Clear();
             repeat=wide=false;
             loop.Reset();
         }
@@ -309,6 +319,7 @@ namespace LiveTransport
         if ((wide || pressed==VK_F8 || (command && p.Is("wide"))) && !LiveAspectActive(presenter,access))
         {
             if (aspectSession.exited) {
+                if (!projected) Movies::Clear();
                 wide=p.wide=repeat=p.repeat=false;
                 loop.Reset();
             }
@@ -334,8 +345,9 @@ namespace LiveTransport
             if (now >= nextCheck) {
                 nextCheck = now + std::chrono::milliseconds(500);
                 auto ui = FindFitters(scene);
-                if (ui.count==1 && std::abs(ui.ratio-2.35f)<.005f && !SetWide(presenter,scene,true))
-                    p.notice="Live 画幅恢复未确认";
+                if (ui.count==1 && std::abs(ui.ratio-2.35f)<.005f) {
+                    if (!SetWide(presenter,scene,true)) p.notice="Live 画幅恢复未确认";
+                } else Movies::Discover(presenter,access,false);
             }
             renderOwner=owner;
         }

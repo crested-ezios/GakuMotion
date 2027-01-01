@@ -49,13 +49,19 @@ namespace LiveRuntime
         LiveTransport::renderOwner = 0;
         if (!g_activeSceneVerified || !owner.Valid() || owner.role != OwnerRole::Live ||
             !sample.livePresenter || (name != "Live" && name.rfind("env_3d_live_",0)!=0))
+        {
+            LiveTransport::Movies::Clear();
             return sample.context;
+        }
         const auto policy = core.injectionPolicy.Read();
         if (request && !token && panel.viewing && !shutdown) panel.sessionEnabled = true;
         const bool panelSession = same && panel.sessionEnabled;
 #if __has_include("GkLiveTransport.inl")
         LiveTransport::Tick(sample,LiveRuntimeAccess(),toggle || token, shutdown || !policy.captureHooksReady ||
             policy.captureDepth || !GakuMotion::capture::LiveAutoPhotoIdle());
+        if (!LiveTransport::renderOwner || shutdown || GakuMotion::VisualHandoff::Requested())
+            LiveTransport::Movies::RestoreImages();
+        else LiveTransport::Movies::Layout();
 #endif
         if (same && panel.Is("clockTrial") && panel.value && !token && !shutdown && !toggle &&
             panel.viewing && panel.paused && policy.captureHooksReady && !policy.captureDepth &&

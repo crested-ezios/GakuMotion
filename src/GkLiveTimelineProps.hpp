@@ -626,24 +626,37 @@ inline void* ReadField(const GakuMotion::live_takeover::RuntimeAccess& r,void* o
             prop.propName.c_str(), ModelRendererMask::lastFailure);
     }
 
+    struct NativeTimeline
+    {
+        void *live{}, *controller{};
+    };
+
+    inline NativeTimeline CurrentTimeline(void* presenter, const GakuMotion::live_takeover::RuntimeAccess& access)
+    {
+        static void* presenterClass = FindClass("Assembly-CSharp.dll", "Campus.Live", "Live3DPresenter");
+        static void* controllerClass = FindClass("campus-submodule.Runtime.dll", "Campus.Common.Live", "CampusLiveTimelineController");
+        if (!controllerClass) controllerClass = FindClass("Assembly-CSharp.dll", "Campus.Common.Live", "CampusLiveTimelineController");
+        auto* player = GakuMotion::live_takeover::SceneField(g_liveApi, access,
+            presenter, "_livePlayer", g_liveApi.playerClass);
+        auto* live = ReadField(access, player, g_liveApi.playerClass, "_3dLive", presenterClass);
+        auto* controller = ReadField(access, live, presenterClass, "_controller", controllerClass);
+        return {live, controller};
+    }
+
     inline void Scan(Selection& core, const std::vector<void*>& actors, bool canWrite, void* presenter)
     {
         if (!GakuMotion::Core::Instance().InjectionAllowed() || !g_sceneOwner.Valid() ||
             g_sceneOwner.role != GakuMotion::injection::OwnerRole::Live || !g_getParentNative ||
             !g_faceRuntime.objectClass || !StageLoader::metadata.typeCode || !StageLoader::assignable || !StageLoader::componentClass ||
             !StageLoader::goClass || !StageLoader::transformClass || !StageLoader::sceneLoaded) return;
-        static void* presenterClass = FindClass("Assembly-CSharp.dll", "Campus.Live", "Live3DPresenter");
-        static void* controllerClass = FindClass("campus-submodule.Runtime.dll", "Campus.Common.Live", "CampusLiveTimelineController");
-        if (!controllerClass) controllerClass = FindClass("Assembly-CSharp.dll", "Campus.Common.Live", "CampusLiveTimelineController");
         const GakuMotion::live_takeover::RuntimeAccess access{
             g_faceRuntime.objectClass, g_faceRuntime.findField, g_faceRuntime.fieldType, g_faceRuntime.fieldFlags,
             g_faceRuntime.typeCode, StageLoader::metadata.classFromType, g_faceRuntime.readField,
             g_faceRuntime.invoke, g_safeBones.unbox};
-        auto* player = GakuMotion::live_takeover::SceneField(g_liveApi, access,
-            presenter, "_livePlayer", g_liveApi.playerClass);
-        auto* live = ReadField(access, player, g_liveApi.playerClass, "_3dLive", presenterClass);
+        auto [live, controller] = CurrentTimeline(presenter, access);
         if (!live) return;
-        auto* controller = ReadField(access, live, presenterClass, "_controller", controllerClass);
+        void* presenterClass = access.objectClass(live);
+        void* controllerClass = controller ? access.objectClass(controller) : nullptr;
         const auto* props = Method(presenterClass, "GetTimelineProps", true, 0);
         const auto* constraints = Method(controllerClass, "GetFieldConstraintTargets", true, 0);
         auto* virtualActors = StageLoader::Invoke(Method(presenterClass, "get_VirtualActors", false, 0), live);

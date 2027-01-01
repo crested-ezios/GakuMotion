@@ -1,6 +1,8 @@
 #pragma once
 #include <array>
 #include <cmath>
+#include <cstdint>
+#include <vector>
 
 namespace GakuMotion::live_aspect
 {
@@ -21,6 +23,110 @@ namespace GakuMotion::live_aspect
         const float scale = 2.f * focalLength / sensorHeight;
         return std::isfinite(scale) ? scale : 0.f;
     }
+
+    // A successful Canvas refresh may still leave the authored movie at
+    // its old world size. Measure the RawImage with the exact render matrix.
+    using VideoScale = std::array<float,3>;
+    struct VideoExtent { float width{}, height{}; };
+
+    inline VideoExtent ProjectVideo(const std::array<float,4>& rect, const Projection& model,
+        const Projection& view, const Projection& projection)
+    {
+        const auto [x,y,w,h] = rect;
+        if (!(w > 0 && h > 0) || std::abs(x/w+.5f) > .01f || std::abs(y/h+.5f) > .01f) return {};
+        auto corner = [&](float u, float v) {
+            std::array<float,4> p{u,v,0,1};
+            for (const auto* matrix : {&model,&view,&projection}) {
+                const auto& m = *matrix;
+                const auto a = p;
+                for (int row=0; row<4; ++row)
+                    p[row] = m[row]*a[0]+m[4+row]*a[1]+m[8+row]*a[2]+m[12+row]*a[3];
+            }
+            if (!(p[3] > 0.f)) return std::array<float,2>{NAN,NAN};
+            return std::array<float,2>{p[0]/p[3],p[1]/p[3]};
+        };
+        auto a=corner(x,y), b=corner(x+w,y), c=corner(x,y+h), d=corner(x+w,y+h);
+        for (auto p : {a,b,c,d}) if (!std::isfinite(p[0]) || !std::isfinite(p[1])) return {};
+        // Only centered, camera-aligned video. Leave animated insets alone.
+        if (std::abs(a[0]+d[0])>.06f || std::abs(a[1]+d[1])>.06f ||
+            std::abs(a[0]-c[0])>.005f || std::abs(b[0]-d[0])>.005f ||
+            std::abs(a[1]-b[1])>.005f || std::abs(c[1]-d[1])>.005f) return {};
+        return {.5f*std::abs(b[0]-a[0]),.5f*std::abs(c[1]-a[1])};
+    }
+
+    // Width-matched video is laid out before the render hook. Apply the
+    // reciprocal lens change to its own quad, never the entire Canvas.
+    inline float MovieLensFactor(float native, float preview)
+    {
+        const float factor = native/preview;
+        return preview>0.f && std::isfinite(factor) && factor>1.f && factor<2.f ? factor : 1.f;
+    }
+
+    struct VideoFit
+    {
+        VideoScale original{}, applied{};
+        float factor{1.f};
+
+        template<class Write>
+        bool Update(VideoScale scale, float desired, Write write)
+        {
+            if (factor != 1.f && scale != applied) factor = 1.f;
+            if (factor == 1.f) original = scale;
+            if (!std::isfinite(desired) || desired < 1.f || desired >= 2.f) return false;
+            if (std::abs(desired-factor)<.0001f) return true;
+            VideoScale next{original[0]*desired,original[1]*desired,original[2]};
+            for (float value : next) if (!std::isfinite(value)) return false;
+            if (!write(next)) return false;
+            applied = next;
+            factor = desired;
+            return true;
+        }
+    };
+
+    // Only retain Unity IDs and equality tokens across render passes. A video
+    // cut can switch RawImages while keeping the same parent Canvas.
+    class MovieCanvases
+    {
+        struct Entry { int id; uintptr_t identity; bool aligned{}; };
+        std::vector<Entry> entries;
+    public:
+        struct Binding { void* canvas{}; int mode{}; void* camera{}; bool active{}; };
+
+        void Clear() { entries.clear(); }
+        size_t Size() const { return entries.size(); }
+        bool Aligned(void* canvas) const
+        {
+            for (const auto& entry : entries)
+                if (entry.aligned && entry.identity == reinterpret_cast<uintptr_t>(canvas)) return true;
+            return false;
+        }
+
+        void Add(int id, void* canvas)
+        {
+            if (!id || !canvas) return;
+            for (const auto& entry : entries) if (entry.id == id) return;
+            entries.push_back({id, reinterpret_cast<uintptr_t>(canvas)});
+        }
+
+        // Re-evaluate the camera binding on both edges. On release only the
+        // canvases updated by this pass may follow the restored projection.
+        template<class Lookup, class Align>
+        unsigned Sync(void* camera, bool release, Lookup lookup, Align align)
+        {
+            unsigned updated = 0;
+            for (auto& entry : entries) {
+                if (release != entry.aligned) continue;
+                entry.aligned = false;
+                const Binding current = lookup(entry.id);
+                constexpr int screenSpaceCamera = 1;
+                if (!camera || current.camera != camera || !current.active || current.mode != screenSpaceCamera ||
+                    reinterpret_cast<uintptr_t>(current.canvas) != entry.identity || !align(current.canvas)) continue;
+                entry.aligned = !release;
+                ++updated;
+            }
+            return updated;
+        }
+    };
 
     struct LensSample
     {
