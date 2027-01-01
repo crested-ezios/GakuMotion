@@ -48,7 +48,92 @@ import type {
   VmdProbe,
 } from './phase2Types'
 
+export interface PerformanceRow {
+  key: string
+  label: string
+  group: string
+  hidden: boolean
+  writable: boolean
+}
+export type PerformanceEffects = Record<
+  'dof' | 'dofReady' | 'paraffin' | 'paraffinReady' | 'wind' | 'forceSupported' | 'windHeld' |
+  'graph' | 'alignment' | 'autoProps' | 'bgm' | 'voice' | 'se' | 'lighting' | 'sampled' | 'arms' | 'initialize' | 'resetSkin' | 'clockTrial' | 'lockAxis', boolean> &
+  Record<'key' | 'fill' | 'rim' | 'keyX' | 'keyY' | 'rimX' | 'rimY' | 'weight' |
+    'keyColor' | 'fillColor' | 'rimColor' | 'swing' | 'matches' | 'failures' | 'graphs' |
+    'faults' | 'sources' | 'audioTime' | 'audioDuration' | 'backend' | 'armSlot' | 'slotCount' | 'share' | 'axis' | 'aux', number> &
+  Record<'audioStatus' | 'report' | 'lightingNotice' | 'history' | 'wrist', string>
+export type PerformanceState = Record<'live' | 'viewing' | 'active' | 'paused' | 'repeat' | 'wide' | 'busy' | 'writable' | 'enabled', boolean> & {
+  revision: number
+  time: number
+  duration: number
+  lead: number
+  outputFrames?: number
+  outputFps?: number
+  effects?: PerformanceEffects
+  tracks: { token: string; motion: string; delay: number; detached: boolean }[]
+  actors: PerformanceRow[]
+  props: PerformanceRow[]
+  notice: string
+}
+export type PerformanceAction = 'clockTrial' | 'effect' | 'step' | 'bind' | 'detach' | 'takeover' | 'pause' | 'seek' | 'wide' | 'repeat' | 'lead' |
+  'actor' | 'attached' | 'restoreActors' | 'scan' | 'prop' | 'group' | 'allProps'
+
+export interface CaptureSettings {
+  whole: boolean
+  offline: boolean
+  clean: boolean
+  fps: number
+  size: string
+  format: string
+  encoder: string
+  audio: boolean
+  audioCodec: string
+  audioKbps: number
+  rateControl: 'quality' | 'cbr' | 'vbr' | 'cq'
+  bitrateMbps: number
+  peakMbps: number
+  customCq: number
+  width: number
+  height: number
+}
+
+export type CaptureRequest =
+  | { op: 'status' | 'stop' | 'openPhoto' | 'openMovie' }
+  | { op: 'photo'; clean: boolean }
+  | ({ op: 'start'; range?: boolean; inPoint?: number; outPoint?: number; generation?: number } & Partial<CaptureSettings>)
+
+export interface CaptureState {
+  available: boolean
+  busy: boolean
+  owned: boolean
+  whole: boolean
+  offline: boolean
+  clean: boolean
+  canClean: boolean
+  canOffline: boolean
+  hasAudio: boolean
+  range?: boolean
+  preRollFrames?: number
+  preparedFrames?: number
+  eta?: number
+  phase: 'idle' | 'preparing' | 'preroll' | 'waiting' | 'starting' | 'recording' | 'paused' | 'finishing' | 'photo' | 'busy'
+  message: string
+  path: string
+  photoPath: string
+  elapsed: number
+  duration: number
+  canPlay: boolean
+  encoded: number
+  repeats: number
+}
+
 export interface MotionMethods {
+  'capture.session': { params: CaptureRequest; result: CaptureState }
+  'performance.get': { params: Record<string, never>; result: PerformanceState }
+  'performance.control': {
+    params: { revision: number; action: PerformanceAction; key: string; value: number; motion?: string }
+    result: Record<string, never>
+  }
   'bridge.hello': { params: void; result: { protocol: number; sessionId: number } }
   'bridge.ping': { params: void; result: { pong: boolean } }
   'motion.hello': { params: void; result: MotionHello }
@@ -75,7 +160,8 @@ export interface MotionMethods {
   'library.openFolder': { params: void; result: Record<string, never> }
   'actors.selectTarget': { params: { token: number; epoch: number }; result: Record<string, never> }
   'actors.getPortrait': { params: { character?: string; token?: number }; result: ActorPortraitResult }
-  'formation.selectSlot': { params: { slotIndex: number }; result: Record<string, never> }
+  'formation.hideUnbound': { params: { value: boolean }; result: Record<string, never> }
+  'formation.selectSlot': { params: { slotIndex: number; operation?: 'assign' | 'align' | 'selectAssign'; token?: number; epoch?: number; motion?: string; song?: string }; result: Record<string, never> }
   'formation.swapSlots': { params: { fromSlotIndex: number; toSlotIndex: number }; result: Record<string, never> }
   'formation.setSlotOffset': {
     params: { slotIndex: number; x: number; y: number; z: number; yawDegrees?: number }
@@ -91,6 +177,7 @@ export interface MotionMethods {
   'camera.set': { params: { settings: CameraSettings }; result: Record<string, never> }
   'camera.save': { params: void; result: Record<string, never> }
   'stage.set': { params: { settings: StageSettings }; result: Record<string, never> }
+  'settings.folders': { params: { op: 'list' | 'add' | 'remove'; path?: string }; result: { folders: string[] } }
   'settings.setPhysics': { params: { backend: number }; result: Record<string, never> }
   'shell.setTextInputActive': { params: { active: boolean }; result: Record<string, never> }
   'appearance.get': { params: void; result: MotionAppearance }

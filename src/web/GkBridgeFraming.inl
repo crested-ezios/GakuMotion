@@ -39,6 +39,20 @@ namespace GakuMotion::webpanel
 	inline GakuStatus Bridge::HandleMessage(const char* requestJson, uint32_t responseCapacity, char* responseJson, uint32_t* requiredBytes)
 	{
 		if (!requestJson) return GAKU_E_INVALID_ARGUMENT;
+		// The host can probe, then replay with a larger response buffer. A
+		// capture reply has two escaped paths, a diagnostic and fixed fields.
+		// Do not acquire a ticket or open a folder during that probe.
+		constexpr uint32_t captureBytes = 64 * 1024;
+		if ((!responseJson || responseCapacity < captureBytes) && std::strstr(requestJson, "capture.session"))
+		{
+			jsonlite::Value root;
+			std::string error;
+			if (jsonlite::ParseText(requestJson, root, error) && root.StringPath("method", "") == "capture.session")
+			{
+				if (requiredBytes) *requiredBytes = captureBytes;
+				return GAKU_E_SIZE;
+			}
+		}
 		std::string response;
 		try { response = DispatchRequest(requestJson); }
 		catch (...) { response = MakeError(0, "internal", "Unhandled bridge exception"); }

@@ -44,13 +44,7 @@
     "minLoaderVersion": ">=1.1.0",
     "abiVersion": 1
   },
-  "dependencies": [
-    {
-      "id": "gakuaudio",
-      "versionRange": ">=0.1.0",
-      "kind": "optional"
-    }
-  ],
+  "dependencies": [],
   "conflicts": [],
   "release": {
     "provider": "github-releases",

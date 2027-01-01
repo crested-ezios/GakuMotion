@@ -87,6 +87,17 @@ function syncSlotCandidates(slot: ImportSlotState, pool: string[], beforeSkip: b
   }
 }
 
+// Appending candidates can move the "skip" marker. Resolve the existing
+// choice by value so a drop cannot replace an explicit skip, clear or keep.
+function appendDroppedTrack(slot: ImportSlotState, file: string): boolean {
+  const selected = slot.candidates[slot.selection]
+  const index = insertCandidate(slot.candidates, file, true)
+  const autoSelect = selected === IMPORT_SLOT.empty || selected === IMPORT_SLOT.keepEmpty ||
+    selected === IMPORT_SLOT.autoAudio || selected === IMPORT_SLOT.autoFacial
+  slot.selection = autoSelect ? index : slot.candidates.indexOf(selected)
+  return autoSelect
+}
+
 export function syncSharedPositionPools(
   positions: ImportPositionFormState[],
   probes: Record<string, VmdProbe>,
@@ -249,7 +260,7 @@ export function createImportPositionsSlice(
           return {
             ...pos,
             [kind]: { ...pos[kind], selection },
-            ...(kind === 'motion' && chosen !== IMPORT_SLOT.keepMotion ? { preserveExisting: false } : {}),
+            ...(kind === 'motion' ? { preserveExisting: chosen === IMPORT_SLOT.keepMotion } : {}),
           }
         })
         if (kind === 'motion') {
@@ -339,12 +350,8 @@ export function createImportPositionsSlice(
             }
           }
           if (addFacial) {
-            const candidates = [...pos.facial.candidates]
-            const insertedIdx = insertCandidate(candidates, file, true)
-            nextFacial = {
-              candidates,
-              selection: idx === posIndex && kind === 'facial' ? insertedIdx : pos.facial.selection,
-            }
+            nextFacial = syncSlotCandidates(pos.facial, [file], true)
+            if (idx === posIndex && kind === 'facial') nextFacial.selection = nextFacial.candidates.indexOf(file)
           }
           return {
             ...pos,
@@ -388,35 +395,14 @@ export function createImportPositionsSlice(
           const dot = file.lastIndexOf('.')
           const ext = dot >= 0 ? file.slice(dot).toLowerCase() : ''
           if (isSupportedAudioExtension(file)) {
-            const idx = insertCandidate(audio.candidates, file, true)
-            const currentAudio = audio.candidates[audio.selection] ?? ''
-            if (isSlotPlaceholder(currentAudio) && currentAudio !== IMPORT_SLOT.keepTrack) {
-              audio.selection = idx
-              appendedAudio = file
-            }
+            if (appendDroppedTrack(audio, file)) appendedAudio = file
           } else if (ext === '.gkcamera') {
-            const idx = insertCandidate(camera.candidates, file, false)
-            const currentCam = camera.candidates[camera.selection] ?? ''
-            if (isSlotPlaceholder(currentCam) && currentCam !== IMPORT_SLOT.keepTrack) {
-              camera.selection = idx
-            }
+            appendDroppedTrack(camera, file)
           } else if (ext === '.vmd') {
             const probe = probeMap[file]
             if (probe && !canUseAsMotion(probe)) {
-              if (probe.cameraFrames > 0) {
-                const idx = insertCandidate(camera.candidates, file, false)
-                const currentCam = camera.candidates[camera.selection] ?? ''
-                if (isSlotPlaceholder(currentCam) && currentCam !== IMPORT_SLOT.keepTrack) {
-                  camera.selection = idx
-                }
-              }
-              if (canUseAsFacial(probe)) {
-                const idx = insertCandidate(positions[0].facial.candidates, file, true)
-                const curFacial = positions[0].facial.candidates[positions[0].facial.selection] ?? ''
-                if (isSlotPlaceholder(curFacial) && curFacial !== IMPORT_SLOT.keepTrack) {
-                  positions[0].facial.selection = idx
-                }
-              }
+              if (probe.cameraFrames > 0) appendDroppedTrack(camera, file)
+              if (canUseAsFacial(probe)) appendDroppedTrack(positions[0].facial, file)
             } else {
               const emptyIdx = positions.findIndex((pos) => {
                 const picked = pos.motion.candidates[pos.motion.selection] ?? ''

@@ -94,6 +94,7 @@ namespace GakuMotion::webpanel
 		std::string coverDataUri;
 	};
 
+	struct CmdResult;
 	struct HostHooks
 	{
 		// Ordered asset-directory candidates supplied by the plugin (the plugin
@@ -117,9 +118,10 @@ namespace GakuMotion::webpanel
 		std::function<bool(const std::string& normCharCode, std::string& outDataUri, bool& outCached)> getActorPortraitDataUri;
 		std::function<ScreenshotCapabilitiesView()> getScreenshotCapabilities;
 		std::function<ScreenshotCaptureView()> captureScreenshot;
+		std::function<CmdResult(const jsonlite::Value&)> captureSession;
 		std::function<AudioEffectState()> getAudioEffectsState;
 		std::function<bool(const std::string& presetId, std::string& error)> setAudioEffectPreset;
-		std::string pluginVersion{"0.2.0"};
+		std::string pluginVersion{"0.3.0-beta.2"};
 	};
 
 	// -------------------------------------------------------------------------
@@ -155,17 +157,17 @@ namespace GakuMotion::webpanel
 		"library.refresh", "library.select", "library.delete", "library.openFolder",
 		"library.import", "library.rebakeAll", "library.probeFiles", "library.startEdit",
 		"library.probeAudio", "library.getCover", "library.setCover", "library.readImagePreview",
-		"screenshot.capabilities", "screenshot.capture",
+		"screenshot.capabilities", "screenshot.capture", "capture.session",
 		"clock.setRunMode", "clock.configure",
 		"audioEffect.set",
 		"actors.selectTarget", "actors.getPortrait",
-		"formation.selectSlot", "formation.swapSlots", "formation.setSlotOffset",
+		"formation.hideUnbound", "formation.selectSlot", "formation.swapSlots", "formation.setSlotOffset",
 		"formation.resetSlotOffset", "formation.saveSlotOffset", "formation.setSlotSource",
 		"facial.setWeights", "facial.save",
 		"position.set", "position.save",
 		"camera.set", "camera.save",
-		"stage.set", "stage.scan", "stage.toggleNode", "stage.setLoadReplacement", "fork.get",
-		"settings.setPhysics",
+		"stage.set", "stage.scan", "stage.toggleNode", "stage.setLoadReplacement", "fork.get", "performance.get", "performance.control",
+		"settings.folders", "settings.setPhysics",
 		"shell.setTextInputActive",
 		"appearance.get",
 		"dialog.pickFile", "dialog.poll",

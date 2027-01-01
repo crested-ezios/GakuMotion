@@ -32,6 +32,10 @@ namespace GakuMotion::photography_ensemble_probe
     // Extra actors do not have an official PhotographyActor wrapper. Their
     // callback identity is evidence only within the same verified scene and
     // roster epoch; a changed rig, owner, or reused address starts over.
+    inline bool AdmittedLiveRoster(bool allowed, bool valid, bool live, int scene, uintptr_t owner)
+    {
+        return allowed && valid && live && scene != 0 && owner != 0;
+    }
     struct ExtraActorSample
     {
         uintptr_t actor{}, root{}, hips{}, rootParent{}, hipsParent{}, owner{};
@@ -52,20 +56,23 @@ namespace GakuMotion::photography_ensemble_probe
         }
     public:
         void Reset() { entries_.clear(); }
-        void Observe(const ExtraActorSample& sample)
+        // Only the transition needs to notify formation, never steady-state frames.
+        bool Observe(const ExtraActorSample& sample)
         {
-            if (!sample.actor || !sample.frame) return;
+            if (!sample.actor || !sample.frame) return false;
             for (auto& entry : entries_) if (entry.sample.actor == sample.actor)
             {
+                const bool wasStable = entry.stable;
                 if (sample.frame == entry.sample.frame)
                 {
                     if (!SameIdentity(entry.sample, sample)) entry.stable = false;
                 }
                 else entry.stable = sample.frame == entry.sample.frame + 1 && SameIdentity(entry.sample, sample);
                 entry.sample = sample;
-                return;
+                return !wasStable && entry.stable;
             }
             entries_.push_back({sample, false});
+            return false;
         }
         bool Eligible(const ExtraActorSample& sample) const
         {

@@ -2,15 +2,216 @@ import {
   BridgeError,
   type ActorPortraitResult,
   type CameraSettings,
+  type CaptureState,
   type MotionStateSnapshot,
 } from '../../protocol'
-import { clamp } from '../../utils'
+import { ACTOR_OFFSET_LIMIT_METERS, clamp } from '../../utils'
+import { exportFrames } from '../../captureSettings'
 import type { MockHandlerContext, MockHandlerMap } from '../context'
 import { MOCK_COVER_PNG, MOCK_KNOWN_IDOL_CODES, buildMockFormation } from '../seed'
 
 export function createSceneHandlers(ctx: MockHandlerContext): MockHandlerMap {
   const { state } = ctx
+  const folders = new Set<string>()
+  const arms = new Map<number, { share: number; axis: number }>()
+  let clockEnd = 0
+  const capture: CaptureState = {
+    available: true, busy: false, owned: false, whole: false, phase: 'idle', message: '',
+    offline: false, clean: false, canClean: true, canOffline: true, hasAudio: false,
+    path: '', photoPath: '', elapsed: 0, duration: 0, canPlay: false, encoded: 0, repeats: 0,
+  }
+  let recording: { start: number; fps: number; format: string } | undefined
+  const preview = import.meta.env.MODE === 'preview'
+  let saved: { time: number; paused: boolean } | undefined
+  state.permission.liveTakeover = preview
+  const panel: import('../../protocol/rpc').PerformanceState = {
+    revision: 1, live: true, viewing: true, active: preview, enabled: preview, paused: preview,
+    repeat: false, wide: false, time: 12, duration: 143, lead: 1, busy: false, writable: preview, notice: '',
+    actors: state.formation.slots.filter(s => s.occupied).map(s => ({
+      key: String(s.actorToken), label: s.displayName, group: 'actor', hidden: false, writable: true,
+    })),
+    tracks: [], props: [],
+    effects: {
+      initialize: false, resetSkin: true, clockTrial: false, lockAxis: false,
+      armSlot: 0, slotCount: state.formation.slots.length, share: 0, axis: 0, aux: 0, history: '', wrist: '',
+      dof: false, dofReady: true, paraffin: true, paraffinReady: true, wind: true,
+      forceSupported: true, windHeld: false, graph: true, alignment: false, autoProps: true,
+      bgm: true, voice: true, se: false, lighting: false, sampled: false, arms: false,
+      key: 0.4, fill: 0.035, rim: 0.25, keyX: -15, keyY: 25, rimX: 35, rimY: 15,
+      weight: 1, keyColor: 16777215, fillColor: 16777215, rimColor: 16777215,
+      swing: 0, matches: 0, failures: 0, graphs: 0, faults: 0, sources: preview ? 2 : 0,
+      audioTime: preview ? 12 : 0, audioDuration: preview ? 143 : 0, backend: 2, audioStatus: '', report: '', lightingNotice: '',
+    },
+  }
   return {
+    'capture.session': ({ op, whole, fps, format, clean, offline, audio, range, inPoint, outPoint, generation }) => {
+      ctx.requireCapability('capture.session')
+      capture.canPlay = state.player.duration > 0
+      capture.hasAudio = !!state.entries.find(entry => entry.id === state.loaded.motionKey)?.hasAudio
+      capture.canOffline = capture.canPlay && !state.clock.leaseId
+      if (!recording) {
+        capture.duration = state.player.duration
+        capture.range = false
+        capture.preRollFrames = capture.preparedFrames = 0
+      }
+      if (op === 'start' || op === 'photo') {
+        ctx.requireAllowed()
+        if (recording) throw new BridgeError('not_ready', '拍摄任务尚未结束。')
+        if (op === 'photo') capture.photoPath = 'GakuStage/Photos/' + (clean ? 'clean' : 'preview') + '.png'
+        else {
+          if (whole) ctx.requireClip()
+          if (offline && (!whole || !clean || (fps !== 60 && fps !== 120) || !capture.canOffline || (audio && !capture.hasAudio))) {
+            throw new BridgeError('not_ready', '离线导出条件未满足。')
+          }
+          if (range) {
+            const frames = exportFrames(Number(inPoint), Number(outPoint), state.player.duration, Number(fps), state.player.speed)
+            if (!offline || !frames || generation !== state.loaded.generation) throw new BridgeError('invalid_params', '导出区间无效')
+            capture.range = true
+            capture.preRollFrames = exportFrames(0, Number(inPoint), state.player.duration, Number(fps), state.player.speed)
+            capture.duration = frames / Number(fps)
+          }
+          recording = { start: performance.now(), fps: Number(fps), format: String(format) }
+          capture.whole = Boolean(whole)
+          capture.offline = Boolean(offline)
+          capture.clean = Boolean(clean)
+          capture.path = ''
+        }
+      }
+      if (recording) {
+        const progress = (performance.now() - recording.start) / 1000
+        capture.preparedFrames = Math.min(capture.preRollFrames || 0, Math.floor(progress * recording.fps))
+        capture.elapsed = Math.max(0, progress - (capture.preRollFrames || 0) / recording.fps)
+        capture.encoded = Math.floor(capture.elapsed * recording.fps)
+        if (op === 'stop' || (capture.whole && capture.elapsed >= capture.duration)) {
+          capture.path = 'GakuStage/Movies/preview.' + recording.format
+          recording = undefined
+        }
+      }
+      capture.busy = capture.owned = !!recording
+      capture.phase = !recording ? 'idle' : (capture.preparedFrames || 0) < (capture.preRollFrames || 0) ? 'preroll' : 'recording'
+      return { ...capture }
+    },
+    'settings.folders': ({ op, path }) => {
+      if (typeof path === 'string' && op === 'add') folders.add(path)
+      if (typeof path === 'string' && op === 'remove') folders.delete(path)
+      return { folders: [...folders] }
+    },
+    'performance.get': () => {
+      const live = !preview || state.stage.sceneName === 'Live'
+      if (panel.live !== live) {
+        panel.revision++
+        panel.live = live
+        panel.active = false
+        saved = undefined
+        state.permission.liveTakeover = false
+        ctx.emit('permission.changed', { ...state.permission })
+        panel.viewing = live
+        panel.paused = true
+        panel.writable = !live
+        panel.time = 0
+        if (panel.effects) panel.effects.sources = 0
+      }
+      if (panel.effects) {
+        panel.effects.slotCount = state.formation.slots.length
+        panel.effects.clockTrial = performance.now() < clockEnd
+        if (clockEnd && !panel.effects.clockTrial) { panel.notice = '模拟时钟试验已结束'; clockEnd = 0 }
+      }
+      return structuredClone(panel)
+    },
+    'performance.control': ({ action, value, key, revision, motion }) => {
+      if (revision !== panel.revision) throw new BridgeError('stale_token', 'Scene changed')
+      panel.notice = ''
+      if (action === 'clockTrial') {
+        clockEnd = value ? performance.now() + 3000 : 0
+        panel.notice = value ? '模拟时钟试验 · 3 s' : '模拟时钟试验已停止'
+      }
+      if (action === 'effect' && panel.effects && typeof key === 'string') {
+        const e = panel.effects
+        if (key === 'armSlot' || key === 'moveSlot') {
+          const to = Number(value)
+          if (key === 'moveSlot' && to !== e.armSlot && state.formation.slots[to]) {
+            const slots = [...state.formation.slots]
+            slots.splice(to, 0, ...slots.splice(e.armSlot, 1))
+            const tokens = new Map(state.formation.slots.map((s,i) => [String(s.actorToken), String(slots[i].actorToken)]))
+            panel.tracks = panel.tracks.map(t => ({ ...t, token: tokens.get(t.token) ?? t.token }))
+            state.formation.slots = state.formation.slots.map((s,i) => ({
+              ...s, actorToken: slots[i].actorToken, actorInstanceId: slots[i].actorInstanceId,
+              displayName: slots[i].displayName, shortName: slots[i].shortName, character: slots[i].character,
+            }))
+            state.formation.revision++
+            ctx.emitFormation()
+          }
+          e.armSlot = to
+          Object.assign(e, arms.get(to) ?? { share: 0, axis: 0 }, { wrist: '' })
+        }
+        else if (key === 'wrist') e.wrist = '模拟数据 · 位置 ' + (e.armSlot + 1) + '\nWrist L  Δ 3.2°    Wrist R  Δ 2.7°'
+        else if (key === 'history') e.history = '模拟数据 · Swing\ndynamic  12 / 16    static  8 / 8\nchain     4 / 4      failures  0'
+        else if (key === 'alignVmd') panel.notice = '模拟预览 · 实际站位对齐需要游戏内 VMD 源文件'
+        else if (key === 'audioSeek') e.audioTime = Number(value)
+        else if (key === 'resetLight') Object.assign(e, { key: 0.4, fill: 0.035, rim: 0.25, weight: 1, keyX: -15, keyY: 25, rimX: 35, rimY: 15, keyColor: 16777215, fillColor: 16777215, rimColor: 16777215, sampled: false })
+        else if (key === 'armReset') { e.axis = 45; e.share = 0 }
+        else if (key === 'autoDof') e.dof = true
+        else if (key === 'sample') { e.sampled = true; e.lighting = true }
+        else if (key === 'diagnose') e.report = 'Preview · Swing ' + e.swing
+        else if (Object.hasOwn(e, key)) Object.assign(e, { [key]: typeof e[key as keyof typeof e] === 'boolean' ? !!value : value })
+        arms.set(e.armSlot, { share: e.share, axis: e.axis })
+      }
+      if (action === 'takeover') {
+        if (value && !panel.active) saved = { time: panel.time, paused: panel.paused }
+        if (!value && saved) { Object.assign(panel, saved); saved = undefined }
+        panel.active = panel.writable = Boolean(value)
+        state.permission.liveTakeover = panel.active
+        ctx.emit('permission.changed', { ...state.permission })
+        panel.viewing = !panel.active
+        if (panel.active) panel.paused = true
+        if (panel.effects) {
+          panel.effects.sources = panel.active ? 2 : 0
+          panel.effects.audioDuration = panel.duration
+          panel.effects.audioTime = panel.time
+        }
+        if (!panel.active) {
+          panel.props = []
+          panel.actors.forEach(row => { row.hidden = false })
+        }
+      }
+      if (action === 'bind' || action === 'detach') {
+        const slot = state.formation.slots.find(s => String(s.actorToken) === key)
+        if (slot) {
+          if (slot.slotIndex === 0 && action === 'bind' && motion) {
+            const entry = state.entries.find(item => item.id === motion)
+            if (entry) ctx.loadEntry(entry, state.player.state === 'playing')
+          }
+          slot.hasTrackMotion = action === 'bind'
+          state.formation.revision++
+          ctx.emitFormation()
+        }
+        panel.tracks = panel.tracks.filter(track => track.token !== key)
+        panel.tracks.push({ token: String(key), delay: Number(value), motion: String(motion ?? ''), detached: action === 'detach' })
+      }
+      if (action === 'seek') panel.time = Number(value)
+      if (action === 'step') {
+        panel.paused = true
+        panel.time = Math.min(panel.duration, Math.max(0, panel.time + 1 / Number(value)))
+      }
+      if (action === 'pause') panel.paused = Boolean(value)
+      if (action === 'repeat') panel.repeat = Boolean(value)
+      if (action === 'wide') panel.wide = Boolean(value)
+      if (action === 'lead') panel.lead = Number(value)
+      if (action === 'scan' && panel.active && !panel.props.length)
+        panel.props = ['A', 'B'].map(id => ({ key: id, label: 'Penlight ' + id, group: 'Penlight', hidden: false, writable: true }))
+      for (const row of panel.actors) {
+        if (action === 'restoreActors') row.hidden = false
+        if ((action === 'actor' || action === 'attached') && row.key === key) {
+          row.group = action
+          row.hidden = Boolean(value)
+        }
+      }
+      for (const row of panel.props) {
+        if (action === 'allProps' || (action === 'group' && row.group === key) || (action === 'prop' && row.key === key))
+          row.hidden = Boolean(value)
+      }
+      return {}
+    },
     'actors.selectTarget': (p) => {
       ctx.requireAllowed()
       if (Number(p.epoch) !== state.actors.epoch) throw new BridgeError('stale_token', '角色名单已变化')
@@ -52,6 +253,14 @@ export function createSceneHandlers(ctx: MockHandlerContext): MockHandlerMap {
         cached: hit,
         dataUri: hit ? MOCK_COVER_PNG : null,
       } satisfies ActorPortraitResult
+    },
+    'formation.hideUnbound': ({ value }) => {
+      ctx.requireCapability('formation.hideUnbound')
+      if (typeof value !== 'boolean') throw new BridgeError('invalid_params', 'expected boolean value')
+      ctx.requireAllowed()
+      state.formation = { ...state.formation, hideUnboundPhotographyActors: value }
+      ctx.emitFormation()
+      return {}
     },
     'formation.selectSlot': (p) => {
       ctx.requireCapability('formation.selectSlot')
@@ -127,6 +336,10 @@ export function createSceneHandlers(ctx: MockHandlerContext): MockHandlerMap {
         hasActorBoneOverrides: a.hasActorBoneOverrides,
         physicsBackend: a.physicsBackend,
       }
+      for (const track of panel.tracks) {
+        if (track.token === String(a.actorToken)) track.token = String(b.actorToken)
+        else if (track.token === String(b.actorToken)) track.token = String(a.actorToken)
+      }
       state.formation = {
         ...state.formation,
         slots,
@@ -149,16 +362,13 @@ export function createSceneHandlers(ctx: MockHandlerContext): MockHandlerMap {
         idx >= state.formation.slots.length ||
         typeof x !== 'number' ||
         !Number.isFinite(x) ||
-        x < -10 ||
-        x > 10 ||
+        Math.abs(x) > ACTOR_OFFSET_LIMIT_METERS ||
         typeof y !== 'number' ||
         !Number.isFinite(y) ||
-        y < -10 ||
-        y > 10 ||
+        Math.abs(y) > ACTOR_OFFSET_LIMIT_METERS ||
         typeof z !== 'number' ||
         !Number.isFinite(z) ||
-        z < -10 ||
-        z > 10 ||
+        Math.abs(z) > ACTOR_OFFSET_LIMIT_METERS ||
         typeof yaw !== 'number' ||
         !Number.isFinite(yaw) ||
         yaw < -360 ||
@@ -284,8 +494,12 @@ export function createSceneHandlers(ctx: MockHandlerContext): MockHandlerMap {
     },
     'position.set': (p) => {
       ctx.requireAllowed()
+      const { x, y, z } = p
+      if ([x, y, z].some(v => typeof v !== 'number' || !Number.isFinite(v) || Math.abs(v) > ACTOR_OFFSET_LIMIT_METERS)) {
+        throw new BridgeError('invalid_params', 'Invalid position offset')
+      }
       state.position = {
-        offset: { x: clamp(Number(p.x), -10, 10), y: clamp(Number(p.y), -10, 10), z: clamp(Number(p.z), -10, 10) },
+        offset: { x: Number(x), y: Number(y), z: Number(z) },
         notice: '',
       }
       ctx.emit('position.changed', { offset: { ...state.position.offset }, notice: '' })

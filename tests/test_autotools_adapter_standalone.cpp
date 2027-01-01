@@ -643,6 +643,15 @@ namespace
 						}
 						break;
 					}
+					case CommandKind::FormationAssignTrack:
+						if (cmd->libraryRevision != e->controlState.libraryRevision ||
+							cmd->formationRevision != e->formationState.revision ||
+							cmd->actorEpoch != e->formationState.actorEpoch ||
+							std::strcmp(cmd->load.motionKey, "synthetic-B") != 0)
+							return Error::InvalidArgument;
+						e->formationSlots.at(cmd->formation.slotIndex).reserved = 1;
+						++e->formationState.revision;
+						break;
 					case CommandKind::FormationSelectSlot:
 						e->formationState.selectedSlotIndex = cmd->formation.slotIndex;
 						break;
@@ -1090,6 +1099,15 @@ int main()
 	      (env.lastCommandFlags & GakuMotion::control::v1::CommandFlag_Save) != 0,
 	      "motion.transport volume + save works");
 
+	// A stale slot identifier must not bind a different actor after reordering.
+	Check(!env.CallTool("motion.formation", R"({"action":"assign_track","slot_index":1,"actor_instance_id":999,"motion_key":"synthetic-B"})", false).BoolPath("ok", true),
+		  "secondary assignment rejects an old actor id");
+	Check(!env.CallTool("motion.formation", R"({"action":"assign_track","slot_index":0,"actor_instance_id":1000,"motion_key":"synthetic-B"})", false).BoolPath("ok", true),
+		  "secondary assignment protects master");
+	Check(!env.CallTool("motion.formation", R"({"action":"assign_track","slot_index":1,"actor_instance_id":1001})", false).BoolPath("ok", true),
+		  "secondary assignment requires key");
+	Check(env.CallTool("motion.formation", R"({"action":"assign_track","slot_index":1,"actor_instance_id":1001,"motion_key":"synthetic-B"})").BoolPath("ok", false)
+		  && env.formationSlots[1].reserved, "secondary assignment uses current tokens and exact key");
 	// Enhanced motion.formation actions
 	const auto fmRes = env.CallTool("motion.formation", R"({"action":"select_slot","slot_index":1})");
 	Check(fmRes.IntPath("selectedSlotIndex", -1) == 1, "motion.formation select_slot updates slot");

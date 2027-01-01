@@ -14,6 +14,57 @@ static void TestSceneActorSelection()
 	Check(GakuActorsPresetName("krnh | GakuActors[2] | preset:我的燐羽 hski") == "我的燐羽 hski" &&
 		GakuActorsPresetName("krnh | GakuActors[x] | preset:错误").empty() &&
 		GakuActorsPresetName("普通角色").empty(), "preset names are read only from valid actor markers");
+	StageCastCallbacks callbacks;
+	Check(ExternalActorLabel("External_ 姓名_A_2_-102",-102) == "姓名_A_2" &&
+		ExternalActorLabel("External_同名_102",102) == "同名" &&
+		ExternalActorLabel("External_同名_102",103).empty() &&
+		ExternalActorLabel("External_a/b_-1",-1).empty() &&
+		ExternalActorLabel("External_   _1",1).empty() &&
+		ExternalActorLabel("External_bad\n_1",1).empty(), "Stage and Actors labels retain underscores and match the signed instance");
+	Check(ActorNamePrefix("中文名", 8) == "中文", "ABI label limit never splits a UTF-8 character");
+	SceneActorEntry stampA{}, stampB{};
+	stampA.token = 11;
+	stampB.token = 12;
+	callbacks.Observe(3, &stampA, 100);
+	Check(!callbacks.Current(3, 2, 100) && callbacks.Current(3, 1, 102),
+		"Stage needs every current actor before avoiding global searches");
+	callbacks.Observe(3, &stampB, 101);
+	Check(callbacks.Current(3, 2, 102) && !callbacks.Current(3, 2, 103) &&
+		!callbacks.Current(3, 2, 99) && !callbacks.Current(4, 2, 102),
+		"missing callbacks, frame resets and cast changes require fresh observation");
+	callbacks.Observe(0, nullptr, -1);
+	Check(!callbacks.Current(3, 2, 102), "releasing Stage drops callback evidence");
+	{
+		std::vector<SceneActorEntry> cast(5);
+		for (int i = 0; i < 5; ++i)
+		{
+			cast[i].token = i + 1;
+			cast[i].actor = &cast[i];
+			cast[i].instanceId = -100 - i;
+		}
+		int probes = 0, scans = 0;
+		auto matches = [&](const SceneActorEntry& actor) {
+			++probes;
+			return actor.token != 1 && actor.instanceId == -99 - static_cast<int>(actor.token);
+		};
+		for (int frame = 0; frame < 8 * 120; ++frame)
+		{
+			callbacks.Observe(9, &cast.front(), frame);
+			if (frame % 30 == 0 && !callbacks.VerifySilent(9, cast, frame, matches)) ++scans;
+		}
+		Check(scans == 0 && probes == 128, "four silent Stage actors need only targeted checks over 32 deadlines");
+		cast.back().instanceId = 777;
+		Check(!callbacks.VerifySilent(9, cast, 960, matches), "a replaced silent actor requires a fresh census");
+		cast.back().instanceId = -104;
+		auto valid = [](const auto&) { return true; };
+		Check(!callbacks.VerifySilent(9, cast, 962, valid) && !callbacks.VerifySilent(10, cast, 960, valid) &&
+			!callbacks.VerifySilent(9, cast, 10, valid) && !callbacks.VerifySilent(9, cast, -1, valid),
+			"paused callbacks, new owner and frame resets preserve discovery");
+		callbacks.Observe(9, &cast.back(), 960);
+		probes = 0;
+		Check(callbacks.VerifySilent(9, cast, 960, matches) && probes == 3,
+			"a waking actor resumes ordinary callback validation");
+	}
 	Core core;
 	GakuMotionActorSnapshot snapshot{};
 	snapshot.actorToken = 0xffff;
@@ -24,7 +75,80 @@ static void TestSceneActorSelection()
 		snapshot.abiVersion == GAKU_MOTION_ACTOR_VERSION, "the selected actor service represents an empty scene");
 	void* a = reinterpret_cast<void*>(0x7100);
 	void* b = reinterpret_cast<void*>(0x7200);
+	for (auto state : {PlaybackState::Preview, PlaybackState::Playing, PlaybackState::Paused, PlaybackState::Stopped})
+	{
+		auto game = std::make_unique<Core>();
+		int ids[8]{};
+		std::vector<SceneActorObservation> cast;
+		for (int i = 0; i < 4; ++i) cast.push_back({&ids[i], -101-i, "amao"});
+		game->PublishGameSceneActors(cast);
+		game->player.state = state;
+		game->SetSlotOffset(0, {2,3,4}, 37);
+		game->SelectSlot(2);
+		auto& fm = game->formation;
+		const auto first = fm.slots[0].actorToken;
+		const auto target = game->player.controller.targetActor;
+		static void* pending;
+		game->fnEnsembleActorEligible = [](void* actor){return actor != pending;};
+		for (int i = 4; i < 8; ++i)
+		{
+			pending = &ids[i];
+			cast.push_back({pending,-101-i,"amao"});
+			game->PublishGameSceneActors(cast);
+			Check(fm.slotCount == i && !game->AdmitStableActor(pending, ""), "first scan sees but cannot admit the new actor");
+			pending = nullptr;
+			const auto rev = fm.revision;
+			const auto label = "External_外部_同名_" + std::to_string(-101-i);
+			Check(!game->AdmitStableActor(&ids[i], label) && fm.slotCount == i+1 &&
+				fm.slots[i].shortName == "外部_同名" && fm.slots[i].displayName == "外部_同名" &&
+				fm.slots[i].actorInstanceId == -101-i && fm.revision == rev+1 &&
+				!game->TrackForSlot(i), "late actor admitted without census, duplicate names stay independent and unbound");
+			game->AdmitStableActor(&ids[i], label);
+			Check(fm.revision == rev+1 && fm.slots[0].actorToken == first && fm.selectedSlotIndex == 2 &&
+				fm.slots[0].offset.x == 2 && fm.slots[0].offset.y == 3 && fm.slots[0].offset.z == 4 &&
+				fm.slots[0].yawDegrees == 37 && game->player.controller.targetActor == target &&
+				game->player.state == state, "admission preserves selection, target, placement and playback");
+		}
+		game->AdmitStableActor(&ids[3], "External_新名字_-104");
+		game->SetControlActive(true);
+		GakuMotionActorSnapshot selected{};
+		Check(game->ReadSelectedActor(sizeof(selected), &selected) == GAKU_OK &&
+			std::string(selected.displayName) == "新名字" && fm.slots[0].shortName == "新名字",
+			"external label replaces host alias in selected service and existing slot");
+	}
 	core.PublishSceneActors({{a, 101, "hski"}, {b, 102, "ttmr"}, {a, 101, "hski"}});
+	{
+		auto game = std::make_unique<Core>();
+		void* c = reinterpret_cast<void*>(0x7300);
+		game->PublishGameSceneActors({{a,101,"a"}});
+		game->PublishGameSceneActors({{a,101,"a"},{b,102,"b"},{c,103,"c"}});
+		auto& slots = game->formation.slots;
+		Check(slots.size()==3 && slots[0].actorInstanceId==103 && slots[1].actorInstanceId==102 &&
+			slots[2].actorInstanceId==101 && game->sceneActorRegistry.Entries().front().actor==a,
+			"game formation assigns newest actors first without changing registry order");
+		game->RebuildFormationForTrack(nullptr);
+		Check(slots.front().actorInstanceId==103 && game->SwapSlots(0,2), "reverse lineup survives track rebuild");
+		game->PublishGameSceneActors({{c,103,"c"},{b,102,"b"},{a,101,"a"}});
+		Check(slots.front().actorInstanceId==101, "refresh preserves manual swap");
+	}
+	{
+		auto game = std::make_unique<Core>();
+		void* c = reinterpret_cast<void*>(0x7300);
+		void* d = reinterpret_cast<void*>(0x7400);
+		game->PublishGameSceneActors({{a,101,"a"},{b,102,"b"},{c,103,"c"}});
+		game->player.currentMotionDir = "loaded";
+		game->PublishGameSceneActors({{a,101,"a"},{b,102,"b"},{c,103,"c"},{d,104,"d"}});
+		const auto& slots = game->formation.slots;
+		Check(slots.size()==4 && slots[0].actorInstanceId==104 && slots[1].actorInstanceId==103 &&
+			slots[2].actorInstanceId==102 && slots[3].actorInstanceId==101 &&
+			game->player.controller.targetActor==d, "fourth actor leads even with a motion loaded");
+		MotionEntry group{};
+		group.isGroup = true;
+		group.positionCount = 3;
+		game->RebuildFormationForTrack(&group);
+		Check(slots.front().actorInstanceId==104 && slots[2].actorInstanceId==102 &&
+			slots.back().actorInstanceId==101 && slots.back().isOverflow, "three tracks use 4,3,2 with 1 in overflow");
+	}
 	auto context = core.BuildGuiContext();
 	Check(context.sceneActors.size() == 2 && core.player.controller.targetActor == a,
 		"fresh actual actors are deduplicated and the first actor is selected automatically");

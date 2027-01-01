@@ -411,6 +411,8 @@ namespace GakuMotion
 		}
 		if (version != ReadMotionFileVersion(directory)) { libraryNotice = "文件仍在更新，请稍后重新加载"; return false; }
 		const float time = player.currentTime;
+		const bool held = player.endHeld;
+		const bool atEndpoint = held && time >= player.TimelineDuration();
 		const bool preview = player.state == PlaybackState::Stopped || player.state == PlaybackState::Preview;
 		player.AdoptLoadedMotion(directory, file, std::move(next));
 		camera.InstallTrack(directory, std::move(nextCamera));
@@ -426,14 +428,10 @@ namespace GakuMotion
 			}
 			UpdateFormationDuration();
 		}
-		player.Seek(time);
+		player.Seek(atEndpoint ? player.TimelineDuration() : time);
 		player.state = preview ? PlaybackState::Preview : PlaybackState::Paused;
-		for (auto& kv : formationTracks)
-		{
-			if (!kv.second) continue;
-			kv.second->SyncClockState(player.currentTime);
-			kv.second->state = player.state;
-		}
+		player.endHeld = held;
+		SyncFormationTracksToPlayer();
 		++loadedMotionGeneration;
 		loadedMotionVersion = version;
 		loadedSourceMissing = loadedSourceChanged = false;
@@ -441,7 +439,7 @@ namespace GakuMotion
 		LoadOverrides(false);
 		TryLoadAuxGroundTruth(directory);
 		NotifyMotionPlaying(false);
-		libraryNotice = "当前曲目已重新加载，保持静止；点击播放继续";
+		libraryNotice = held ? "已重新加载并保留末帧，点击播放从头开始" : "当前曲目已重新加载，点击播放继续";
 		return true;
 	}
 

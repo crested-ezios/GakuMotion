@@ -49,7 +49,7 @@ export class MotionMockBridgeClient implements MotionBridgeClient {
       cloneFormation: () => this.cloneFormation(),
       snapshot: () => this.snapshot(),
       startTick: () => this.startTick(),
-      loadEntry: (entry, autoplay) => this.loadEntry(entry, autoplay),
+      loadEntry: (entry, autoplay, pausedAt) => this.loadEntry(entry, autoplay, pausedAt),
       cycle: (direction) => this.cycle(direction),
       requireClip: () => this.requireClip(),
       requireAllowed: () => this.requireAllowed(),
@@ -200,7 +200,8 @@ export class MotionMockBridgeClient implements MotionBridgeClient {
           this.cycle(this.state.player.playMode === 3 ? 'random' : 1)
           return
         } else {
-          this.state.player = { ...this.state.player, state: 'stopped', time: 0 }
+          this.state.heldAtEnd = true
+          this.state.player = { ...this.state.player, state: 'paused', time: this.state.player.duration }
         }
       } else {
         this.state.player = { ...this.state.player, time: next }
@@ -209,7 +210,10 @@ export class MotionMockBridgeClient implements MotionBridgeClient {
     }, 100)
   }
 
-  private loadEntry(entry: LibraryEntry, autoplay: boolean): void {
+  private loadEntry(entry: LibraryEntry, autoplay: boolean, pausedAt?: number): void {
+    const sameCastAndTrack =
+      entry.id === this.state.loaded.motionKey && this.state.formation.actorEpoch === this.state.actors.epoch
+    this.state.heldAtEnd = pausedAt !== undefined && this.state.heldAtEnd
     this.state.loaded = {
       motionKey: entry.id,
       generation: this.state.loaded.generation + 1,
@@ -219,22 +223,24 @@ export class MotionMockBridgeClient implements MotionBridgeClient {
     }
     this.state.player = {
       ...this.state.player,
-      state: autoplay ? 'playing' : 'preview',
+      state: pausedAt !== undefined ? 'paused' : autoplay ? 'playing' : 'preview',
       title: entry.title,
-      time: 0,
+      time: this.state.heldAtEnd ? entry.durationSeconds : Math.min(pausedAt ?? 0, entry.durationSeconds),
       duration: entry.durationSeconds,
       totalFrames: entry.totalFrames,
       fps: entry.totalFrames > 0 && entry.durationSeconds > 0 ? entry.totalFrames / entry.durationSeconds : 60,
     }
     this.state.camera = { ...this.state.camera, hasTrack: entry.hasCamera }
-    this.state.formation = buildMockFormation(
-      this.state.actors.actors,
-      this.state.actors.epoch,
-      entry,
-      this.state.capabilityProfile === 'full',
-      this.state.formation.revision + 1,
-      this.state.formation.selectedSlotIndex,
-    )
+    if (!sameCastAndTrack) {
+      this.state.formation = buildMockFormation(
+        this.state.actors.actors,
+        this.state.actors.epoch,
+        entry,
+        this.state.capabilityProfile === 'full',
+        this.state.formation.revision + 1,
+        this.state.formation.selectedSlotIndex,
+      )
+    }
     if (this.state.clock.autoMode) {
       const nextEffective =
         this.state.clock.leaseId > 0 ? 'external' : entry.hasAudio ? 'audio' : 'engine_delta'
@@ -328,6 +334,11 @@ export class MotionMockBridgeClient implements MotionBridgeClient {
     this.state.permission = { injectionAllowed, notice }
     if (!injectionAllowed) this.state.scrubbing = false
     this.emit('permission.changed', { ...this.state.permission })
+  }
+
+  setPreviewScene(sceneName: string): void {
+    this.state.stage.sceneName = sceneName
+    this.emit('stage.changed', { ...this.state.stage })
   }
 
   setAppearance(theme: number, uiScale: number): void {

@@ -189,6 +189,13 @@ if ($LASTEXITCODE -ne 0) { throw "Stage-load detour test build failed (exit=$LAS
 & $stageLoadExe
 if ($LASTEXITCODE -ne 0) { throw "Stage-load detour tests failed (exit=$LASTEXITCODE)" }
 
+$ownerExe = Join-Path $buildDir 'test_scene_owner.exe'
+& $compiler /nologo /std:c++20 /utf-8 /EHsc /MT /W4 "/I$srcDir" (Join-Path $PSScriptRoot 'test_scene_owner_runtime.cpp') `
+    "/Fe:$ownerExe" "/Fo:$(Join-Path $objDir 'test_scene_owner.obj')"
+if ($LASTEXITCODE -ne 0) { throw "Scene owner runtime build failed (exit=$LASTEXITCODE)" }
+& $ownerExe
+if ($LASTEXITCODE -ne 0) { throw "Scene owner runtime tests failed (exit=$LASTEXITCODE)" }
+
 Write-Host "=== [4/4] ImGui overlay skeleton syntax check ===" -ForegroundColor Cyan
 if (Test-Path (Join-Path $ImGuiInclude 'imgui.h')) {
     $syntaxArgs = @('-nologo', '/std:c++20', '/utf-8', '/Zs', '/W3', '/EHsc', '/DGKMOTION_ENABLE_IMGUI',

@@ -259,7 +259,7 @@ namespace GakuMotion
 		cameraNotice = result;
 	}
 
-	inline bool Core::SelectMotionByIndex(int index, bool autoPlay, bool forcePreview)
+	inline bool Core::SelectMotionByIndex(int index, bool autoPlay, bool forcePreview, bool keepAutoHide)
 	{
 		if (libraryRebakeActive)
 		{
@@ -273,6 +273,8 @@ namespace GakuMotion
 		}
 
 		const MotionEntry& entry = motions[index];
+		const bool sameTrack = !loadedMotionKey.empty() && loadedMotionKey == entry.name &&
+			DataLayout::SamePath(player.currentMotionDir, entry.dir);
 		const bool wasPlaying = (player.state == PlaybackState::Playing);
 		const bool wasPaused = (player.state == PlaybackState::Paused);
 
@@ -301,6 +303,8 @@ namespace GakuMotion
 			return false;
 		}
 
+		// Release automatic masks on the next photography tick before editing the new cast.
+		if (!keepAutoHide) hideUnboundPhotographyActors = false;
 		currentMotionIndex = index;
 		loadedMotionKey = entry.name;
 		loadedMotionEntry = entry;
@@ -310,7 +314,7 @@ namespace GakuMotion
 		camera.LoadTrack(player.currentMotionDir, player.clip);
 		player.cameraSourceDuration = camera.track.frames.empty() ? 0.0f :
 			static_cast<float>(camera.track.frames.size()) / camera.track.fps;
-		RebuildFormationForTrack(&entry);
+		RebuildFormationForTrack(&entry, sameTrack);
 		LoadOverrides(false); // 曲目级覆盖随曲目切换
 
 		// 若本曲目目录自带辅助骨官方真值（aux_replay.json）则顺带挂载，供 mode=3 直接对照

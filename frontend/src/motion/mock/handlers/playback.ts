@@ -6,6 +6,15 @@ import type { MockHandlerContext, MockHandlerMap } from '../context'
 
 export function createPlaybackHandlers(ctx: MockHandlerContext): MockHandlerMap {
   const { state } = ctx
+  // Only a natural finish rewinds on replay. Manual navigation cancels that hold.
+  const setPosition = (time: number, nextState = state.player.state) => {
+    state.heldAtEnd = false
+    state.player = { ...state.player, state: nextState, time }
+  }
+  const startPlayback = () => {
+    setPosition(state.heldAtEnd ? 0 : state.player.time, 'playing')
+    ctx.startTick()
+  }
   return {
     'bridge.hello': () => ({ protocol: 1, sessionId: state.sessionId }),
     'bridge.ping': () => ({ pong: true }),
@@ -20,8 +29,7 @@ export function createPlaybackHandlers(ctx: MockHandlerContext): MockHandlerMap 
     'player.play': () => {
       ctx.requireAllowed()
       ctx.requireClip()
-      state.player = { ...state.player, state: 'playing' }
-      ctx.startTick()
+      startPlayback()
       ctx.emitPlayer()
       return {}
     },
@@ -34,16 +42,13 @@ export function createPlaybackHandlers(ctx: MockHandlerContext): MockHandlerMap 
     'player.resume': () => {
       ctx.requireAllowed()
       ctx.requireClip()
-      if (state.player.state === 'paused') {
-        state.player = { ...state.player, state: 'playing' }
-        ctx.startTick()
-      }
+      if (state.player.state === 'paused') startPlayback()
       ctx.emitPlayer()
       return {}
     },
     'player.stop': () => {
       ctx.requireAllowed()
-      state.player = { ...state.player, state: 'stopped', time: 0 }
+      setPosition(0, 'stopped')
       ctx.emitPlayer()
       return {}
     },
@@ -59,7 +64,7 @@ export function createPlaybackHandlers(ctx: MockHandlerContext): MockHandlerMap 
       if (!Number.isFinite(seconds) || seconds < 0 || seconds > state.player.duration) {
         throw new BridgeError('invalid_params', '时间超出范围')
       }
-      state.player = { ...state.player, time: seconds }
+      setPosition(seconds)
       ctx.emitPlayer()
       return {}
     },
@@ -70,7 +75,7 @@ export function createPlaybackHandlers(ctx: MockHandlerContext): MockHandlerMap 
       if (!Number.isInteger(frame) || frame < 0 || frame >= state.player.totalFrames) {
         throw new BridgeError('invalid_params', '帧号超出范围；末帧为总采样帧数减 1')
       }
-      state.player = { ...state.player, state: 'paused', time: frame / state.player.fps }
+      setPosition(frame / state.player.fps, 'paused')
       ctx.emitPlayer()
       return {}
     },
@@ -79,7 +84,7 @@ export function createPlaybackHandlers(ctx: MockHandlerContext): MockHandlerMap 
       ctx.requireClip()
       const delta = Number(p.delta) >= 0 ? 1 : -1
       const frame = steppedFrame(state.player.time, state.player.fps, state.player.totalFrames, delta)
-      state.player = { ...state.player, state: 'paused', time: frame / state.player.fps }
+      setPosition(frame / state.player.fps, 'paused')
       ctx.emitPlayer()
       return {}
     },
@@ -87,24 +92,23 @@ export function createPlaybackHandlers(ctx: MockHandlerContext): MockHandlerMap 
       ctx.requireAllowed()
       ctx.requireClip()
       state.scrubbing = true
-      state.player = {
-        ...state.player,
-        state: state.player.state === 'stopped' ? 'preview' : state.player.state,
-        time: clamp(Number(p.seconds), 0, state.player.duration),
-      }
+      setPosition(
+        clamp(Number(p.seconds), 0, state.player.duration),
+        state.player.state === 'stopped' ? 'preview' : state.player.state,
+      )
       ctx.emitPlayer()
       return {}
     },
     'player.scrubUpdate': (p) => {
       ctx.requireAllowed()
-      state.player = { ...state.player, time: clamp(Number(p.seconds), 0, state.player.duration) }
+      setPosition(clamp(Number(p.seconds), 0, state.player.duration))
       ctx.emitPlayer()
       return {}
     },
     'player.scrubEnd': (p) => {
       ctx.requireAllowed()
       state.scrubbing = false
-      state.player = { ...state.player, time: clamp(Number(p.seconds), 0, state.player.duration) }
+      setPosition(clamp(Number(p.seconds), 0, state.player.duration))
       ctx.emitPlayer()
       return {}
     },
@@ -126,10 +130,7 @@ export function createPlaybackHandlers(ctx: MockHandlerContext): MockHandlerMap 
       ctx.requireAllowed()
       const entry = state.entries.find((candidate) => candidate.id === state.loaded.motionKey)
       if (!entry) throw new BridgeError('not_ready', '没有已加载曲目')
-      const time = state.player.time
-      ctx.loadEntry(entry, false)
-      state.player = { ...state.player, state: 'paused', time }
-      ctx.emitPlayer()
+      ctx.loadEntry(entry, false, state.player.time)
       return {}
     },
     'playlist.setMode': (p) => {

@@ -80,7 +80,7 @@ namespace GakuMotion::webpanel
 		const bool allowed = core_.InjectionAllowed();
 		const std::string notice = core_.injectionStatus.empty()
 			? "仅偶像摄影与更衣室可以使用；其他页面保留设置但不生效。" : core_.injectionStatus;
-		return "{\"injectionAllowed\":" + JBool(allowed) + ",\"notice\":" + JString(notice) + "}";
+		return "{\"injectionAllowed\":" + JBool(allowed) + ",\"liveTakeover\":" + JBool(core_.performancePanel.active) + ",\"notice\":" + JString(notice) + "}";
 	}
 
 	inline std::string Bridge::LibraryJsonLocked() const
@@ -198,7 +198,15 @@ namespace GakuMotion::webpanel
 		{
 			const auto& s = fm.slots[i];
 			if (i) slotsJson += ",";
-			const bool hasTrackMotion = !core_.loadedMotionKey.empty() && !s.isOverflow;
+			const bool hasTrackMotion = core_.player.state != PlaybackState::Stopped && s.occupied && core_.HasMotionBinding(s.actorToken);
+			std::string boundFile;
+			if (hasTrackMotion) {
+				const auto track = core_.formationTracks.find(s.actorToken);
+				boundFile = fm.active && track != core_.formationTracks.end() && track->second
+					? track->second->loadedMotionFile : core_.player.loadedMotionFile;
+				const auto separator = boundFile.find_last_of("/\\");
+				if (separator != std::string::npos) boundFile.erase(0, separator + 1);
+			}
 			slotsJson += "{\"slotIndex\":" + JNum(s.slotIndex) +
 				",\"occupied\":" + JBool(s.occupied) +
 				",\"actorToken\":" + JNum(static_cast<double>(s.actorToken)) +
@@ -208,6 +216,7 @@ namespace GakuMotion::webpanel
 				",\"displayName\":" + JString(s.displayName) +
 				",\"isOverflow\":" + JBool(s.isOverflow) +
 				",\"hasTrackMotion\":" + JBool(hasTrackMotion) +
+				",\"boundMotionFile\":" + JString(boundFile) +
 				",\"sourceSlotIndex\":" + JNum(s.sourceSlotIndex) +
 				",\"placementDirty\":" + JBool(s.placementDirty) +
 				",\"hasActorBoneOverrides\":" + JBool(s.hasActorBoneOverrides) +
@@ -227,6 +236,8 @@ namespace GakuMotion::webpanel
 			",\"verified\":" + JBool(fm.verified) +
 			",\"isGroupSong\":" + JBool(fm.isGroupSong) +
 			",\"trackPositionCount\":" + JNum(fm.trackPositionCount) +
+			",\"visualHandoff\":" + JNum(VisualHandoff::Status()) +
+			",\"hideUnboundPhotographyActors\":" + JBool(core_.hideUnboundPhotographyActors) +
 			",\"slotCount\":" + JNum(fm.slotCount) +
 			",\"selectedSlotIndex\":" + JNum(fm.selectedSlotIndex) +
 			",\"revision\":" + JNum(static_cast<double>(fm.revision)) +

@@ -46,7 +46,8 @@ enum GbbFrameFlags { GBB_FRAME_INJECT=1u, GBB_FRAME_WORLD_DIAGNOSTICS=2u,
      * Independent from injection, so OFF and ON use identical diagnostics. */
     GBB_FRAME_SLEEVE_DIAGNOSTICS=8u,
     /* Optional per-job scene force filter. Negotiate the capability first. */
-    GBB_FRAME_NO_SCENE_FORCES=16u };
+    GBB_FRAME_NO_SCENE_FORCES=16u,
+    GBB_FRAME_PHOTOGRAPHY_NATIVE_STEP=32u };
 enum GbbBoneFlags { GBB_BONE_WORLD_VALID=1u };
 enum GbbClearFlags { GBB_CLEAR_RESET_FAULT=1u };
 

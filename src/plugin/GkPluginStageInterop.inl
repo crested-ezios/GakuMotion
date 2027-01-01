@@ -98,7 +98,22 @@ namespace StageInterop
 	// The caller holds the Motion state lock and runs on the Unity thread.
 	bool SyncBackgroundOwnership(GakuMotion::Core& core, bool requested)
 	{
+		namespace visual = GakuMotion::VisualHandoff;
 		const bool wasExternal = core.stageManager.ExternalBackgroundOwned();
+		auto ticket = visual::state.load();
+		if (ticket & visual::Pending)
+		{
+			// A Stage reader must never return the background to Motion
+			// while Actors holds it. Do not grant two writers at once.
+			if (ticket & visual::Released) return !requested;
+			if (!requested)
+			{
+				if (core.injectionPolicy.Read().captureDepth != 0 || StageLoader::orphanedStages.Pending() ||
+					(core.restorePhotographyMasks && !core.restorePhotographyMasks()) ||
+					!core.stageManager.SyncExternalBackgroundOwnership(true)) return false;
+				return visual::state.compare_exchange_strong(ticket, ticket | visual::Released);
+			}
+		}
 		if (requested)
 		{
 			const auto& activeName = SceneOwnerRuntime::cachedActiveScene;
@@ -109,6 +124,7 @@ namespace StageInterop
 				StageLoader::orphanedStages.Pending()) return false;
 		}
 		const bool ready = core.stageManager.SyncExternalBackgroundOwnership(requested);
+		if (ready && wasExternal && !requested) core.handoffOrigins.clear();
 		if (wasExternal != core.stageManager.ExternalBackgroundOwned())
 			GakuMotion::host::Info("[GakuMotion][GakuStage] photography background %s",
 				requested ? (ready ? "handed to GakuStage" : "restoration unconfirmed") : "returned to GakuMotion");
@@ -307,9 +323,47 @@ namespace StageInterop
 		}
 	}
 
+	uint32_t ReleaseStage(uint32_t mask)
+	{
+		using namespace PerformanceHandoff;
+		if (!ProtectionOnUnityThread()) return 0;
+		Service peer{};
+		return Query(GakuMotion::host::api, Stage, peer) ? peer.release(mask) : mask;
+	}
+
+	uint32_t ReleaseMotion(uint32_t mask) noexcept
+	{
+		using namespace PerformanceHandoff;
+		if (!Valid(mask) || !ProtectionOnUnityThread() || !g_runtimeReady.load()) return 0;
+		try {
+			auto& core = GakuMotion::Core::Instance();
+			std::unique_lock lock(core.stateMutex, std::try_to_lock);
+			if (!lock) return 0;
+			core.performanceClaim.held &= ~mask;
+			if ((mask & Pose) && core.player.state != GakuMotion::PlaybackState::Stopped)
+				core.StopPerformance();
+			if (mask & Camera) {
+				// With no running clip the camera cannot tick. Keep the preference
+				// for the next explicit playback. Camera-only transfers leave pose running.
+				if (core.player.state != GakuMotion::PlaybackState::Stopped && core.camera.settings.enabled) {
+					auto next = core.camera.settings;
+					next.enabled = false;
+					core.ApplyCameraSettings(next, false);
+				}
+				if (core.camera.owned || core.camera.captureRestorePending) core.camera.Release(true);
+				if (core.camera.owned || core.camera.captureRestorePending) mask &= ~Camera;
+			}
+			GakuMotion::host::Info("[GakuMotion][PerformanceHandoff] released=%u", mask);
+			return mask;
+		} catch (...) { return 0; }
+	}
+
 	GakuStatus PublishMotionInput()
 	{
 		const auto& host = GakuMotion::host::api;
+		const PerformanceHandoff::Service handoff{1, sizeof(PerformanceHandoff::Service), ReleaseMotion};
+		const auto status = host.registerService(host.hostContext, PerformanceHandoff::Motion, sizeof(handoff), &handoff);
+		if (status != GAKU_OK) GakuMotion::host::Warn("[GakuMotion] performance handoff unavailable (%d)", status);
 		const GakuStageMotionInputV1 service{
 			kGakuStageMotionInputVersion, sizeof(GakuStageMotionInputV1), ReadMotionInput
 		};
@@ -322,6 +376,14 @@ namespace StageInterop
 		const auto poseStatus = host.registerService(
 			host.hostContext, kGakuStageMotionPoseService, sizeof(poseService), &poseService);
 		if (poseStatus != GAKU_OK) return poseStatus;
+		const GakuMotion::VisualHandoff::ServiceV1 visuals{
+			1u, sizeof(GakuMotion::VisualHandoff::ServiceV1),
+			GakuMotion::VisualHandoff::Request, GakuMotion::VisualHandoff::IsReleased
+		};
+		const auto visualStatus = host.registerService(
+			host.hostContext, GakuMotion::VisualHandoff::ServiceName, sizeof(visuals), &visuals);
+		if (visualStatus != GAKU_OK)
+			GakuMotion::host::Warn("[GakuMotion] visual handoff unavailable: %d", visualStatus);
 		const GakuMotion::CameraHandoffServiceV1 cameraHandoff{
 			GakuMotion::kCameraHandoffVersion, sizeof(GakuMotion::CameraHandoffServiceV1),
 			GakuMotion::StageCameraHandoff::Request, GakuMotion::StageCameraHandoff::IsReleased

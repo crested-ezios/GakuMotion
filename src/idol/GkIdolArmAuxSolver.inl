@@ -267,6 +267,14 @@ namespace GakuMotion
 		}
 	}
 
+	inline bool CanApplyPlacementYaw(const IdolController& c, const IdolBoneBinding& b, bool clipWritesRoot)
+	{
+		return c.placementYawDegrees != 0.0f && b.rootTransform && c.fnGetWorldRotation &&
+			c.fnGetWorldPosition && c.fnSetWorldPosition &&
+			(c.fnSetWorldRotation || (c.fnSetLocalRotation && c.fnGetTransformParent)) &&
+			(clipWritesRoot || b.placementRestRootCaptured);
+	}
+
 	inline void IdolController::ApplyPlacementYawToBinding(IdolBoneBinding& b, const Vector3& curActorPos,
 	                                                        const Vector3& worldOffset, bool clipWritesRoot) const
 	{
@@ -274,10 +282,7 @@ namespace GakuMotion
 		// Child locals, auxiliary output and face pose remain mutually coherent.
 		// Rotate around the original actor pivot, then retain the world-axis XYZ
 		// translation. Never rotate the official actor/layout transform itself.
-		if (placementYawDegrees != 0.0f && b.rootTransform && fnGetWorldRotation &&
-			fnGetWorldPosition && fnSetWorldPosition &&
-			(fnSetWorldRotation || (fnSetLocalRotation && fnGetTransformParent)) &&
-			(clipWritesRoot || b.placementRestRootCaptured))
+		if (CanApplyPlacementYaw(*this, b, clipWritesRoot))
 		{
 			float p[3]{}, r[4]{0, 0, 0, 1};
 			fnGetWorldPosition(b.rootTransform, p); fnGetWorldRotation(b.rootTransform, r);

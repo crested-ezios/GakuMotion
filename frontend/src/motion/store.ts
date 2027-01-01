@@ -196,6 +196,7 @@ export class MotionStore {
       bridge.on('permission.changed', (permission) => {
         // Permission loss drops an in-flight scrub without committing it.
         const patch: Partial<MotionAppState> = { permission }
+        if (this.state.page === 'live' && !permission.liveTakeover) patch.page = 'motion'
         if (!permission.injectionAllowed) {
           patch.scrub = { active: false, value: 0 }
           patch.navigationError = null
@@ -425,7 +426,8 @@ export class MotionStore {
     const camera = normalizeCameraState(rawCamera)
     const settings = camera.settings
     const patch: Partial<MotionAppState> = { camera }
-    if (this.state.cameraPending && this.state.cameraExpected && deepEqual(settings, this.state.cameraExpected)) {
+    // Native camera vectors and slider values round-trip through 32-bit floats.
+    if (this.state.cameraPending && this.state.cameraExpected && deepEqual(settings, this.state.cameraExpected, Math.fround)) {
       patch.cameraPending = false
       patch.cameraExpected = null
       patch.cameraDraft = settings

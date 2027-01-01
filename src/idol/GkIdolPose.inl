@@ -5,7 +5,8 @@ namespace GakuMotion
 	{
 		if (!b.actor || !b.bindPoseCaptured || b.boneTransforms.empty()) return;
 
-		++footPoseWriteStamp.serial;
+		if (sampleArmRotation) armDeltaDegrees.fill(-1);
+        ++footPoseWriteStamp.serial;
 		footPoseWriteStamp.actor = b.actor;
 		footPoseWriteStamp.mask = 0;
 		footPoseWriteStamp.transforms = {};
@@ -106,9 +107,11 @@ namespace GakuMotion
 			ownActorPos = Vector3(aPos[0], aPos[1], aPos[2]);
 			ownActorRot = Quaternion(aRot[0], aRot[1], aRot[2], aRot[3]);
 		}
-		const Vector3 curActorPos = referenceAnchorActive ? referenceAnchorPos : ownActorPos;
+		const bool inherited = HasHandoffOrigin(b);
+		const Vector3 curActorPos = inherited ? handoffOrigin.standing :
+			(referenceAnchorActive ? referenceAnchorPos : ownActorPos);
 		const Quaternion curActorRot = referenceAnchorActive ? referenceAnchorRot : ownActorRot;
-		const Vector3 worldOffset = referenceAnchorActive ? curActorRot.Rotate(initialPositionOffset) : initialPositionOffset;
+		const Vector3 worldOffset = PlacementOffset(b);
 
 		// Anchor supported v2+ clips to the actor pivot using one clip-wide
 		// FK floor offset. Bind-time hips height never enters that path.
@@ -136,6 +139,20 @@ namespace GakuMotion
 				(rootHeightCalibrationEnabled ? b.calibratedRootHeight : 0.0f),
 				(b.clipGroundAnchored ? 0.0f : b.restRootPos.z) + vmdRootPos.z
 			);
+			if (inherited)
+			{
+				// Offset only the trajectory origin. Keep jumps, FK floor correction
+				// and the existing rotation around the new per-actor pivot.
+				const auto start = clip.root_positions.empty() ? Vector3{} : clip.root_positions.front();
+				// Translate the authored camera by the same world delta as the opening pose.
+				const auto pivot = referenceAnchorActive ? referenceAnchorPos : ownActorPos;
+				const auto offset = referenceAnchorActive ? curActorRot.Rotate(handoffOrigin.offsetAtStart) : handoffOrigin.offsetAtStart;
+				const Vector3 opening{localTarget.x - vmdRootPos.x + start.x, 0, localTarget.z - vmdRootPos.z + start.z};
+				const auto yaw = Quaternion::FromEulerDegreesXYZ(0, placementYawDegrees, 0);
+				handoffOrigin.cameraTranslation = curActorPos - pivot - offset - yaw.Rotate(curActorRot.Rotate(opening));
+				localTarget.x = vmdRootPos.x - start.x;
+				localTarget.z = vmdRootPos.z - start.z;
+			}
 			Vector3 worldTarget = curActorPos + curActorRot.Rotate(localTarget) + worldOffset;
 			if (fnSetWorldPosition)
 			{
@@ -143,7 +160,8 @@ namespace GakuMotion
 			}
 			else if (fnSetLocalPosition)
 			{
-				localTarget = localTarget + curActorRot.Inverse().Rotate(worldOffset);
+				localTarget = inherited ? ownActorRot.Inverse().Rotate(worldTarget - ownActorPos) :
+					localTarget + curActorRot.Inverse().Rotate(worldOffset);
 				fnSetLocalPosition(b.rootTransform, localTarget.x, localTarget.y, localTarget.z);
 			}
 		}
@@ -162,6 +180,12 @@ namespace GakuMotion
 			(boneOverrides != nullptr) && boneOverrides->enabled && !boneOverrides->Empty();
 		int appliedOverrides = 0;
 		std::array<float, 2> wristPitch{};
+		const auto readWorldRotation = [this](void* transform)
+		{
+			float q[4]{0, 0, 0, 1};
+			if (transform) fnGetWorldRotation(transform, q);
+			return Quaternion(q[0], q[1], q[2], q[3]).Normalized();
+		};
 
 		// 缓存本帧已写入骨骼的世界旋转，供下游子关节与半角支撑骨实时引用
 		std::array<Quaternion, 64> writtenWorldRots;
@@ -179,11 +203,15 @@ namespace GakuMotion
 			const Quaternion& rVmd = vmdRotations[i];
 			const Quaternion& rRestRel = (i < b.restRotations.size()) ? b.restRotations[i] : Quaternion::Identity();
 			const int hid = clip.bones[i].humanoid_id;
+            const bool sampleArm = sampleArmRotation && hid>=13 && hid<=18 && fnGetLocalRotation;
+            float beforeArm[4]{};
+            if (sampleArm) fnGetLocalRotation(trans,beforeArm);
 			Quaternion rTarget = Quaternion::Identity();
 			Quaternion gkLocalOut = Quaternion::Identity();
 			bool isGkClip = false;
+			const auto* edit = overridesActive ? boneOverrides->Find(hid, clip.bones[i].name) : nullptr;
 			if (!ComputeMainBoneTarget(b, clip, i, hid, trans, rVmd, rRestRel, curActorRot,
-			                           overridesActive, hasDynamicArm, qArmLeft, qArmRight,
+			                           edit, hasDynamicArm, qArmLeft, qArmRight,
 			                           writtenWorldRots, writtenWorldRotValid,
 			                           rTarget, gkLocalOut, isGkClip, appliedOverrides))
 			{
@@ -212,11 +240,39 @@ namespace GakuMotion
 
 			// A local X edit can itself cross the seam on a paused frame.
 			// Keep its authored sign even when the engine returns -q.
-			if (overridesActive && (hid == 17 || hid == 18))
+			if (edit && (hid == 17 || hid == 18) && !edit->spaceWorld && !edit->useQuaternion)
+				wristPitch[hid - 17] = edit->eulerDeg.x;
+
+			if (isGkClip && edit && edit->spaceWorld)
 			{
-				const auto* edit = boneOverrides->Find(hid, clip.bones[i].name);
-				if (edit && !edit->spaceWorld && !edit->useQuaternion)
-					wristPitch[hid - 17] = edit->eulerDeg.x;
+				// A World edit left-multiplies the final scene rotation. The
+				// placement pass will still rotate the entire subtree afterwards.
+				auto delta = edit->Resolve();
+				if (CanApplyPlacementYaw(*this, b, clipWritesRoot))
+				{
+					const auto yaw = Quaternion::FromEulerDegreesXYZ(0, placementYawDegrees, 0);
+					delta = yaw.Inverse() * delta * yaw;
+				}
+				const bool anchorRoot = referenceAnchorActive && trans == b.rootTransform;
+				if (fnSetLocalRotation)
+				{
+					// Keep the FK cache in clip coordinates. Unity's actual parent
+					// can include unkeyed nodes, or a rotated actor/formation root.
+					const auto clipParent = (rTarget * gkLocalOut.Inverse()).Normalized();
+					const auto parent = anchorRoot ? curActorRot :
+						(fnGetTransformParent && fnGetWorldRotation
+							? readWorldRotation(fnGetTransformParent(trans))
+							: curActorRot * clipParent);
+					gkLocalOut = parent.Inverse() * delta * parent * gkLocalOut;
+					rTarget = clipParent * gkLocalOut;
+				}
+				else
+				{
+					// The world-only fallback below prepends just the root anchor.
+					if (anchorRoot) delta = curActorRot.Inverse() * delta * curActorRot;
+					rTarget = delta * rTarget;
+				}
+				++appliedOverrides;
 			}
 
 			// 写入主骨骼旋转
@@ -275,7 +331,19 @@ namespace GakuMotion
 				fnSetLocalRotation(trans, rTarget.x, rTarget.y, rTarget.z, rTarget.w);
 				mainRotationWritten = true;
 			}
-			if (mainRotationWritten && (hid == 5 || hid == 6))
+			if (mainRotationWritten && sampleArm) {
+                float after[4]{}, dot=0, a=0, b2=0;
+                fnGetLocalRotation(trans,after);
+                std::copy_n(after,4,armLocal[hid-13].begin());
+                for (int j=0;j<4;++j) {
+                    dot+=beforeArm[j]*after[j];
+                    a+=beforeArm[j]*beforeArm[j];
+                    b2+=after[j]*after[j];
+                }
+                if (a*b2>1e-8f && std::isfinite(a*b2) && std::isfinite(dot))
+                    armDeltaDegrees[hid-13]=114.59156f*std::acos(std::min(1.f,std::abs(dot)/std::sqrt(a*b2)));
+            }
+            if (mainRotationWritten && (hid == 5 || hid == 6))
 			{
 				const unsigned side = static_cast<unsigned>(hid - 5);
 				footPoseWriteStamp.mask |= 1u << side;
@@ -301,12 +369,25 @@ namespace GakuMotion
 			                        probeA3Pending, overridesActive, hasDynamicArm);
 #endif
 
-			// 51 骨骼动作缺失 UpperChest 保护：自动同步 Chest (hid=8) 旋转，彻底根治肩膀-胸腔接缝破坑
+			// A missing UpperChest must follow the actual Chest in the scene.
+			// For gkclip, rTarget is still in the actor-relative FK cache.
 			if (hid == 8 && !b.upperChestInClip && b.upperChestTransform)
 			{
-				if (fnSetWorldRotation)
+				if (isGkClip && fnSetLocalRotation)
 				{
-					fnSetWorldRotation(b.upperChestTransform, rTarget.x, rTarget.y, rTarget.z, rTarget.w);
+					auto local = Quaternion::Identity();
+					if (fnGetTransformParent && fnGetWorldRotation)
+					{
+						void* parent = fnGetTransformParent(b.upperChestTransform);
+						if (parent != trans)
+							local = readWorldRotation(parent).Inverse() * readWorldRotation(trans);
+					}
+					fnSetLocalRotation(b.upperChestTransform, local.x, local.y, local.z, local.w);
+				}
+				else if (fnSetWorldRotation)
+				{
+					const auto q = isGkClip && fnGetWorldRotation ? readWorldRotation(trans) : rTarget;
+					fnSetWorldRotation(b.upperChestTransform, q.x, q.y, q.z, q.w);
 				}
 				else if (fnSetLocalRotation)
 				{

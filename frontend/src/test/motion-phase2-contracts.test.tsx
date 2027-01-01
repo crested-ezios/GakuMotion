@@ -388,7 +388,9 @@ describe('Phase 2 C++ wire contract & crash resilience', () => {
 
     await waitFor(() => expect(screen.getByTestId('library-page')).toBeInTheDocument())
     await user.click(screen.getByRole('button', { name: '舞台' }))
-    await user.click(screen.getByText('高级场景编辑'))
+    expect(screen.getByRole('heading', { name: '高级场景编辑' })).toBeVisible()
+    expect(screen.queryByLabelText('自定义场景节点')).toBeNull()
+    await user.click(screen.getByText('场景节点管理'))
     await user.click(screen.getByLabelText('自定义场景节点'))
 
     await waitFor(() => expect(screen.getByText('StageRoot')).toBeInTheDocument())
@@ -431,7 +433,9 @@ describe('Phase 2 C++ wire contract & crash resilience', () => {
 
     await waitFor(() => expect(screen.getByTestId('library-page')).toBeInTheDocument())
     await user.click(screen.getByRole('button', { name: '舞台' }))
-    await user.click(screen.getByText('高级场景编辑'))
+    expect(screen.getByRole('heading', { name: '高级场景编辑' })).toBeVisible()
+    expect(screen.queryByLabelText('自定义场景节点')).toBeNull()
+    await user.click(screen.getByText('场景节点管理'))
     await user.click(screen.getByLabelText('自定义场景节点'))
     await screen.findByText('Helper')
 
@@ -557,7 +561,9 @@ describe('Phase 2 C++ wire contract & crash resilience', () => {
     await user.click(screen.getByRole('button', { name: '动作' }))
     expect(screen.getByTestId('actor-slot-strip')).toBeInTheDocument()
 
-    await user.click(screen.getByText('高级动作设置'))
+    expect(screen.getByRole('heading', { name: '高级动作设置' })).toBeVisible()
+    expect(screen.queryByTestId('bone-section')).toBeNull()
+    await user.click(screen.getByText('角色模型调整'))
     await user.click(screen.getByRole('button', { name: '头部' }))
     const editor = screen.getByTestId('bone-editor')
     expect(editor).toHaveTextContent('头部')

@@ -259,7 +259,7 @@ internal static partial class ImportPipeline
         float topSourceFps = ReadJsonFloat(info, "source_fps", topOutputFps > 0.0f ? topOutputFps : 30.0f);
 
         // Plan mapping: targetSlot (1..M) <- sourceSlot (0 for newly appended, >=1 for existing)
-        var plan = new List<(int TargetSlot, int SourceSlot, PositionRequest Pos, JsonObject? ExistingMeta, bool NeedsRebake, float ExistingSourceFps, float ExistingOutputFps)>(ordered.Count);
+        var plan = new List<(int TargetSlot, int SourceSlot, PositionRequest Pos, JsonObject? ExistingMeta, EditBakePlan Bake)>(ordered.Count);
         var explicitSourceSlots = new HashSet<int>();
         foreach (PositionRequest p in ordered)
         {
@@ -313,23 +313,16 @@ internal static partial class ImportPipeline
                 {
                     try
                     {
-                        float clipFps = GkClipDecoder.Decode(File.ReadAllBytes(clipFile)).Fps;
+                        float clipFps = DecodeEditableClip(File.ReadAllBytes(clipFile)).Fps;
                         if (clipFps > 0.0f) existingOutputFps = clipFps;
                     }
                     catch { }
                 }
             }
 
-            bool needsRebake =
-                sourceSlot == 0 ||
-                pos.RebakeOutput ||
-                pos.DisableMorph ||
-                pos.ClearMorph ||
-                !string.IsNullOrEmpty(pos.MorphVmd) ||
-                (!pos.PreserveExisting && !string.IsNullOrEmpty(pos.MotionVmd)) ||
-                (pos.SourceFps > 0.0f && (!pos.PreserveExisting || Math.Abs(pos.SourceFps - existingSourceFps) > 1e-4f));
-
-            plan.Add((targetSlot, sourceSlot, pos, existingMeta, needsRebake, existingSourceFps, existingOutputFps));
+            var bake = PlanSlotEdit(request, pos, SlotDirectory(stage, sourceSlot),
+                existingMeta, existingSourceFps, existingOutputFps);
+            plan.Add((targetSlot, sourceSlot, pos, existingMeta, bake));
         }
 
         // Snapshot existing slot directories outside stage to prevent collisions on renumber/reorder.
@@ -383,35 +376,32 @@ internal static partial class ImportPipeline
                 : null;
             SlotTimingSettings outTiming = pos.TrackTiming ?? existingSlotTiming ?? requestTopTiming;
 
-            if (item.NeedsRebake)
+            if (item.Bake.NeedsBake)
             {
                 anyRebaked = true;
                 if (File.Exists(Path.Combine(slotDir, TargetGeometryName)))
                     throw new ImportStepException("unsupported_target_geometry",
                         $"槽位 {targetSlot} 含目标腿部几何；原生后端尚不支持保留该几何的重新烘焙");
 
-                bool replaceBody = !string.IsNullOrEmpty(pos.MotionVmd);
+                bool replaceBody = item.Bake.ReplaceBody;
                 string body = replaceBody ? Path.GetFullPath(pos.MotionVmd) : Path.Combine(slotDir, "source.vmd");
                 if (!File.Exists(body))
                     throw new InvalidDataException($"槽位 {targetSlot} 缺少原始动作备份 source.vmd，请在动作栏重新指定动作 .vmd 文件");
 
                 bool replaceMorph = !string.IsNullOrEmpty(pos.MorphVmd);
-                bool stripStandaloneMorph = pos.DisableMorph || pos.ClearMorph;
+                bool stripStandaloneMorph = item.Bake.DisableMorph || pos.ClearMorph;
                 string morph = stripStandaloneMorph ? string.Empty
                     : replaceMorph ? Path.GetFullPath(pos.MorphVmd)
                     : File.Exists(Path.Combine(slotDir, "source_morph.vmd")) ? Path.Combine(slotDir, "source_morph.vmd") : string.Empty;
-
-                float srcFps = pos.SourceFps > 0.0f ? pos.SourceFps : (replaceBody ? 0.0f : item.ExistingSourceFps);
-                float outFps = request.Fps > 0.0f ? request.Fps : item.ExistingOutputFps;
 
                 int progressBase = 10 + (75 * i) / plan.Count;
                 int progressSpan = Math.Max(5, 75 / plan.Count);
                 BakedSlotResult baked = BakeSingleSlot(
                     body,
                     morph,
-                    pos.DisableMorph,
-                    srcFps,
-                    outFps,
+                    item.Bake.DisableMorph,
+                    item.Bake.SourceFps,
+                    item.Bake.OutputFps,
                     request.ToothChannel,
                     existingAudio,
                     log,
@@ -419,19 +409,19 @@ internal static partial class ImportPipeline
                     progressBase,
                     progressSpan);
 
-                WriteBakedSlotFiles(slotDir, baked, stripStandaloneMorph);
+                WriteEditedSlot(targetSlot, slotDir, baked, stripStandaloneMorph, item.Bake.RebakeBody, log);
 
                 timing.ParseMs += baked.Timing.ParseMs;
                 timing.EvaluateMs += baked.Timing.EvaluateMs;
                 timing.RetargetEncodeMs += baked.Timing.RetargetEncodeMs;
                 timing.FacialMs += baked.Timing.FacialMs;
                 timing.VmdBytes += baked.VmdBytes;
-                timing.ClipBytes += baked.ClipBytes.Length;
+                timing.ClipBytes += baked.Timing.ClipBytes;
 
                 bool hasStandaloneMorph = File.Exists(Path.Combine(slotDir, "source_morph.vmd"));
                 string existingSourceVmd = ReadJsonString(item.ExistingMeta, "source_vmd");
                 string preservedSourceVmd = replaceBody ? body : existingSourceVmd;
-                string preservedSourceMorphVmd = pos.DisableMorph
+                string preservedSourceMorphVmd = item.Bake.DisableMorph
                     ? string.Empty
                     : pos.ClearMorph
                         ? (baked.Clip.BlendshapeNames.Count > 0 ? preservedSourceVmd : string.Empty)
@@ -451,20 +441,21 @@ internal static partial class ImportPipeline
                     HasFacial: baked.Clip.BlendshapeNames.Count > 0,
                     SourceVmd: preservedSourceVmd,
                     SourceMorphVmd: preservedSourceMorphVmd,
-                    SourceVmdSha256: baked.SourceVmdSha256,
+                    SourceVmdSha256: item.Bake.RebakeBody ? baked.SourceVmdSha256
+                        : ReadJsonString(item.ExistingMeta, "source_vmd_sha256", baked.SourceVmdSha256),
                     SourceFps: baked.SourceFps,
                     Frames: baked.Clip.TotalFrames,
                     Bones: baked.Clip.Bones.Count,
                     DurationSeconds: baked.Clip.DurationSeconds,
                     OutputFps: baked.Clip.Fps,
                     Timing: outTiming,
-                    SourceRootOrigin: baked.RootOrigin);
+                    SourceRootOrigin: item.Bake.RebakeBody ? baked.RootOrigin : ReadSourceRootOrigin(item.ExistingMeta));
                 metadataEntries.Add(entry);
             }
             else
             {
                 SlotMetadataEntry entry = ReadSlotMetadataFromClip(
-                    slotDir, targetSlot, item.ExistingMeta, 0.0f, 0.0f, 0.0f, 0.0f, item.ExistingOutputFps, fallbackTiming);
+                    slotDir, targetSlot, item.ExistingMeta, 0.0f, 0.0f, 0.0f, 0.0f, item.Bake.OutputFps, fallbackTiming);
                 if (pos.TrackTiming != null)
                     entry = entry with { Timing = pos.TrackTiming };
                 metadataEntries.Add(entry);
@@ -477,8 +468,7 @@ internal static partial class ImportPipeline
             if (last.HasFacial) anyFacial = true;
         }
 
-        bool slot1ChoreographyChanged = plan[0].SourceSlot != 1 ||
-            (plan[0].NeedsRebake && !string.IsNullOrEmpty(plan[0].Pos.MotionVmd));
+        bool slot1ChoreographyChanged = plan[0].SourceSlot != 1 || plan[0].Bake.ReplaceBody;
         for (int i = 0; i < metadataEntries.Count; i++)
         {
             var item = plan[i];
@@ -486,7 +476,7 @@ internal static partial class ImportPipeline
                 stage,
                 item.TargetSlot,
                 item.SourceSlot,
-                item.NeedsRebake,
+                item.Bake.ReplaceBody,
                 slot1ChoreographyChanged,
                 item.Pos,
                 item.ExistingMeta,
@@ -507,6 +497,9 @@ internal static partial class ImportPipeline
             timing.Frames = maxFrames;
             timing.Bones = maxBones;
             timing.Fps = slot1.OutputFps;
+        }
+        if (plan.Any(item => item.Bake.RebakeBody))
+        {
             info["import_backend"] = "csharp";
             info["import_candidate_b_tree"] = CandidateBTreeSha256;
         }

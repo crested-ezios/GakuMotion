@@ -2,6 +2,19 @@
 #include <algorithm>
 namespace GakuMotion::live_physics_clock
 {
+    // Actors spawned after a timeline seek can already have stopped their
+    // GameTime graph. Borrow its verified rig without starting that graph.
+    inline bool AcceptSourceClock(int mode, int playing, bool allowStopped)
+    {
+        if (mode==3) return playing==0;
+        return mode==1 && (playing==1 || (allowStopped && playing==0));
+    }
+
+    inline bool StillPaused(int mode, int playing, bool stoppedGameTime)
+    {
+        return playing==0 && mode==(stoppedGameTime ? 1 : 3);
+    }
+
     // An owned graph borrowing the rig has to stop before its graph can be
     // destroyed and before the game's original graph may resume.
     template<typename Playing, typename Stop, typename Destroy>

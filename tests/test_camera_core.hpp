@@ -521,9 +521,18 @@ static void TestCameraCoreWorkflow(const std::string& repoRoot)
 		formationCore.camera.settings.followPlacementYaw = true;
 		for (int i = 0; i < 3; ++i)
 			formationCore.OnLateUpdate(&formActors[i], nullptr, nullptr, 0.016f, i == 0, 0.016f, 102);
+		const auto yaw = Quaternion::FromEulerDegreesXYZ(0, 45, 0);
+		const auto expected = beforeSwapPos - key.position + Vector3{1.25f, .35f, -.75f} + yaw.Rotate(key.position);
+		Check(std::fabs(mockCamFrame.position.x - expected.x) < 1e-4f &&
+		      std::fabs(mockCamFrame.position.y - expected.y) < 1e-4f &&
+		      std::fabs(mockCamFrame.position.z - expected.z) < 1e-4f &&
+		      std::fabs(Quaternion::Dot(mockCamFrame.rotation, yaw)) > .9999f,
+		      "bound formation camera orbits the first actor and rotates the lens");
+		formationCore.camera.settings.followPlacementYaw = false;
+		for (int i = 0; i < 3; ++i)
+			formationCore.OnLateUpdate(&formActors[i], nullptr, nullptr, .016f, i == 0, .016f, 103);
 		Check(std::fabs(mockCamFrame.position.x - beforeSwapPos.x) < 1e-4f &&
-		      std::fabs(mockCamFrame.position.y - beforeSwapPos.y) < 1e-4f &&
 		      std::fabs(mockCamFrame.position.z - beforeSwapPos.z) < 1e-4f,
-		      "formation VMD camera stays anchored to formation origin when slot 0 moves or turns");
+		      "unbinding restores the shared stage origin");
 	}
 }

@@ -3,9 +3,69 @@ namespace GakuMotion.VmdImporter.Native;
 using System.Diagnostics;
 using System.Text.Json.Nodes;
 using GakuMotion.VmdImporter.Native.Camera;
+using GakuMotion.VmdImporter.Output;
 
 internal static partial class ImportPipeline
 {
+    private readonly record struct EditBakePlan(bool ReplaceBody, bool RebakeBody, bool EditFacial,
+        bool DisableMorph, float SourceFps, float OutputFps)
+    {
+        public bool NeedsBake => RebakeBody || EditFacial;
+    }
+
+    private static EditBakePlan PlanSlotEdit(ImportRequest request, PositionRequest? pos,
+        string directory, JsonObject? metadata, float sourceFps, float outputFps)
+    {
+        bool replaceBody = pos?.PreserveExisting != true && !string.IsNullOrEmpty(pos?.MotionVmd ?? request.MotionVmd);
+        bool disable = pos?.DisableMorph ?? request.DisableMorph;
+        bool editFacial = disable || pos?.ClearMorph == true || !string.IsNullOrEmpty(pos?.MorphVmd ?? request.MorphVmd);
+        float requestedSource = pos is { SourceFps: > 0 } ? pos.SourceFps : request.SourceFps;
+        bool sourceChanged = requestedSource > 0 && requestedSource != sourceFps;
+        // A bare fps field is also sent by legacy metadata editors. Only the
+        // explicit flag requests resampling. With no fps it means "rebake now".
+        bool resample = (request.RebakeOutput || pos?.RebakeOutput == true) &&
+                        (request.Fps <= 0 || request.Fps != outputFps);
+        bool rebakeBody = replaceBody || sourceChanged || resample;
+        if (!replaceBody && !editFacial && (sourceChanged || (resample && request.Fps > 0)) &&
+            metadata?["has_facial"] is JsonValue facial && facial.TryGetValue<bool>(out bool enabled) && !enabled &&
+            !File.Exists(Path.Combine(directory, "source_morph.vmd")))
+            disable = true;
+        return new EditBakePlan(replaceBody, rebakeBody, editFacial, disable,
+            requestedSource > 0 ? requestedSource : replaceBody ? 0 : sourceFps,
+            rebakeBody && request.Fps > 0 ? request.Fps : outputFps);
+    }
+
+    private static void WriteEditedSlot(int slot, string directory, BakedSlotResult baked,
+        bool clearStandaloneMorph, bool rebakeBody, ImportLog log)
+    {
+        if (!rebakeBody)
+        {
+            string originalPath = Path.Combine(directory, "motion.gkclip");
+            if (!File.Exists(originalPath))
+                throw new InvalidDataException($"站位 {slot} 旧动作格式不支持单独修改表情，已保留原曲目");
+            byte[] bytes = File.ReadAllBytes(originalPath);
+            RebakeBodyOffset(bytes); // Check dimensions before allocating decoded tracks.
+            GkClipData original = DecodeEditableClip(bytes);
+            if (original.TotalFrames != baked.Clip.TotalFrames || original.Fps != baked.Clip.Fps)
+                throw new InvalidDataException($"站位 {slot} 新旧帧布局不一致，无法仅修改表情，已保留原曲目");
+
+            // The encoder normalizes quaternions. Restore the authored body
+            // bytes after encoding, before WriteBakedSlotFiles hashes the clip.
+            if (original.CameraFrames != null)
+            {
+                baked.Clip.CameraFrames = original.CameraFrames;
+                baked = baked with { ClipBytes = GkClipEncoder.Encode(baked.Clip) };
+            }
+            CopyBodyTracks(slot, baked.ClipBytes, RebakeBodyOffset(baked.ClipBytes), baked.Clip,
+                bytes, original, requireSameBody: true);
+            if (bytes.AsSpan().StartsWith("GKCLIP\0\0"u8))
+                bytes.AsSpan(0, 8).CopyTo(baked.ClipBytes);
+            baked.Timing.ClipBytes = baked.ClipBytes.Length;
+            log.Line($"站位 {slot} 仅更新表情和眼神，保留原始身体和根运动轨道。");
+        }
+        WriteBakedSlotFiles(directory, baked, clearStandaloneMorph);
+    }
+
     /// <summary>
     /// Edits a private copy of the complete existing track. Only an explicitly
     /// requested body/facial change invokes the evaluator; metadata/audio/camera
@@ -35,6 +95,7 @@ internal static partial class ImportPipeline
             EnsureEditUnchanged(target, original);
             EnsureEditUnchanged(stage, original);
             JsonObject info = ReadEditInfo(Path.Combine(stage, "info.json"));
+            float oldSourceFps = ReadJsonFloat(info, "source_fps", ReadJsonFloat(info, "fps", 30));
 
             if (request.Positions is { Count: > 0 })
             {
@@ -42,10 +103,11 @@ internal static partial class ImportPipeline
             }
             else
             {
-                bool replaceBody = !string.IsNullOrEmpty(request.MotionVmd);
+                var slotInfo = (info["positions"] as JsonArray)?.FirstOrDefault() as JsonObject ?? info;
+                var plan = PlanSlotEdit(request, null, stage, slotInfo, oldSourceFps, ReadJsonFloat(info, "fps"));
+                bool replaceBody = plan.ReplaceBody;
                 bool replaceMorph = !string.IsNullOrEmpty(request.MorphVmd);
-                bool rebake = replaceBody || replaceMorph || request.DisableMorph || request.SourceFps > 0 || request.RebakeOutput;
-                if (rebake)
+                if (plan.NeedsBake)
                 {
                     // Existing target geometry is part of the authored track's
                     // body contract. Never discard its solve during a facial edit.
@@ -54,48 +116,35 @@ internal static partial class ImportPipeline
                     string body = replaceBody ? Path.GetFullPath(request.MotionVmd) : Path.Combine(stage, "source.vmd");
                     if (!File.Exists(body))
                         throw new InvalidDataException("该曲目缺少原始动作备份 source.vmd，请在动作栏重新指定动作 .vmd 文件");
-                    string morph = request.DisableMorph ? string.Empty
+                    string morph = plan.DisableMorph ? string.Empty
                         : replaceMorph ? Path.GetFullPath(request.MorphVmd)
                         : File.Exists(Path.Combine(stage, "source_morph.vmd")) ? Path.Combine(stage, "source_morph.vmd") : string.Empty;
-                    float fps = request.Fps > 0 ? request.Fps : (info["fps"]?.GetValue<float>() ?? 0);
                     string? existingAudio = AudioProbe.FindExistingAudioFile(stage, info);
-                    // Audio changes are applied after conversion, matching edit mode:
-                    // no discovery or replacement of the track's audio is implied.
-                    var bakeRequest = new ImportRequest
-                    {
-                        MotionVmd = body,
-                        MorphVmd = morph,
-                        DisableMorph = request.DisableMorph,
-                        MotionsRoot = Path.Combine(work, "converted"),
-                        Title = "edit-body",
-                        Fps = fps,
-                        SourceFps = request.SourceFps > 0 ? request.SourceFps : (!replaceBody ? EditFps(info) : 0),
-                        Audio = existingAudio ?? string.Empty,
-                        ClearAudio = existingAudio is null,
-                        ToothChannel = request.ToothChannel
-                    };
-                    ImportOutcome baked = Run(bakeRequest, log);
-                    if (!baked.Ok)
-                        return new ImportOutcome { Ok = false, Error = baked.Error, ErrorCode = baked.ErrorCode, Timing = baked.Timing };
+                    // Reusing the backup requires a valid recorded clock. Leave malformed
+                    // legacy metadata alone for title-only edits and explicit replacements.
+                    float sourceFps = !replaceBody && request.SourceFps <= 0 ? EditFps(info) : plan.SourceFps;
+                    var baked = BakeSingleSlot(body, morph, plan.DisableMorph, sourceFps, plan.OutputFps,
+                        request.ToothChannel, existingAudio, log, log.Progress, 10, 75);
                     timing = baked.Timing;
-                    foreach (string name in new[] { "motion.gkclip", "motion.morph_report.json", "source.vmd" })
-                        File.Copy(Path.Combine(baked.Directory, name), Path.Combine(stage, name), overwrite: true);
-                    string bakedMorph = Path.Combine(baked.Directory, "source_morph.vmd");
-                    if (!request.DisableMorph && File.Exists(bakedMorph))
-                        File.Copy(bakedMorph, Path.Combine(stage, "source_morph.vmd"), overwrite: true);
-                    else File.Delete(Path.Combine(stage, "source_morph.vmd"));
-
-                    JsonObject bodyInfo = ReadEditInfo(Path.Combine(baked.Directory, "info.json"));
-                    foreach (string key in new[] { "duration_seconds", "total_frames", "bone_count", "fps", "source_fps", "has_facial",
-                                 "import_backend", "import_candidate_b_tree" })
-                        info[key] = bodyInfo[key]?.DeepClone();
+                    WriteEditedSlot(1, stage, baked, plan.DisableMorph, plan.RebakeBody, log);
+                    bool hasBakedFacial = baked.Clip.BlendshapeNames.Count > 0;
+                    info["total_frames"] = baked.Clip.TotalFrames;
+                    info["bone_count"] = baked.Clip.Bones.Count;
+                    info["duration_seconds"] = baked.Clip.DurationSeconds;
+                    info["fps"] = baked.Clip.Fps;
+                    info["source_fps"] = baked.SourceFps;
+                    info["has_facial"] = hasBakedFacial;
+                    if (plan.RebakeBody)
+                    {
+                        info["import_backend"] = "csharp";
+                        info["import_candidate_b_tree"] = CandidateBTreeSha256;
+                    }
                     if (replaceBody)
                     {
                         info["source_vmd"] = body;
-                        info["source_vmd_sha256"] = bodyInfo["source_vmd_sha256"]?.DeepClone();
+                        info["source_vmd_sha256"] = baked.SourceVmdSha256;
                     }
-                    bool hasBakedFacial = bodyInfo["has_facial"]?.GetValue<bool>() ?? false;
-                    if (request.DisableMorph) info["source_morph_vmd"] = string.Empty;
+                    if (plan.DisableMorph) info["source_morph_vmd"] = string.Empty;
                     else if (replaceMorph) info["source_morph_vmd"] = Path.GetFullPath(request.MorphVmd);
                     else if (!File.Exists(Path.Combine(stage, "source_morph.vmd")))
                     {
@@ -106,17 +155,21 @@ internal static partial class ImportPipeline
                     if (info["positions"] is JsonArray existingPositions && existingPositions.Count > 0 &&
                         existingPositions[0] is JsonObject slot1Obj)
                     {
-                        slot1Obj["frames"] = bodyInfo["total_frames"]?.DeepClone();
-                        slot1Obj["bones"] = bodyInfo["bone_count"]?.DeepClone();
-                        slot1Obj["has_facial"] = bodyInfo["has_facial"]?.DeepClone();
-                        slot1Obj["source_fps"] = bodyInfo["source_fps"]?.DeepClone();
+                        slot1Obj["frames"] = baked.Clip.TotalFrames;
+                        slot1Obj["bones"] = baked.Clip.Bones.Count;
+                        slot1Obj["has_facial"] = hasBakedFacial;
+                        slot1Obj["source_fps"] = baked.SourceFps;
                         slot1Obj["source_vmd"] = info["source_vmd"]?.DeepClone();
                         slot1Obj["source_vmd_sha256"] = info["source_vmd_sha256"]?.DeepClone();
                         slot1Obj["source_morph_vmd"] = info["source_morph_vmd"]?.DeepClone();
-                        if (bodyInfo["positions"] is JsonArray bodyPos && bodyPos.Count > 0 &&
-                            bodyPos[0] is JsonObject bodySlot1 && bodySlot1["source_root_origin"] is JsonNode originNode)
+                        if (plan.RebakeBody)
                         {
-                            slot1Obj["source_root_origin"] = originNode.DeepClone();
+                            slot1Obj["source_root_origin"] = new JsonObject
+                            {
+                                ["x"] = CleanZero(baked.RootOrigin.X),
+                                ["y"] = CleanZero(baked.RootOrigin.Y),
+                                ["z"] = CleanZero(baked.RootOrigin.Z)
+                            };
                         }
                         RecomputeTopLevelSummaryFromPositions(stage, info, existingPositions);
                     }
@@ -133,7 +186,9 @@ internal static partial class ImportPipeline
                 info.Remove("camera_root_registration");
             }
             else if (!string.IsNullOrEmpty(request.CameraVmd) ||
-                     (request.SourceFps > 0 && File.Exists(Path.Combine(stage, "source_camera.vmd"))))
+                     ((request.SourceFps > 0 || request.Positions?.Any(p => p.Slot == 1 && p.SourceFps > 0) == true) &&
+                      ReadJsonFloat(info, "source_fps", oldSourceFps) != oldSourceFps &&
+                      File.Exists(Path.Combine(stage, "source_camera.vmd"))))
             {
                 string camera = !string.IsNullOrEmpty(request.CameraVmd) ? Path.GetFullPath(request.CameraVmd)
                     : Path.Combine(stage, "source_camera.vmd");

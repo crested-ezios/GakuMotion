@@ -318,6 +318,7 @@ namespace GakuMotion::webpanel
 		// Lightweight pre-serialization dirty-check caches (avoid 10Hz/60Hz JSON churn).
 		bool domainCacheValid_{false};
 		bool lastPermInjectionAllowed_{false};
+		bool lastLiveTakeover_{false};
 		std::string lastPermInjectionStatus_;
 		PlaybackState lastPlayerState_{PlaybackState::Stopped};
 		std::string lastPlayerLoadedKey_;
@@ -355,6 +356,8 @@ namespace GakuMotion::webpanel
 
 		StageFormation lastFormationState_;
 		bool lastFormationHasLoadedMotion_{false};
+		bool lastHideUnbound_{true};
+		uint32_t lastVisualStatus_{};
 
 		CameraController::Snapshot lastCameraSnapshot_;
 		std::string lastCameraNotice_;

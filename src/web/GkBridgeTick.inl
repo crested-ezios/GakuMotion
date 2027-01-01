@@ -485,10 +485,12 @@ namespace GakuMotion::webpanel
 
 			permissionDirty = coldCache ||
 				injectionAllowed != lastPermInjectionAllowed_ ||
+				core_.performancePanel.active != lastLiveTakeover_ ||
 				core_.injectionStatus != lastPermInjectionStatus_;
 			if (permissionDirty)
 			{
 				lastPermInjectionAllowed_ = injectionAllowed;
+				lastLiveTakeover_ = core_.performancePanel.active;
 				lastPermInjectionStatus_ = core_.injectionStatus;
 				permission = PermissionJsonLocked();
 			}
@@ -558,7 +560,9 @@ namespace GakuMotion::webpanel
 				(lastPermissionAllowed_ && !injectionAllowed) ||
 				(injectionSession != lastInjectionSession_ && lastInjectionSession_ != 0);
 			const uint64_t rebakeRunId = core_.importProgress.rebakeRunId;
+			const bool hasLoadedMotion = !core_.loadedMotionKey.empty() && core_.player.state != PlaybackState::Stopped;
 			const bool libraryOrImportChanged =
+				hasLoadedMotion != lastFormationHasLoadedMotion_ ||
 				rebakeRunId != lastImportRebakeRunId_ ||
 				core_.libraryRevision != lastPolledLibraryRevision_ ||
 				core_.formation.revision != lastPolledFormationRevision_ ||
@@ -671,13 +675,15 @@ namespace GakuMotion::webpanel
 				}
 
 				// 5. formation
-				const bool hasLoadedMotion = !core_.loadedMotionKey.empty();
-				formationDirty = coldCache ||
+				const auto visualStatus = VisualHandoff::Status();
+				formationDirty = coldCache || lastVisualStatus_ != visualStatus || lastHideUnbound_ != core_.hideUnboundPhotographyActors ||
 					!detail_tick::FormationEqual(core_.formation, hasLoadedMotion,
 						lastFormationState_, lastFormationHasLoadedMotion_);
 				if (formationDirty)
 				{
 					lastFormationState_ = core_.formation;
+					lastVisualStatus_ = visualStatus;
+					lastHideUnbound_ = core_.hideUnboundPhotographyActors;
 					lastFormationHasLoadedMotion_ = hasLoadedMotion;
 					formation = FormationJsonLocked();
 				}

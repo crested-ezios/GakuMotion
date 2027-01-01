@@ -23,14 +23,15 @@ internal static unsafe class Program
     private static int Main(string[] args)
     {
         nint native = 0;
+        delegate* unmanaged<int> cameraAbi = &NativeExports.CameraAbiVersion;
+        delegate* unmanaged<int> bodyAbi = &NativeExports.AbiVersion;
         if (args.Length == 2 && args[0] == "--native-dll")
         {
             native = NativeLibrary.Load(Path.GetFullPath(args[1]));
             _run = (delegate* unmanaged<byte*, byte*, int, int>)NativeLibrary.GetExport(native, "GkCameraImport_Run");
             _bodyRun = (delegate* unmanaged<byte*, byte*, int, int>)NativeLibrary.GetExport(native, "GkVmdImport_Run");
-            var cameraAbi = (delegate* unmanaged<int>)NativeLibrary.GetExport(native, "GkCameraImporter_AbiVersion");
-            var bodyAbi = (delegate* unmanaged<int>)NativeLibrary.GetExport(native, "GkVmdImporter_AbiVersion");
-            Require(cameraAbi() == 1 && bodyAbi() == 3, "camera v1 / body v3 ABI versions");
+            cameraAbi = (delegate* unmanaged<int>)NativeLibrary.GetExport(native, "GkCameraImporter_AbiVersion");
+            bodyAbi = (delegate* unmanaged<int>)NativeLibrary.GetExport(native, "GkVmdImporter_AbiVersion");
             Console.WriteLine("Testing published NativeAOT camera exports");
         }
         else
@@ -40,6 +41,7 @@ internal static unsafe class Program
             Console.WriteLine("Testing managed camera exports through the unmanaged ABI");
         }
 
+        Require(cameraAbi() == 1 && bodyAbi() == 4, "camera v1 / body v4 ABI versions");
         _root = Path.Combine(Path.GetTempPath(), "gakumotion-camera-tests-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_root);
         try

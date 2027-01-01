@@ -209,6 +209,12 @@ internal static partial class ImportPipeline
 
         GkClipData clip = GkClipEncoder.FromEvaluationResult(result, profile, evaluator.Rig, version);
         DisabledLegIkFk.Apply(effective, result, evaluator.Rig, clip);
+        int flips = ElbowRetarget.RepairFlips(clip);
+        if (flips > 0)
+            log.Line($"已校正抬臂时短暂翻向的肘部，共 {flips} 个关节采样。");
+        int contactFrames = HandContactRetarget.Apply(effective, result, clip);
+        if (contactFrames > 0)
+            log.Line($"已按原动作的双手接触关系调整手腕旋转，共 {contactFrames} 帧。");
         if (restoreOfficialRoot)
         {
             OfficialBoomRoot.Apply(clip, motion.BoneKeyframes[evaluator.Rig.Center.Name]);
@@ -240,6 +246,9 @@ internal static partial class ImportPipeline
                      $"duration {clip.DurationSeconds:F3}s unchanged");
         }
 
+        int aligned = ElbowRetarget.AlignHinges(clip);
+        if (aligned > 0)
+            log.Line($"已将偏离屈肘方向的扭转分回上臂，共 {aligned} 个关节采样。");
         byte[] bytes = GkClipEncoder.Encode(clip);
         slotTiming.FacialMs = sw.Elapsed.TotalMilliseconds;
         slotTiming.Frames = clip.TotalFrames;

@@ -4,6 +4,9 @@
 #include "GkNativeGraphInput.hpp"
 #include "GkIdolController.hpp"
 #include "GkNativeSwingRenderPose.hpp"
+#include <algorithm>
+#include <cmath>
+#include <memory>
 #include <deque>
 #include <chrono>
 #include <string>
@@ -15,9 +18,17 @@ namespace GakuMotion {
 class BurstBridgeMultiClient {
     friend struct BurstBridgeMultiClientTestAccess;
 public:
+    bool SupportsSceneForces() const { return supportsSceneForceFilter_; }
     struct Slot {
         GbbContext token{}; void* actor{};
         NativeSwingRenderHistory renderHistory;
+        struct PreviewSample {
+            GbbFrame previous{};
+            unsigned count{};
+            float maxRotation{}, maxPosition{};
+            int rotationBone{-1}, positionBone{-1};
+        };
+        std::unique_ptr<PreviewSample> preview;
         bool faulted{}, outstanding{};
         uint64_t sequence{}, generation{};
         int minimumFrame{-1};
@@ -29,7 +40,7 @@ private:
     HMODULE module_{}; GbbApiV3 api_{}; GbbConfig config_{};
     GakuSwingPhysicsServiceV1 swingPhysicsService_{};
     bool hasSwingPhysicsService_{};
-    bool supportsSceneForceFilter_{};
+    bool supportsSceneForceFilter_{}, supportsPhotoStep_{};
     std::wstring path_; bool attempted_{},stopped_{};
     std::deque<Slot> slots_{};
     static HMODULE Load(const wchar_t* path) {
@@ -132,11 +143,12 @@ public:
         }
         if (ConfigureApi(next,&config_)!=GBB_OK) { reason="companion_configure_failed"; return false; }
         api_=next;
-        supportsSceneForceFilter_=GetProcAddress(module_,"GakuBurstBridge_SupportsSceneForceFilter")!=nullptr;
+        supportsPhotoStep_ = GetProcAddress(module_, "GakuBurstBridge_PhotoNativeStepV1") != nullptr;
+        supportsSceneForceFilter_ =GetProcAddress(module_,"GakuBurstBridge_SupportsSceneForceFilter")!=nullptr;
         reason="discovering"; return true;
     }
     bool Publish(size_t index,const IdolBoneBinding& binding,const IdolController& ctrl,float time,int frame,
-        bool quartz=false,bool diagnostics=false,bool filterSceneForces=false,bool alignPose=false) {
+        bool quartz=false,bool diagnostics=false,bool filterSceneForces=false,bool alignPose=false,bool preview=false, bool photoStep=false) {
         if (!Ensure()) return false;
         if (slots_.size() <= index) slots_.resize(index + 1);
         auto& slot=slots_[index]; if (slot.faulted) return false;
@@ -169,6 +181,7 @@ public:
         packet.clip_time=time; packet.unity_frame=frame; packet.flags=GBB_FRAME_INJECT;
         if (quartz) packet.flags|=GBB_FRAME_BEFORE_QUARTZ;
         if (diagnostics) packet.flags|=GBB_FRAME_SLEEVE_DIAGNOSTICS;
+        if (photoStep && supportsPhotoStep_) packet.flags |= GBB_FRAME_PHOTOGRAPHY_NATIVE_STEP;
         if (filterSceneForces && supportsSceneForceFilter_) packet.flags|=GBB_FRAME_NO_SCENE_FORCES;
         for (size_t i=0;i<binding.boneTransforms.size() && packet.bone_count<GBB_MAX_BONES;++i) {
             if (!binding.boneTransforms[i] || i>=binding.boneHids.size()) continue;
@@ -176,6 +189,32 @@ public:
             pose.transform=binding.boneTransforms[i]; pose.humanoid_id=binding.boneHids[i];
             ctrl.fnGetLocalRotation(pose.transform,&pose.local_rotation.x);
             ctrl.fnGetLocalPosition(pose.transform,&pose.local_position.x);
+        }
+        // Compare consecutive submitted poses only while the preview clock is stationary.
+        if (!preview || !config_.log) slot.preview.reset();
+        else {
+            if (!slot.preview) slot.preview=std::make_unique<Slot::PreviewSample>();
+            auto& sample=*slot.preview;
+            const auto& last=sample.previous;
+            if (last.bone_count!=packet.bone_count || last.clip_time!=time || last.actor!=packet.actor) sample={};
+            else if (sample.count < 120) for (uint32_t i=0;i<packet.bone_count;++i) {
+                const auto& a=last.bones[i]; const auto& b=packet.bones[i];
+                if (a.transform!=b.transform) continue;
+                const auto& p=a.local_position; const auto& q=b.local_position;
+                const auto& u=a.local_rotation; const auto& v=b.local_rotation;
+                const float dist=(p.x-q.x)*(p.x-q.x)+(p.y-q.y)*(p.y-q.y)+(p.z-q.z)*(p.z-q.z);
+                const float rot=1.f-std::abs(u.x*v.x+u.y*v.y+u.z*v.z+u.w*v.w);
+                if (rot>sample.maxRotation) {sample.maxRotation=rot;sample.rotationBone=b.humanoid_id;}
+                if (dist>sample.maxPosition) {sample.maxPosition=dist;sample.positionBone=b.humanoid_id;}
+            }
+            if (sample.count < 120) sample.previous=packet;
+            if (sample.count < 120 && ++sample.count==120) {
+                char msg[256]{};
+                std::snprintf(msg,sizeof(msg),"[PreviewPose] slot=%zu frame=%d clip=%.3f bones=%u max_deg=%.4f hid=%d max_mm=%.4f hid=%d",
+                    index,frame,time,unsigned(packet.bone_count),114.591559*std::acos(std::clamp(1.f-sample.maxRotation,0.f,1.f)),
+                    sample.rotationBone,1000.f*std::sqrt(sample.maxPosition),sample.positionBone);
+                config_.log(config_.log_context,0,msg);
+            }
         }
         if (!slot.outstanding) slot.minimumFrame=frame;
         slot.outstanding=true;
@@ -199,7 +238,7 @@ public:
             slot.generation=slot.status.generation; slot.minimumFrame=frame;
             slot.sequence=0; slot.matched={};
         }
-        if (result==GBB_OK && nativeGraphInput) nativeGraphInput(packet,slot.status);
+        NotifyNativeGraph(packet,slot.status,result);
         if (slot.status.state==GBB_STATE_INJECTING && slot.status.injected && slot.status.writes && slot.status.actor==binding.actor) {
             const auto now=std::chrono::steady_clock::now();
             if (slot.status.sequence<slot.sequence) return Fail(index,"context_sequence_regressed");

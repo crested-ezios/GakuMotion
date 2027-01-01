@@ -76,6 +76,7 @@ struct BorrowedActorClock {
     void* graphClass{};
     uintptr_t player{};
     unsigned verifiedOutputs{};
+    bool stoppedGameTime{};
     const void *valid{}, *playing{}, *mode{}, *setMode{}, *play{}, *stop{};
     bool SameOwner() const { return verifiedOutputs!=0; }
     int Read(const void* method,bool boolean=false) const {
@@ -85,11 +86,13 @@ struct BorrowedActorClock {
         if (boolean) return LiveIndependentGraphProbe::Read(method,copy.data(),flag)?int(flag):-1;
         return LiveIndependentGraphProbe::Read(method,copy.data(),value)?value:-1;
     }
-    bool Bind(ActorGraphSource& sample,void* actor) {
+    bool Bind(ActorGraphSource& sample,void* actor,bool allowStopped) {
         graph=sample.source;
         graphClass=sample.sourceClass;
         player=reinterpret_cast<uintptr_t>(sample.sourcePlayer);
-        verifiedOutputs=VerifiedActorOutputs(graph.data(),graphClass,actor,[](const std::string&){});
+        verifiedOutputs=VerifiedActorOutputs(graph.data(),graphClass,actor,[](const std::string& why){
+            if (g_hostContext.logWarn) g_hostContext.logWarn("[GakuMotion][ActorGraph] output_check=%s",why.c_str());
+        });
         if (!player || !verifiedOutputs) return false;
         const auto md=GroundShadowProbeBootstrap::Resolve(g_gameAssembly).method;
         void* type=FindClass("UnityEngine.DirectorModule.dll","UnityEngine.Playables","DirectorUpdateMode");
@@ -101,8 +104,13 @@ struct BorrowedActorClock {
         setMode=md.Find(graphClass,"SetTimeUpdateMode",false,{0x01},{{0x11,type}});
         play=md.Find(graphClass,"Play",false,{0x01},{});
         stop=md.Find(graphClass,"Stop",false,{0x01},{});
-        return valid && playing && mode && setMode && play && stop &&
-            Read(valid,true)==1 && ((Read(mode)==1 && Read(playing,true)==1) || (Read(mode)==3 && Read(playing,true)==0));
+        if (!valid || !playing || !mode || !setMode || !play || !stop || Read(valid,true)!=1) return false;
+        const int update=Read(mode),running=Read(playing,true);
+        if (g_hostContext.logInfo) g_hostContext.logInfo("[GakuMotion][ActorGraph] outputs=%u update=%d playing=%d",
+            verifiedOutputs,update,running);
+        if (!GakuMotion::live_physics_clock::AcceptSourceClock(update,running,allowStopped)) return false;
+        stoppedGameTime=update==1 && running==0;
+        return true;
     }
 };
 
@@ -141,7 +149,7 @@ struct NativeActorGraph
     {
         alignas(16) Handle current{};
         return clock.SameOwner() && clock.Read(clock.valid, true) == 1 &&
-            clock.Read(clock.mode) == 3 && clock.Read(clock.playing, true) == 0 &&
+            GakuMotion::live_physics_clock::StillPaused(clock.Read(clock.mode),clock.Read(clock.playing,true),clock.stoppedGameTime) &&
             LiveIndependentGraphProbe::Read(getOriginalGraph, reinterpret_cast<void*>(clock.player), current) &&
             LiveIndependentGraphProbe::SameHandle(current, clock.graph);
     }
@@ -253,11 +261,14 @@ struct NativeActorGraph
 
     bool Check(double now)
     {
+        // This graph remains owned and stopped by the game. Do not change
+        // its mode or call Play on release. Yield if its owner resumes it.
+        if (clock.stoppedGameTime && !OriginalPaused()) return Fail("source_resumed_or_replaced");
         if (now < nextCheck) return true;
         nextCheck = now + 0.25;
         {
-            return clock.Read(clock.valid,true)==1 && clock.Read(clock.mode)==3 &&
-                clock.Read(clock.playing,true)==0 && State(clock.valid)==1 && State(clock.playing)==1;
+            return (clock.stoppedGameTime || (clock.Read(clock.valid,true)==1 && clock.Read(clock.mode)==3 &&
+                clock.Read(clock.playing,true)==0)) && State(clock.valid)==1 && State(clock.playing)==1;
         }
 
     }
@@ -425,7 +436,8 @@ struct NativeActorGraph
             ReferenceField(component, "_animationPlayer") != reinterpret_cast<void*>(clock.player) ||
             ReferenceField(rig, "_animator") != animator || !RigInitialized(rig)) return Fail("actor_rig_ownership");
 
-        if (!OriginalPaused() && !SuspendRunningOriginal(metadata)) return Fail("original_graph_not_paused");
+        if (!OriginalPaused() && (clock.stoppedGameTime || !SuspendRunningOriginal(metadata)))
+            return Fail("original_graph_not_paused");
 
         const auto create = metadata.Find(clock.graphClass, "Create", true, {0x11, clock.graphClass}, {});
         destroy = metadata.Find(clock.graphClass, "Destroy", false, {0x01}, {});
@@ -504,6 +516,8 @@ struct Lease {
     double lastWrite{};
     bool disabled{};
     unsigned stallTicks{};
+    double lastPublish{};
+    bool confirmed{};
     int seek{};
 };
 inline std::recursive_mutex leasesMutex;
@@ -520,7 +534,7 @@ inline bool Release(void* actor) {
     return ok;
 }
 
-inline bool Bind(void* actor, NativeActorGraph& graph) {
+inline bool Bind(void* actor, NativeActorGraph& graph, bool allowStopped=false) {
     using namespace LiveIndependentGraphProbe;
     if (!actor || !g_getComponentInChildrenNative || !il2cpp_class_get_type || !il2cpp_type_get_object ||
         !il2cpp_class_get_parent || !g_faceRuntime.invoke || !g_faceRuntime.objectClass || !g_faceRuntime.findField ||
@@ -534,19 +548,27 @@ inline bool Bind(void* actor, NativeActorGraph& graph) {
     ActorGraphSource src;
     src.sourceClass=PlayableClass("PlayableGraph");
     src.sourcePlayer=ReferenceField(component,"_animationPlayer");
-    if (!src.sourceClass || !src.sourcePlayer || !b) return false;
+    if (!c || !component) return graph.Fail("actor_animation_missing");
+    if (!src.sourceClass || !b) return graph.Fail("graph_types_missing");
+    if (!src.sourcePlayer) return graph.Fail("player_not_ready");
     auto* klass=g_faceRuntime.objectClass(src.sourcePlayer);
     while (klass && klass!=b) klass=il2cpp_class_get_parent(klass);
     uint32_t align{};
-    if (!klass || StageLoader::valueSize(src.sourceClass,&align)!=16) return false;
+    if (!klass || StageLoader::valueSize(src.sourceClass,&align)!=16) return graph.Fail("player_layout");
     auto md=GroundShadowProbeBootstrap::Resolve(g_gameAssembly).method;
     auto method=md.Find(b,"GetPlayableGraph",false,{0x11,src.sourceClass},{});
-    return Read(method,src.sourcePlayer,src.source) && graph.clock.Bind(src,actor);
+    if (!method || !Read(method,src.sourcePlayer,src.source)) return graph.Fail("source_graph_read");
+    if (!graph.clock.Bind(src,actor,allowStopped))
+        return graph.Fail(graph.clock.verifiedOutputs?"source_clock_state":"source_outputs");
+    return true;
 }
 
-inline void Published(const GbbFrame& packet,const GbbStatus& status) {
+inline void Published(const GbbFrame& packet,const GbbStatus& status,bool pending) {
     auto& core=GakuMotion::Core::Instance();
     auto* actor=packet.actor;
+    if (pending && (!StudioRuntime::Current().allowed || core.performancePanel.active ||
+        !core.PlayerForActor(actor) || core.injectionPolicy.Read().captureDepth ||
+        core.ensembleRestoreUnconfirmed || GakuMotion::VisualHandoff::Requested())) return;
     if (!actor || !packet.animator || !packet.bone_count || !core.config.independentActorGraph ||
         !core.InjectionAllowed() || core.captureSuspended || core.player.scrubbing ||
         core.player.state==GakuMotion::PlaybackState::Stopped) return;
@@ -563,6 +585,7 @@ inline void Published(const GbbFrame& packet,const GbbStatus& status) {
     }
     if (lease.disabled) return;
     const double now=std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    lease.lastPublish=now;
     const bool starting=!graph.owned;
     bool ok=true;
     if (starting) {
@@ -570,9 +593,14 @@ inline void Published(const GbbFrame& packet,const GbbStatus& status) {
         lease.lastWrite=now;
         lease.sequence=status.sequence;
         lease.stallTicks=0;
-        ok=Bind(actor,graph) && graph.Start(actor,now);
+        ok=Bind(actor,graph,true) && graph.Start(actor,now);
+        if (ok && g_hostContext.logInfo) g_hostContext.logInfo(
+            "[GakuMotion][ActorGraph] empty_track=1 motion_clips=0 pending=%d bones=%u",int(pending),packet.bone_count);
     } else {
         if (status.actor==actor && status.injected && status.writes && status.sequence!=lease.sequence) {
+            if (!lease.confirmed && g_hostContext.logInfo) g_hostContext.logInfo(
+                "[GakuMotion][ActorGraph] native_confirmed=1 writes=%u",status.writes);
+            lease.confirmed=true;
             lease.sequence=status.sequence;
             lease.lastWrite=now;
             lease.stallTicks=0;
@@ -604,7 +632,8 @@ inline void Tick(GakuMotion::Core& core) {
     for (auto it=leases.begin();it!=leases.end();) {
         auto* actor=it->first;
         auto& lease=it++->second;
-        if (!active || !core.PlayerForActor(actor)) {
+        const double now=std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (!active || !core.PlayerForActor(actor) || (!lease.disabled && now-lease.lastPublish>2.0)) {
             if (!Release(actor)) g_capturePhysicsUnconfirmed=true;
         } else if (lease.disabled && (lease.graph.owned || lease.graph.originalSuspended)) {
             if (!lease.graph.Release()) g_capturePhysicsUnconfirmed=true;

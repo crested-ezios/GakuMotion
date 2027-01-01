@@ -1,6 +1,6 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { onTestFinished, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import MotionApp from '@/motion/components/MotionApp'
 import { getMotionBridge, setMotionBridge } from '@/motion/bridge'
 import { MotionMockBridgeClient } from '@/motion/mock'
@@ -24,12 +24,33 @@ afterEach(() => {
 })
 
 describe('MotionApp shell', () => {
+  it('commits XYZ past ten metres and clamps each axis at 256 metres', async () => {
+    const user = userEvent.setup()
+    await motionStore.selectMotion('hikari-no-saki', true)
+    render(<MotionApp />)
+    await user.click(screen.getByRole('button', { name: '动作' }))
+    for (const [axis, raw, expected] of [['X', '10.01', 10.01], ['Y', '-257', -256], ['Z', '257', 256]] as const) {
+      const field = await screen.findByLabelText('角色位置 ' + axis)
+      fireEvent.keyDown(field, { key: 'Enter' })
+      fireEvent.change(field, { target: { value: raw } })
+      fireEvent.keyDown(field, { key: 'Enter' })
+      await waitFor(() => {
+        const formation = motionStore.getState().formation
+        const offset = formation.slots[formation.selectedSlotIndex].offset
+        expect(offset[axis.toLowerCase() as 'x' | 'y' | 'z']).toBe(expected)
+      })
+    }
+  })
+
   it('renders sidebar, status bar, transport and the dev-mock banner', async () => {
     render(<MotionApp />)
+    expect(screen.queryByText('编辑布局')).toBeNull()
     expect(screen.getByTestId('mock-banner')).toBeInTheDocument()
     expect(screen.getByTestId('motion-sidebar')).toBeInTheDocument()
+    expect(screen.getByTestId('motion-sidebar').querySelector('img[alt="GakuMotion"] + button')).toBeTruthy()
     expect(screen.getByTestId('motion-status-bar')).toBeInTheDocument()
     expect(screen.getByTestId('transport-bar')).toBeInTheDocument()
+    expect(screen.getByText('跟随主角色')).toBeVisible()
     for (const label of ['曲库', '动作', '镜头', '舞台', '设置']) {
       expect(screen.getByRole('button', { name: label })).toBeInTheDocument()
     }
@@ -160,4 +181,62 @@ describe('MotionApp shell', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: '曲庫' })).toBeInTheDocument())
     expect(document.documentElement.lang).toBe('zh-TW')
   })
+})
+
+import { PerformanceSettings, physicsMode } from '@/motion/components/PerformanceSettings'
+
+it('only reports confirmed native writes as active', () => {
+  expect(physicsMode('native')).toBe('native')
+  expect(physicsMode('native pending: native_pending')).toBe('pending')
+  expect(physicsMode('native pending: native_pending_stale')).toBe('failed')
+  expect(physicsMode('native unavailable: context_publish_rejected result=-4')).toBe('failed')
+  expect(physicsMode('fallback: native_pending')).toBe('builtin')
+  expect(physicsMode('')).toBe('idle')
+})
+
+it('routes only the requested effect and hides Live controls in photography', async () => {
+  const panel = await bridge.request('performance.get', {})
+  const send = vi.fn().mockResolvedValue(undefined)
+  const props = { effects: panel.effects!, locked: false, send }
+  const view = render(<PerformanceSettings {...props} state={{ ...panel, active: true }} />)
+  expect(screen.queryByText(/Paraffin/)).toBeNull()
+  expect(screen.getByRole('checkbox', { name: '过滤场景风力' })).toBeChecked()
+  expect(screen.getByTestId('physics-runtime')).not.toHaveTextContent('原生物理已生效')
+  expect(screen.queryByText('游戏音频')).toBeNull()
+  view.rerender(<PerformanceSettings {...props} stageOnly state={{ ...panel, active: true, effects: props.effects }} />)
+  await userEvent.click(screen.getByRole('checkbox', { name: '固定光照' }))
+  expect(send).toHaveBeenCalledWith('lighting', 1)
+  expect(screen.getByText('游戏音频')).toBeVisible()
+  expect(screen.queryByText('混合权重')).toBeNull()
+  await userEvent.click(screen.getByText('光照参数'))
+  expect(screen.getByText('混合权重')).toBeVisible()
+  view.rerender(<PerformanceSettings {...props} stageOnly state={{ ...panel, live: false }} locked />)
+  expect(screen.queryByLabelText('Live audio')).toBeNull()
+  expect(screen.getByRole('checkbox', { name: '固定光照' })).toBeDisabled()
+})
+
+it('saves module positions, cancels changes and restores the page defaults', async () => {
+  const original = window.location.href
+  window.history.replaceState({}, '', '/?preview=1')
+  onTestFinished(() => window.history.replaceState({}, '', original))
+  const key = 'gakumotion.layout.v1'
+  localStorage.removeItem(key)
+  render(<MotionApp />)
+  const user = userEvent.setup()
+  const click = (name: string) => user.click(screen.getAllByRole('button', { name })[0])
+  await click('编辑布局')
+  await click('上移搜索与筛选')
+  await click('隐藏曲目列表')
+  await click('保存布局')
+  const saved = localStorage.getItem(key)!
+  expect(JSON.parse(saved).groups.library).toEqual({ order: ['search','catalog','songs'], hidden: ['songs'] })
+  await click('编辑布局')
+  await click('显示曲目列表')
+  await click('取消')
+  expect(localStorage.getItem(key)).toBe(saved)
+  await click('编辑布局')
+  await click('重置本页')
+  await click('保存布局')
+  expect(JSON.parse(localStorage.getItem(key)!).groups).toEqual({})
+  localStorage.removeItem(key)
 })

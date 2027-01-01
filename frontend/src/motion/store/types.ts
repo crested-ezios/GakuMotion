@@ -1,3 +1,4 @@
+import { readCaptureSettings } from '../captureSettings'
 import {
   DEFAULT_AUDIO_EFFECT_STATE,
   DEFAULT_CAMERA_SETTINGS,
@@ -19,6 +20,7 @@ import {
   type BoneState,
   type CameraSettings,
   type CameraState,
+  type CaptureSettings,
   type ClockState,
   type EditEntryInfo,
   type ExperimentsState,
@@ -47,7 +49,7 @@ import {
   type VmdProbe,
 } from '../protocol'
 
-export type MotionPage = 'library' | 'motion' | 'camera' | 'stage' | 'settings' | 'developer'
+export type MotionPage = 'library' | 'motion' | 'camera' | 'stage' | 'capture' | 'live' | 'settings' | 'developer'
 
 export type LibraryFilter = 'all' | 'group' | 'camera' | 'audio' | 'facial' | 'motionOnly'
 export type LibrarySort = 'default' | 'title' | 'durationDesc' | 'durationAsc'
@@ -268,6 +270,7 @@ export interface MotionAppState {
   portraitCache: Record<string, string | null>
   // ---- UI-local state (never persisted by the bridge) ----
   page: MotionPage
+  captureSettings: CaptureSettings
   developerMode: boolean
   selectedLibraryKey: string | null
   librarySearch: string
@@ -373,6 +376,7 @@ export function initialState(): MotionAppState {
     coverCache: {},
     portraitCache: {},
     page: 'library',
+    captureSettings: readCaptureSettings(),
     developerMode: false,
     selectedLibraryKey: null,
     librarySearch: '',

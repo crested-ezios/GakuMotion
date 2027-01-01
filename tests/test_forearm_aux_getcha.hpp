@@ -1,7 +1,71 @@
+static void TestRaisedArmAuxHalfTurn()
+{
+	BeginTest("Raised upper arms preserve sleeve support across a half turn");
+	IdolController controller;
+	controller.fnGetLocalRotation = [](void* transform, float* out)
+	{
+		const auto q = *static_cast<Quaternion*>(transform);
+		out[0] = q.x; out[1] = q.y; out[2] = q.z; out[3] = q.w;
+	};
+	controller.fnSetLocalRotation = [](void* transform, float x, float y, float z, float w)
+	{
+		*static_cast<Quaternion*>(transform) = {x, y, z, w};
+	};
+	IdolBoneBinding binding;
+	Quaternion upper[2], forearm[2], helpers[4];
+	for (int i = 0; i < 2; ++i)
+	{
+		auto& arm = i == 0 ? binding.leftArmAux : binding.rightArmAux;
+		arm.upperArm = &upper[i];
+		arm.foreArm = &forearm[i];
+		arm.upperArmH = &helpers[i * 2];
+		arm.upperArmRollH = &helpers[i * 2 + 1];
+	}
+	const auto elbow = Quaternion::FromEulerDegreesXYZ(0, 65, 0);
+	const auto lift = Quaternion::FromEulerDegreesXYZ(0, 0, -90);
+	const auto pose = [&](float twist, bool negate = false, bool continuity = true)
+	{
+		controller.forearmHContinuity = continuity;
+		const auto turn = twist == 180.f ? Quaternion(1, 0, 0, 0)
+			: Quaternion::FromEulerDegreesXYZ(twist, 0, 0);
+		auto q = lift * turn;
+		if (negate) q = Quaternion(-q.x, -q.y, -q.z, -q.w);
+		upper[0] = upper[1] = q;
+		forearm[0] = forearm[1] = elbow;
+		controller.ApplyAuxModelToBinding(binding);
+		for (int i = 0; i < 2; ++i)
+			Check(QuatNear(upper[i], q) && QuatNear(forearm[i], elbow),
+			      "upper-arm helper evaluation leaves both main joints unchanged");
+		std::array<float, 4> angles{};
+		for (std::size_t i = 0; i < angles.size(); ++i)
+			angles[i] = 114.591559f * std::atan2(helpers[i].x, helpers[i].w);
+		return angles;
+	};
+	for (float twist : {0.f, 45.f, -90.f, 120.f})
+		Check(pose(twist) == pose(twist, false, false), "ordinary arm poses retain fitted values");
+
+	const auto legacyBefore = pose(179.9f, false, false);
+	const auto legacyAfter = pose(180.1f, false, false);
+	const auto seam = pose(180.f);
+	const auto before = pose(179.9f);
+	const auto after = pose(180.1f);
+	for (std::size_t i = 0; i < seam.size(); ++i)
+	{
+		Check(std::fabs(legacyAfter[i] - legacyBefore[i]) > 50.f,
+		      "both fitted channels on each side exhibit the legacy branch cut");
+		Check(std::fabs(before[i] - seam[i]) < 1.f && std::fabs(after[i] - seam[i]) < 1.f,
+		      "sleeve helpers stay continuous through the half turn");
+	}
+	for (float twist : {180.f, 179.9f, 180.1f, 155.f, 205.f})
+		Check(pose(twist) == pose(twist, true), "quaternion sign does not change sleeve support");
+	Check(pose(180.f) == seam, "revisiting the seam is independent of playback order");
+}
+
 // The fixture contains only local ForeArm quaternions and ForeArm_H angles
 // sampled from the Getcha! runtime diagnostic, never the VMD or baked clip.
 static void TestForearmGetchaAuxRegression()
 {
+	TestRaisedArmAuxHalfTurn();
 	BeginTest("Getcha ForeArm_H continuity from bilateral live readback");
 
 	struct Pose

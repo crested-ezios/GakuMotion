@@ -936,7 +936,15 @@ static void TestAutoToolsAdapter()
 		      loadRes.BoolPath("formationActive", false) &&
 		      core.player.state == PlaybackState::Preview,
 		      "motion.load switches ensemble track under formation.active=true in Preview mode");
-		Check(core.formationTracks.size() == 3, "all 3 formation tracks created after motion.load");
+		Check(core.formationTracks.size()==1 && core.TrackForSlot(0), "motion.load only drives primary");
+		const auto soloStatus = reg.CallWithSizeRetry("motion.formation");
+        const auto* soloSlots=soloStatus.Find("slots");
+        Check(soloSlots && soloSlots->Size()==3 && soloSlots->At(0)->BoolPath("bound",false) &&
+            !soloSlots->At(1)->BoolPath("hasTrack",true) && soloSlots->At(1)->StringPath("sourceMode","")=="unbound",
+            "unassigned actors never report a fallback track");
+        Check(core.BindPanelTrack(core.formation.slots[1].actorToken,{}) &&
+		      core.BindPanelTrack(core.formation.slots[2].actorToken,{}) && core.formationTracks.size()==3,
+		      "explicit assignment enables remaining diagnostic tracks");
 
 		// 4. motion.formation status / select_slot / swap_slots
 		const auto fmStatus = reg.CallWithSizeRetry("motion.formation");
@@ -949,6 +957,13 @@ static void TestAutoToolsAdapter()
 		      fmSlots->At(1)->StringPath("character", "") == "ttmr" &&
 		      fmSlots->At(1)->StringPath("sourceMode", "") == "slot_2",
 		      "motion.formation slots report character, sourceMode, and built");
+		const auto savedState = core.player.state;
+		core.player.state = PlaybackState::Stopped;
+		const auto stoppedStatus = reg.CallWithSizeRetry("motion.formation");
+		const auto* cached = stoppedStatus.Find("slots");
+		Check(cached && cached->Size()==3 && cached->At(1)->BoolPath("hasTrack",false) &&
+			!cached->At(1)->BoolPath("bound",true), "cached secondary is not performing after unload");
+		core.player.state = savedState;
 
 		const auto selSlot = reg.Call("motion.formation", R"({"action":"select_slot","slot_index":1})");
 		Check(selSlot.BoolPath("ok", false) && selSlot.IntPath("selectedSlotIndex", -1) == 1,

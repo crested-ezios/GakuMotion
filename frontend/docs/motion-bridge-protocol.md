@@ -40,7 +40,7 @@ web-panel 服务（`gakumotion.web-panel/v1`，`src/web/GkBridgeTypes.hpp` / `sr
 {
   "protocol": 1,
   "sessionId": 1,
-  "pluginVersion": "0.2.0-beta.1",
+  "pluginVersion": "0.3.0-beta.2",
   "supportedMethods": ["bridge.hello", "bridge.ping", "motion.hello", "state.get", "player.play", "..."],
   "supportedEvents": ["player.stateChanged", "library.changed", "..."]
 }
@@ -320,7 +320,7 @@ result（完整形状见 protocol.ts `MotionStateSnapshot`）：
   三态映射：新增 facial 自动=不传 morphVmd 也不 disableMorph；（不导入）=disableMorph；
   编辑（留空/清除）=disableMorph，[保持当前已导入轨道]=两者都不传。audio 同理用 clearAudio；
   camera 编辑清除=clearCamera。timing 每槽 `{ speed>=0, offsetSeconds }`（秒，正数后移）。
-- `library.rebakeAll` 由设置页提示不可逆并确认后启动。暂停或播放返回 `protected`，已有曲库任务返回 `busy`。使用新版导入器逐曲迁移身体动作，沿用可读取的项目内 VMD 源文件，无需旧指纹。每首多人曲的全部站位一起发布。进度与结束汇总复用 `import.progress`，`stage` 为 `REBAKE`，`rebakeRunId` 标记本批次。终态可返回 `rebakeFailedTracks` 曲名数组，`rebakeFailedTracksTruncated` 表示其余条目可查导入日志。批次不发送 `importedKey`。
+- `library.rebakeAll` 保留为兼容接口。设置页仅在有批次记录时显示进度或结果，不提供批量启动按钮。暂停或播放返回 `protected`，已有曲库任务返回 `busy`。使用新版导入器逐曲迁移身体动作，沿用可读取的项目内 VMD 源文件，无需旧指纹。每首多人曲的全部站位一起发布。进度与结束汇总复用 `import.progress`，`stage` 为 `REBAKE`，`rebakeRunId` 标记本批次。终态可返回 `rebakeFailedTracks` 曲名数组，`rebakeFailedTracksTruncated` 表示其余条目可查导入日志。批次不发送 `importedKey`。
 - `library.startEdit`：revision 不匹配→`stale_revision`；key 不存在→`invalid_params`。
 - 播放中编辑保护（`fix-issue-5`，已合入 `9051ce8`）：编辑已加载且 `Playing`/`Paused` 的曲目时 native 在 `library.import` 阶段即返回 `protected` 错误（`"当前曲目正在播放，无法替换其资源文件。请停止播放后重试。你的修改尚未丢失。"`）；前端弹窗保留用户输入并提供 **“停止并保存”**（先调用 `player.stop`，停止确认后自动重新提交），同时对导入失败自动切换至错误展示，防止进度模态卡死。
 - `import.progress` 事件与 `state.get.importProgress` 形状：
@@ -357,6 +357,7 @@ result（完整形状见 protocol.ts `MotionStateSnapshot`）：
 |---|---|---|
 | `screenshot.capabilities` | `{}` | `{ available, runtimeReady, cameraAvailable, windowWidth, windowHeight, notice }` |
 | `screenshot.capture` | `{}` | `{ dataUri, width, height }` |
+| `capture.session` | `{ op, whole?, fps?, size?, format?, encoder?, audio?, audioCodec?, audioKbps? }` | `{ available, busy, owned, whole, phase, message, path, photoPath, elapsed, duration, canPlay, encoded, repeats }` |
 | `clock.setRunMode` | `{ runMode }` | `ClockState`（`'auto' | 'realtime' | 'recording'` 或 `0 | 1`） |
 | `clock.configure` | `{ auto?, source?, fpsNumerator?, fpsDenominator? }` | `ClockState`（`source`: `'audio' | 'engine_delta' | 'fixed_step' | 'external'`） |
 | `audioEffect.set` | `{ presetId }` | `AudioEffectState` |
@@ -446,6 +447,16 @@ result（完整形状见 protocol.ts `MotionStateSnapshot`）：
 
 **新增事件**：`library.coverReady`、`formation.changed`、`bone.changed`、`gaze.changed`、`stage.nodesChanged`、
 `experiments.changed`、`sole.changed`、`solePitch.changed`、`studio.changed`、`clock.changed`、`audioEffect.changed`。
+
+### 拍摄会话
+
+`capture.session` 的 `op` 可选 `status`、`start`、`stop`、`photo`、`openMovie`、`openPhoto`。整曲使用 `start` 和 `whole: true`，手动使用 `whole: false`。照片直接写入 PNG。仅原生端持有票据，界面轮询只读状态，不负责心跳和停止计时。服务缺失时 `available=false`，其他任务占用时 `busy=true` 且 `owned=false`。时间单位为秒。
+
+原生接口见 `include/GakuStageCapture.h`。游戏窗口仍走 `gakustage.capture/v1`。净画面录像和照片用 `clean: true`，要求 `gakustage.capture/v2`。离线录像用 `offline: true`，强制整曲和净画面，帧率为 60 或 120。此时 `audio: true` 使用已导入的音轨，音频路径和时长由原生端从曲目读取。实时录像的同一选项使用游戏进程混音。
+
+状态中的 `canClean` 和 `canOffline` 表示服务能力，实际能否读到纹理由游戏线程检查。`hasAudio` 表示已找到导入音轨。`offline` 和 `clean` 表示当前任务类型。离线进度用已提交帧数除以输出帧率。准备音轨、采集、封装期间保持忙碌。
+
+Motion 逐次查询服务，用 `command` 预约。游戏线程通过 `update` 确认起播。离线时从第 0 帧开始，每次只在 Stage 接受当前画面后推进一次。FrameIndex 与 Unity 帧必须连续。只有当前任务的票据能够停止录制，写入完成后才允许重新预约。
 
 以上方法与事件已在 `src/web/GkBridgeTypes.hpp` 与 `src/web/GkBridgeDispatch.inl` 实现并纳入 `motion.hello.supportedMethods` / `supportedEvents`，前端据此自动启用对应控件。
 

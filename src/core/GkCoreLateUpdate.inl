@@ -31,6 +31,35 @@ namespace GakuMotion
 			config.ClearCommands();
 			return;
 		}
+		if (!AcquirePerformance()) return;
+
+		if (captureRun_.offlineClock && advanceClock)
+		{
+			// More Unity frames than accepted samples would integrate native
+			// springs twice for a single pose. Do not silently encode that run.
+			if (captureRun_.actorFrameSeen && (!physicalFrame || physicalFrame != captureRun_.physicalFrame))
+			{
+				captureRun_.discontinuity = true;
+				player.lastStepDeltaSeconds = 0;
+				return;
+			}
+			captureRun_.actorFrameSeen = true;
+			captureRun_.physicalFrame = physicalFrame;
+		}
+
+		// A multi-actor scene can still use the single-player path until secondary tracks load.
+		const auto resolveCameraAnchor = [&](CameraStageAnchor& anchor, float& yaw, bool primaryAvailable) {
+			if (!formation.active || !ResolveEffectiveStageAnchor(anchor.origin, anchor.rotation)) return false;
+			anchor.valid = true;
+			yaw = 0.f;
+			if (camera.settings.followPlacementYaw && primaryAvailable)
+			{
+				const auto& primary = formation.slots.front();
+				anchor.origin = anchor.origin + anchor.rotation.Rotate(primary.offset);
+				yaw = primary.yawDegrees;
+			}
+			return true;
+		};
 		if (player.state != PlaybackState::Stopped && !PrepareInjection())
 		{
 			if (experimentalSoleIk.enabled) ClearSoleIk();
@@ -56,6 +85,22 @@ namespace GakuMotion
 		actorController.eyePoseWriteStamp.mask = 0;
 		actorController.eyePoseWriteStamp.transforms = {};
 
+		// A finished track without a successor still needs this frame's pose
+		// and camera writes. Only an explicit Stop releases the performance.
+		const auto advancePlaylist = [&]() {
+			if (!player.finished) return false;
+			player.finished = false;
+			const int next = playlist.Next(motions, currentMotionIndex);
+			if (next >= 0)
+			{
+				SelectMotionByIndex(next, true, false, /*keepAutoHide=*/true);
+				return true;
+			}
+			SyncFormationTracksToPlayer();
+			NotifyMotionPlaying(false);
+			return false;
+		};
+
 		if (formation.active && !formationTracks.empty())
 		{
 			const bool isNewFrame = advanceClock && (!physicalFrame || formationLastFrame != physicalFrame);
@@ -66,14 +111,7 @@ namespace GakuMotion
 				formationFrameWrittenActors.clear();
 				formationCameraTicked = false;
 				player.AdvancePerformance(deltaTime);
-				if (player.finished)
-				{
-					player.finished = false;
-					const int next = playlist.Next(motions, currentMotionIndex);
-					if (next >= 0) SelectMotionByIndex(next, true);
-					else StopPerformance();
-					return;
-				}
+				if (advancePlaylist()) return;
 			}
 
 			const int slotIdx = SlotIndexForActor(actor);
@@ -99,6 +137,7 @@ namespace GakuMotion
 					actorController.facialWeights = custIt->second.facialWeights;
 					actorController.SetBoneOverrides(&custIt->second.effectiveOverrides);
 				}
+				SelectHandoffOrigin(actorController, actor);
 				actorPlayer->SampleAtPerformanceTime(player.currentTime, player.state, player.scrubbing,
 				                                     actor, animator, playableDirector);
 				CaptureActorRestBaseline(slot.actorToken, slot.actorInstanceId, actorController, actor);
@@ -138,7 +177,8 @@ namespace GakuMotion
 				allActiveActors.reserve(formation.slots.size());
 				for (const auto& s : formation.slots)
 				{
-					if (!s.occupied || s.actorToken == 0) continue;
+					// Only loaded tracks can contribute a pose to this frame.
+                    if (!s.occupied || !HasMotionBinding(s.actorToken)) continue;
 					void* resolved = sceneActorRegistry.Resolve(s.actorToken, formation.actorEpoch);
 					if (resolved &&
 						(!player.controller.fnCanDriveActor || player.controller.fnCanDriveActor(resolved)) &&
@@ -148,7 +188,8 @@ namespace GakuMotion
 					}
 				}
 				if (!formationCameraTicked && !allActiveActors.empty() &&
-					formationFrameWrittenActors.size() >= allActiveActors.size())
+					std::all_of(allActiveActors.begin(), allActiveActors.end(),
+                        [&](void* target) { return formationFrameWrittenActors.contains(target); }))
 				{
 					formationCameraTicked = true;
 					std::vector<void*> camTargets;
@@ -167,7 +208,8 @@ namespace GakuMotion
 								specific = sceneActorRegistry.Resolve(targetSlot.actorToken, formation.actorEpoch);
 							}
 						}
-						if (specific && (!camera.fnAlive || camera.fnAlive(specific)))
+						if (specific && std::find(allActiveActors.begin(), allActiveActors.end(), specific) != allActiveActors.end() &&
+                            (!camera.fnAlive || camera.fnAlive(specific)))
 						{
 							camTargets.push_back(specific);
 						}
@@ -195,28 +237,18 @@ namespace GakuMotion
 						                        : (!allActiveActors.empty() ? allActiveActors.front() : actor));
 					CameraStageAnchor stageAnchor{};
 					float placementYawDegrees = player.controller.placementYawDegrees;
-					Vector3 effCamAnchorPos{};
-					Quaternion effCamAnchorRot = Quaternion::Identity();
-					if (ResolveEffectiveStageAnchor(effCamAnchorPos, effCamAnchorRot))
-					{
-						// Keep VMD camera rigidly bound to the formation stage origin,
-						// independent of individual slot offsets or placement yaw.
-						stageAnchor.valid = true;
-						stageAnchor.origin = effCamAnchorPos;
-						stageAnchor.rotation = effCamAnchorRot;
-						placementYawDegrees = 0.0f;
-					}
-					else if (const auto* anchorPlayer = PlayerForActor(anchorPtr))
-					{
-						placementYawDegrees = anchorPlayer->controller.placementYawDegrees;
-					}
+					const auto* cameraPlayer = PlayerForActor(anchorPtr);
+					if (!resolveCameraAnchor(stageAnchor, placementYawDegrees, anchorPtr && anchorPtr == slot0Actor) && cameraPlayer)
+						placementYawDegrees = cameraPlayer->controller.placementYawDegrees;
 					camera.TickMulti(
 						player.state == PlaybackState::Playing || player.state == PlaybackState::Paused ||
 						player.state == PlaybackState::Preview,
 						player.CameraSourceTime(),
 						cameraDeltaTime >= 0.0f ? cameraDeltaTime : deltaTime,
 						camTargets, anchorPtr, physicalFrame, placementYawDegrees,
-						stageAnchor.valid ? &stageAnchor : nullptr);
+						stageAnchor.valid ? &stageAnchor : nullptr,
+						cameraPlayer && cameraPlayer->controller.handoffOrigin.actor == anchorPtr
+							? cameraPlayer->controller.handoffOrigin.cameraTranslation : Vector3{});
 				}
 			}
 			return;
@@ -239,6 +271,7 @@ namespace GakuMotion
 			player.controller.restBaseline.reset();
 		}
 		const auto priorFootPoseSerial = player.controller.footPoseWriteStamp.serial;
+		SelectHandoffOrigin(player.controller, actor);
 		player.Tick(deltaTime, actor, animator, playableDirector, advanceClock);
 		if (const auto* entry = sceneActorRegistry.Find(actor))
 		{
@@ -248,13 +281,7 @@ namespace GakuMotion
 		if (experimentalSoleIk.enabled) ApplyExperimentalSoleIk(actor, priorFootPoseSerial);
 		else ApplyExperimentalSolePitch(actor); // Opt-in demo, separate from #078 evidence.
 		WriteRequestedSolePitchSnapshot(actor);
-		if (advanceClock && player.finished)
-		{
-			player.finished = false;
-			const int next = playlist.Next(motions, currentMotionIndex);
-			if (next >= 0) SelectMotionByIndex(next, true);
-			else NotifyMotionPlaying(false);
-		}
+		if (advanceClock && advancePlaylist()) return;
 
 		// A stable target prevents multiple actors from fighting over one camera.
 		void* cameraActor = player.controller.targetActor;
@@ -279,7 +306,9 @@ namespace GakuMotion
 			player.cameraSourceDuration = camera.track.frames.empty() ? 0.0f :
 				static_cast<float>(camera.track.frames.size()) / camera.track.fps;
 			CameraStageAnchor soloStageAnchor{};
-			if (stagePlacementAnchorActive)
+			float cameraYaw = player.controller.placementYawDegrees;
+			const bool hasPrimary = !formation.slots.empty() && formation.slots.front().occupied;
+			if (!resolveCameraAnchor(soloStageAnchor, cameraYaw, hasPrimary) && stagePlacementAnchorActive)
 			{
 				soloStageAnchor.valid = true;
 				soloStageAnchor.origin = stagePlacementAnchorPos +
@@ -288,8 +317,8 @@ namespace GakuMotion
 			}
 			camera.Tick(player.state == PlaybackState::Playing || player.state == PlaybackState::Paused || player.state == PlaybackState::Preview,
 			            player.CameraSourceTime(), cameraDeltaTime >= 0.0f ? cameraDeltaTime : deltaTime,
-			            actor, physicalFrame, player.controller.placementYawDegrees,
-			            soloStageAnchor.valid ? &soloStageAnchor : nullptr);
+			            actor, physicalFrame, cameraYaw,
+			            soloStageAnchor.valid ? &soloStageAnchor : nullptr, player.controller.handoffOrigin.cameraTranslation);
 		}
 
 		// 4. 角色状态快照（供面板/日志）
@@ -299,7 +328,7 @@ namespace GakuMotion
 
 	inline void Core::OnLookAtUpdate(void* lookAtController, void* cameraTransform)
 	{
-		if (!InjectionAllowed() || player.state == PlaybackState::Stopped || !PrepareInjection()) return;
+		if (!InjectionAllowed() || player.state == PlaybackState::Stopped || !AcquirePerformance() || !PrepareInjection()) return;
 		lookAt.Update(lookAtController, cameraTransform);
 	}
 } // namespace GakuMotion

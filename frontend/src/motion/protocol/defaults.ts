@@ -87,6 +87,7 @@ export const DEFAULT_STAGE_FORMATION: StageFormation = {
   verified: false,
   isGroupSong: false,
   trackPositionCount: 1,
+  hideUnboundPhotographyActors: true,
   slotCount: 1,
   selectedSlotIndex: 0,
   revision: 1,
@@ -154,6 +155,7 @@ export const DIALOG_KIND = { all: 0, motion: 1, facial: 2, camera: 3, audio: 4, 
 export const IMPORT_SLOT = {
   empty: '（留空）',
   clear: '（留空 / 清除）',
+  keepEmpty: '[保持原样（无轨道）]',
   keepTrack: '[保持当前已导入轨道]',
   keepMotion: '[保持当前动作]',
   autoFacial: '（自动：沿用动作 VMD 内表情）',
@@ -166,6 +168,7 @@ export function isSlotPlaceholder(path: string): boolean {
     path === '' ||
     path === IMPORT_SLOT.empty ||
     path === IMPORT_SLOT.clear ||
+    path === IMPORT_SLOT.keepEmpty ||
     path === IMPORT_SLOT.keepTrack ||
     path === IMPORT_SLOT.keepMotion ||
     path === IMPORT_SLOT.autoFacial ||

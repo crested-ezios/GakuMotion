@@ -290,6 +290,7 @@ function SoleTab() {
           min={-1}
           max={1}
           step={0.01}
+          onChange={(next) => motionStore.patchSoleDraft({ planeNormal: next })}
           onCommit={(next) => motionStore.patchSoleDraft({ planeNormal: next })}
         />
         <div className="grid gap-2 sm:grid-cols-2">
@@ -345,6 +346,7 @@ function SoleTab() {
                 min={-10}
                 max={10}
                 step={0.001}
+                onChange={(next) => motionStore.patchSoleDraftPoint(side, index, next)}
                 onCommit={(next) => motionStore.patchSoleDraftPoint(side, index, next)}
               />
             ))}

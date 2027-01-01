@@ -57,7 +57,8 @@ internal static class Fixtures
     }
 
     /// <summary>Writes a 121-tick (or N-tick) VMD with body, head and left-eye tracks.</summary>
-    public static string WriteSyntheticVmd(string root, int frames)
+    public static string WriteSyntheticVmd(string root, int frames,
+        params (string Name, Func<int, Quaternion> Rotation, Func<int, Vector3> Position)[] extra)
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         Encoding shiftJis = Encoding.GetEncoding(932);
@@ -72,6 +73,7 @@ internal static class Fixtures
             ("左目", f => Quaternion.CreateFromAxisAngle(Vector3.UnitZ, Radians(2.0f * f)), _ => Vector3.Zero)
         };
 
+        if (extra.Length != 0) tracks = [..tracks, ..extra];
         using var ms = new MemoryStream();
         using (var writer = new BinaryWriter(ms, Encoding.ASCII, leaveOpen: true))
         {

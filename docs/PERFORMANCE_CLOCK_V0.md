@@ -45,7 +45,7 @@ Clock 故意没有共同的 Tick：Manual 的 elapsed、FixedStep 的帧数和 A
 
 Manual/FixedStep 调用方可显式调用 `RestartLoop(clock, duration)`：到尾直接 Seek(0)，丢弃超出余量，保留暂停、速率和输出帧计数。FixedStep 在零点重设 anchor，下一帧继续推进；禁用循环时不调用此工具。非正/非有限 duration 被拒绝。
 
-AudioDriven 返回 `HostOwned`，不会执行 Seek。现有 MotionPlayer::Tick 继续在尾部停止并重新打开音频；非循环继续 Stop 并设置 finished。这样不会用普通 Seek 偷换原来的循环音频生命周期。
+AudioDriven 返回 `HostOwned`，不会执行 Seek。单曲循环在曲尾关闭并重新打开音频。非循环播放到达时间轴末端时，MotionPlayer 暂停时钟并保留角色和镜头，Core 消费一次 `finished` 来判断是否切歌。无后续曲目时保留 `endHeld`，重播从零开始，手动定位会清除此标记。整曲录制和外部录制租约不会触发自动切歌。离线导出停在最后一次确认的采样时刻。
 
 ## Windows 默认实现与接入方案
 

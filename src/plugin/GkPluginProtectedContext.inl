@@ -1,15 +1,40 @@
 
+#if (__has_include("GkLiveTakeover.inl") && __has_include("../GkModelRendererMask.hpp"))
+#include "../GkLiveTimelineProps.hpp"
+#else
+namespace LiveTimelineProps
+{
+    inline void Tick(GakuMotion::Core&) {}
+    inline void Abandon() {}
+    inline bool HasSaved() { return false; }
+    inline bool RestoreAll() { return true; }
+}
+#endif
+	// Release every writer even when one needs another Unity frame.
+	bool RestoreVisualWriters()
+	{
+		const bool photo = PhotographyMask::RestoreAll();
+		const bool roster = RosterVisibility::Restore();
+		const bool props = LiveTimelineProps::RestoreAll();
+		return photo && roster && props;
+	}
+
 	bool RevokeStudio()
 	{
 		auto& core = GakuMotion::Core::Instance();
 		const bool lights = StudioLighting::Revoke(core.studioLightingNotice);
 		const bool video = StudioVideo::Revoke(core.studioVideoNotice);
-		return lights && video;
+		core.fixedActorLighting=false;
+		const bool effectsClean = PerformanceEffects::Release();
+		return FixedActorLighting::Release() && lights && video && effectsClean;
 	}
 
 	void TickStudio(GakuMotion::Core& core)
 	{
+		FixedActorLighting::Tick(core);
+		if (FixedActorLighting::volumeObject.handle) core.customWasActivated = true;
 		const bool hadObjects = StudioLighting::HasObjects() || StudioVideo::HasObjects();
+		if (!GakuMotion::VisualHandoff::Requested()) LiveTimelineProps::Tick(core);
 		const auto context = StudioRuntime::Current();
 		StudioLighting::Tick(core.studioSettings.lighting, context, core.studioLightingNotice);
 		StudioVideo::Tick(core.studioSettings.video, context, core.studioVideoNotice);
@@ -98,11 +123,13 @@
 
 	bool CustomCaptureActive()
 	{
+		if (LiveTimelineProps::HasSaved() || PerformanceEffects::Modified()) return true;
 		auto& core = GakuMotion::Core::Instance();
 		std::lock_guard<std::recursive_mutex> lock(core.stateMutex);
-		return core.player.state != GakuMotion::PlaybackState::Stopped ||
+		return !PhotographyMask::masks.empty() || !RosterVisibility::masks.empty() ||
+			core.player.state != GakuMotion::PlaybackState::Stopped ||
 			core.camera.owned || core.stageManager.injectionEnabled ||
-			StudioLighting::HasObjects() || StudioVideo::HasObjects() || StageInterop::OwnsPhotographyBackground();
+			StudioLighting::HasObjects() || FixedActorLighting::volumeObject.handle || StudioVideo::HasObjects() || StageInterop::OwnsPhotographyBackground();
 	}
 
 	void ManualCaptureFault(const char* reason)
@@ -125,7 +152,10 @@
 		const bool physicsClean = RestoreSecondaryPhysics();
 		g_capturePhysicsUnconfirmed |= !physicsClean;
 		ClearSecondaryPhysics();
-		RevokeStudio();
+		PhotographyMask::RestoreAll();
+		RosterVisibility::Restore();
+		if (!RevokeStudio()) g_capturePhysicsUnconfirmed=true;
+		LiveTimelineProps::Abandon();
 		core.RevokeInjection();
 		NativeAudio::Release(GakuMotion::bgm::ReleaseReason::PolicyInactive);
 		g_restoringNative = false;
@@ -164,12 +194,14 @@
 			g_voiceLease.GetSnapshot().ownsMutation || g_voiceLease.GetSnapshot().recoveryPending ||
 			g_seLease.GetSnapshot().ownsMutation || g_seLease.GetSnapshot().recoveryPending;
 		const bool studioModified = StudioLighting::HasObjects() || StudioVideo::HasObjects();
-		const bool studioClean = RevokeStudio();
+		const bool masksClean = PhotographyMask::RestoreAll();
+		const bool studioClean = RevokeStudio() && masksClean;
 		core.SuspendForCapture();
 		auto& report = core.captureRestoreReport;
 		using GakuMotion::capture::RestoreState;
 		report.physics = g_capturePhysicsUnconfirmed ? RestoreState::Unconfirmed :
 			physicsModified ? RestoreState::Confirmed : RestoreState::NotModified;
+		if (!RosterVisibility::Restore()) report.body = RestoreState::Unconfirmed;
 		if (!orphansClean) report.stage = RestoreState::Unconfirmed;
 		if (!studioClean) report.stage = RestoreState::Unconfirmed;
 		else if (studioModified && report.stage == RestoreState::NotModified) report.stage = RestoreState::Confirmed;
@@ -203,6 +235,7 @@
 			}
 		}
 		g_restoringNative = false;
+		if (!LiveTimelineProps::RestoreAll()) report.stage = RestoreState::Unconfirmed;
 		ApplyCaptureFailureInjection(report);
 		LogCaptureRestore("restore", report.FailureReason(), report.AllConfirmed());
 		return report.AllConfirmed();
@@ -221,9 +254,10 @@
 			return false;
 		}
 		const bool stageDisabled = core.stageManager.SetInjectionEnabled(false);
+		const bool writersClean = RestoreVisualWriters();
 		const bool orphanStagesClean = StageLoader::EnsureNoOrphanedStages();
 		const bool studioClean = RevokeStudio();
-		if (!stageDisabled || !orphanStagesClean || !studioClean)
+		if (!writersClean || !stageDisabled || !orphanStagesClean || !studioClean)
 			core.captureRestoreReport.stage = GakuMotion::capture::RestoreState::Unconfirmed;
 		ApplyCaptureFailureInjection(core.captureRestoreReport);
 		const bool clean = core.captureRestoreReport.AllConfirmed();
@@ -307,6 +341,7 @@
 		}
 	}
 
+#include "GkLiveTakeover.inl"
 	void RefreshProtectedContext(bool forceOwnerRead)
 	{
 		if (!ProtectionOnUnityThread()) return;
@@ -356,14 +391,22 @@
 			s_lastSceneName.clear();
 		}
 		g_verifiedActiveSceneHandle = g_activeSceneVerified ? activeHandle : 0;
-		if (GakuMotion::stage_load::receipt.owner.Valid() &&
-			SceneOwnerRuntime::ConfirmedUnloaded(GakuMotion::stage_load::receipt.owner.sceneHandle))
+		const auto& rooms = GakuMotion::stage_load::receipt;
+		if ((rooms.owner.Valid() && SceneOwnerRuntime::ConfirmedUnloaded(rooms.owner.sceneHandle)) ||
+			(rooms.nativeOwner.Valid() && SceneOwnerRuntime::ConfirmedUnloaded(rooms.nativeOwner.sceneHandle)))
 			GakuMotion::stage_load::receipt.Clear();
-		const auto ownerObservation = SceneOwnerRuntime::Read(name, forceOwnerRead || g_pendingProtectionFault.load(std::memory_order_acquire));
+		// Preserve the full owner search for takeover, its release, UI commands and
+		// Live shortcuts. Only an idle viewer may use the read-only ID lookup.
+		const bool passiveLive = SceneOwnerRuntime::IsLiveScene(name) && !LiveRuntime::token &&
+			!core.performancePanel.dispatch && !core.effects.clockTrial &&
+			!((GetAsyncKeyState(VK_CONTROL) & 0x8000) && (GetAsyncKeyState(VK_MENU) & 0x8000));
+		const auto ownerObservation = SceneOwnerRuntime::Read(name,
+			forceOwnerRead || g_pendingProtectionFault.load(std::memory_order_acquire), passiveLive);
 		g_sceneOwner = ownerObservation.owner;
 		g_verifiedOwnerSceneName = ownerObservation.sceneName;
 		StageLoadOverride::ObserveActiveScene(g_verifiedActiveSceneHandle, name);
-		core.injectionPolicy.SetContext(g_activeSceneVerified ? ownerObservation.context :
+		const auto context = LiveRuntime::Tick(ownerObservation, name);
+		core.injectionPolicy.SetContext(g_activeSceneVerified ? context :
 			GakuMotion::injection::Context::Unknown);
 		g_motionSceneAllowed = core.InjectionAllowed();
 		const bool oldSceneLost = g_currentSceneHandle != INT_MIN &&
@@ -371,9 +414,14 @@
 				(!g_sceneOwner.Valid() && SceneOwnerRuntime::ConfirmedUnloaded(g_boundSceneOwner.sceneHandle)));
 		if (oldSceneLost)
 		{
+			core.fixedActorLighting=false;
+			FixedActorLighting::Release();
 			// The old Scene may already have destroyed its actors. Never Rebind or
 			// restore cached Unity instances here; orphan stages have a fresh scan.
+			LiveTimelineProps::Abandon();
 			ClearSecondaryPhysics(true);
+			PhotographyMask::Abandon();
+			RosterVisibility::Abandon();
 			core.AbandonScene();
 			HelperClearActorAnimatorCache();
 			NativeAudio::Release(GakuMotion::bgm::ReleaseReason::SceneLost);

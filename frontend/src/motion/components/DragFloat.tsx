@@ -74,6 +74,7 @@ export function DragFloat({
   const throttleTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
   const pendingLiveRef = React.useRef<number | null>(null)
   const lastDispatchedLiveRef = React.useRef<number | null>(null)
+  const cancelDragRef = React.useRef<(() => void) | null>(null)
 
   const clearThrottle = React.useCallback(() => {
     if (throttleTimerRef.current !== null) {
@@ -83,9 +84,14 @@ export function DragFloat({
     pendingLiveRef.current = null
   }, [])
 
-  React.useEffect(() => {
-    return () => clearThrottle()
-  }, [clearThrottle])
+  React.useLayoutEffect(() => {
+    if (disabled) {
+      cancelDragRef.current?.()
+      setDragging(false)
+      setPreviewValue(null)
+    }
+    return () => cancelDragRef.current?.()
+  }, [disabled])
 
   React.useEffect(() => {
     if (!editing && !dragging) {
@@ -97,9 +103,11 @@ export function DragFloat({
   const emitThrottledLive = React.useCallback(
     (next: number) => {
       if (!onChangeRef.current) return
-      if (lastDispatchedLiveRef.current === next) return
+      // A quick reversal must replace the queued value, even when it returns
+      // to the last value the bridge already received.
       pendingLiveRef.current = next
       if (throttleTimerRef.current !== null) return
+      if (lastDispatchedLiveRef.current === next) return
       lastDispatchedLiveRef.current = next
       onChangeRef.current(next)
       throttleTimerRef.current = setTimeout(() => {
@@ -129,7 +137,7 @@ export function DragFloat({
   }
 
   const handlePointerDown = (event: React.PointerEvent<HTMLInputElement>) => {
-    if (disabled || editing || event.button !== 0) return
+    if (disabled || editing || event.button !== 0 || cancelDragRef.current) return
     event.preventDefault()
 
     const startX = event.clientX
@@ -148,6 +156,7 @@ export function DragFloat({
     }
 
     const onPointerMove = (moveEvent: PointerEvent) => {
+      if (moveEvent.pointerId !== event.pointerId) return
       const dx = moveEvent.clientX - startX
       if (!moved && Math.abs(dx) < 3) return
       if (!moved) {
@@ -166,6 +175,7 @@ export function DragFloat({
     }
 
     const cleanup = () => {
+      cancelDragRef.current = null
       window.removeEventListener('pointermove', onPointerMove)
       window.removeEventListener('pointerup', onPointerUp)
       window.removeEventListener('pointercancel', onPointerUp)
@@ -173,13 +183,14 @@ export function DragFloat({
       clearThrottle()
     }
 
-    const onPointerUp = () => {
+    const onPointerUp = (upEvent: PointerEvent) => {
+      if (upEvent.pointerId !== event.pointerId) return
       cleanup()
       setDragging(false)
       setPreviewValue(null)
       if (moved) {
         setDraftText(latestValue.toFixed(decimals))
-        if (latestValue !== startValue) {
+        if (latestValue !== startValue || lastDispatchedLiveRef.current !== startValue) {
           onCommitRef.current(latestValue)
         }
       } else {
@@ -193,6 +204,7 @@ export function DragFloat({
       }
     }
 
+    cancelDragRef.current = cleanup
     window.addEventListener('pointermove', onPointerMove)
     window.addEventListener('pointerup', onPointerUp)
     window.addEventListener('pointercancel', onPointerUp)

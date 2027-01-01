@@ -119,6 +119,7 @@ export interface LoadedState {
 }
 
 export interface PermissionState {
+  liveTakeover?: boolean
   injectionAllowed: boolean
   notice: string
 }
@@ -163,6 +164,7 @@ export interface StageSlotState {
   displayName: string
   isOverflow: boolean
   hasTrackMotion: boolean
+  boundMotionFile?: string
   sourceSlotIndex: number
   placementDirty: boolean
   hasActorBoneOverrides: boolean
@@ -177,6 +179,8 @@ export interface StageFormation {
   verified: boolean
   isGroupSong: boolean
   trackPositionCount: number
+  visualHandoff?: 0 | 1 | 2
+  hideUnboundPhotographyActors?: boolean
   slotCount: number
   selectedSlotIndex: number
   revision: number

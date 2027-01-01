@@ -1,5 +1,18 @@
 namespace GakuMotion
 {
+	inline bool Core::StepFrame(int delta)
+	{
+		std::lock_guard lock(stateMutex);
+		if ((delta != -1 && delta != 1) || captureReserved || player.recordingLeaseId ||
+			captureSuspended || player.scrubbing || !InjectionAllowed() || ensembleRestoreUnconfirmed ||
+			!ValidTransportTimeline(player.clip.total_frames, player.clip.fps) ||
+			!(player.timing.motion.speed > 0.f)) return false;
+		// Use the loaded clip's source grid, including its offset and speed.
+		player.StepFrame(delta);
+		SyncFormationTracksToPlayer();
+		return true;
+	}
+
 	inline void Core::ProcessPendingGuiCommands()
 	{
 		std::deque<GuiCommand> commands;
@@ -21,6 +34,11 @@ namespace GakuMotion
 			}
 			// This command stores a future Photography-load preference only.
 			// It never touches Unity, playback or the current background.
+			if (VisualHandoff::Requested() &&
+				(cmd.action == GuiAction::StageLoadReplacement || cmd.action == GuiAction::StageSettings ||
+				 cmd.action == GuiAction::StagePreset || cmd.action == GuiAction::ToggleStageCandidate ||
+				 cmd.action == GuiAction::MountCustomStage || cmd.action == GuiAction::RestoreCameraSkybox))
+				continue;
 			if (cmd.action == GuiAction::StageLoadReplacement)
 			{
 				SetStageLoadReplacement(cmd.key);
@@ -53,6 +71,7 @@ namespace GakuMotion
 			if (positionCommand && (cmd.key != player.loadedMotionFile ||
 				cmd.loadedGeneration != loadedMotionGeneration || cmd.sceneSession != injectionSession))
 				continue;
+			if (cmd.action == GuiAction::StepFrame && (captureReserved || player.recordingLeaseId || player.scrubbing)) continue;
 			if (canStartInjection && !PrepareInjection()) continue;
 			if (canStartInjection) stageStoppedByTransport = false;
 #ifdef GKMOTION_SCRUB_TRACE
@@ -89,8 +108,7 @@ namespace GakuMotion
 				SyncFormationTracksToPlayer();
 				break;
 			case GuiAction::StepFrame:
-				player.StepFrame(static_cast<int>(cmd.value));
-				SyncFormationTracksToPlayer();
+				StepFrame(static_cast<int>(cmd.value));
 				break;
 			case GuiAction::ReloadMotion: ReloadCurrentMotion();
 				break;
@@ -249,6 +267,16 @@ namespace GakuMotion
 				break;
 			case GuiAction::RestoreCameraSkybox:
 				stageManager.ForceRestoreCameraClear(nullptr);
+				break;
+			case GuiAction::FormationApplyTrack:
+				if (cmd.loadedGeneration != loadedMotionGeneration || cmd.sceneSession != injectionSession ||
+					cmd.actorEpoch != formation.actorEpoch || !performancePanel.writable ||
+					captureSuspended || injectionPolicy.Read().captureDepth || VisualHandoff::Requested() ||
+					!HasSlot(cmd.candidateIndex) || formation.slots[cmd.candidateIndex].actorToken != cmd.actorToken)
+					break;
+				if (cmd.flag) SelectSlot(cmd.candidateIndex);
+				if (!ApplySecondaryTrack(cmd.candidateIndex, cmd.key, cmd.alignOnly, !cmd.flag && !cmd.alignOnly))
+					performancePanel.notice = "未能分配动作或对齐站位，请检查分轨和当前角色";
 				break;
 			case GuiAction::FormationSelectSlot:
 				SelectSlot(cmd.candidateIndex);

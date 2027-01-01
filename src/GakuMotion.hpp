@@ -1,4 +1,6 @@
 #pragma once
+#include "PerformanceHandoff.hpp"
+#include "GkVisualHandoff.hpp"
 
 #include "GkMotionData.hpp"
 #include "GkLog.hpp"
@@ -73,6 +75,99 @@ namespace GakuMotion
 
 		MotionPlayer player;
 		StageFormation formation;
+		// stateMutex protects this mailbox. Only the Unity thread touches renderers.
+		struct TrackChoice
+		{
+			std::string motion;
+			float delay{};
+			bool detached{};
+            struct AutoPlacement {
+                uint64_t token{}, epoch{}, generation{}, session{};
+                int slot{};
+                std::chrono::steady_clock::time_point deadline{};
+            } placement{};
+		};
+		std::unordered_map<uint64_t, TrackChoice> trackChoices;
+		uint64_t choiceEpoch{};
+		std::string choiceSong;
+
+		struct PerformanceOptions
+		{
+			bool resetSkin{true}, initialize{}, lockAxis{}, clockTrial{}, wristRequested{};
+            int armSlot{};
+            std::string history, wrist;
+            std::unordered_map<uint64_t,std::chrono::steady_clock::time_point> resetAfter;
+            bool photoDof{false}, liveDof{false}, paraffin{true}, suppressWind{true};
+			bool muteBgm{true}, muteVoice{true}, autoProps{true};
+			bool dofReady{}, paraffinReady{}, windHeld{}, forceSupported{};
+			unsigned graphs{}, faults{}, sources{};
+			uint64_t swing{}, matches{}, failures{};
+			float audioTime{}, audioDuration{};
+			std::string audioStatus, report;
+		} effects;
+		struct PerformancePanel
+		{
+			struct Item { std::string key, label, group; bool hidden, writable; };
+			std::vector<Item> actors, props;
+			uint64_t revision{1}, epoch{}, owner{};
+			int scene{};
+			bool live{}, viewing{}, active{}, paused{}, repeat{}, wide{}, writable{}, enabled{};
+			double time{}, duration{}, lead{1}, value{};
+			std::string pending, key, notice, song, motion;
+			uint64_t formationRevision{};
+			struct OutputMeter {
+				int first{-1}, previous{-1}, frames{-1};
+				double fps{-1};
+				std::chrono::steady_clock::time_point since{};
+				void Sample(int current, std::chrono::steady_clock::time_point now) {
+					if (current < 0) { *this = {}; return; }
+					if (first < 0 || current < first + frames) {
+						first = previous = current;
+						frames = 0;
+						fps = -1;
+						since = now;
+						return;
+					}
+					frames = current - first;
+					const double elapsed = std::chrono::duration<double>(now-since).count();
+					if (elapsed >= 0.5) {
+						fps = (current - previous) / elapsed;
+						previous = current;
+						since = now;
+					}
+				}
+			} output;
+			bool dispatch{}, sessionEnabled{}, snapshotRequested{};
+			std::chrono::steady_clock::time_point nextSample{};
+			bool Is(const char* name) const { return dispatch && pending == name; }
+			std::chrono::steady_clock::time_point poll{}, deadline{};
+			bool Polling() const { return std::chrono::steady_clock::now() < poll; }
+			bool Fresh() const { return std::chrono::steady_clock::now() < deadline; }
+		} performancePanel;
+		bool hideUnboundPhotographyActors = true;
+		bool (*restorePhotographyMasks)() = nullptr;
+
+		bool HasMotionBinding(uint64_t token)
+		{
+			void* actor = sceneActorRegistry.Resolve(token, sceneActorRegistry.Epoch());
+			if (!actor) return false;
+			if (!formation.active || formationTracks.empty())
+				return actor == player.controller.targetActor && player.clip.total_frames;
+			if (formation.actorEpoch != sceneActorRegistry.Epoch()) return false;
+			const auto track = formationTracks.find(token);
+			return track != formationTracks.end() && track->second &&
+				track->second->clip.total_frames &&
+				std::any_of(formation.slots.begin(), formation.slots.end(),
+					[token](const auto& slot) { return slot.occupied && slot.actorToken == token; });
+		}
+
+		bool ShouldMaskPhotographyActors(bool photography)
+		{
+			return photography && hideUnboundPhotographyActors && KnownActorCount() > 1 &&
+				player.state != PlaybackState::Stopped && InjectionAllowed() &&
+				!captureSuspended && !ensembleRestoreUnconfirmed && !VisualHandoff::Requested() &&
+				injectionPolicy.Read().captureDepth == 0;
+		}
 		std::unordered_map<uint64_t, std::unique_ptr<MotionPlayer>> formationTracks;
 		std::unordered_map<uint64_t, ActorCustomization> actorCustomizations;
 		std::unordered_map<uint64_t, std::shared_ptr<const RestPoseBaseline>> actorRestBaselines;
@@ -90,6 +185,64 @@ namespace GakuMotion
 		Vector3 stagePlacementAnchorPos{0.0f, 0.0f, 0.0f};
 		Quaternion stagePlacementAnchorRot{0.0f, 0.0f, 0.0f, 1.0f};
 		uint64_t stagePlacementAnchorRevision{0};
+		PerformanceHandoff::Claim performanceClaim;
+		uint32_t (*fnReleaseStage)(uint32_t){};
+		std::unordered_map<uint64_t, IdolController::HandoffOrigin> handoffOrigins;
+
+		// Stage releases the whole cast in one call and can immediately restore
+		// photography layout. Read all actors first, even on a LookAt-first tick.
+		void CaptureHandoffOrigins()
+		{
+			handoffOrigins.clear();
+			const auto& c = player.controller;
+			if (!c.fnGetWorldPosition || !c.fnGetComponentTransform || !c.fnGetBoneTransform) return;
+			for (const auto& e : sceneActorRegistry.Entries())
+			{
+				if (!e.actor || (c.fnCanDriveActor && !c.fnCanDriveActor(e.actor))) continue;
+				auto* pivot = c.fnGetComponentTransform(e.actor);
+				auto* hips = c.fnGetBoneTransform(e.actor, 0);
+				if (!pivot || !hips || pivot == hips) continue;
+				float p[3]{NAN,NAN,NAN}, h[3]{NAN,NAN,NAN};
+				c.fnGetWorldPosition(pivot, p);
+				c.fnGetWorldPosition(hips, h);
+				// The visible body can move independently of the photography pivot.
+				// Only the pivot gives deck height, including raised stages.
+				const Vector3 standing{h[0], p[1], h[2]};
+				if (!sole::Finite(standing)) continue;
+				handoffOrigins.emplace(e.token, IdolController::HandoffOrigin{e.actor, hips, pivot, standing});
+			}
+		}
+
+		void SelectHandoffOrigin(IdolController& c, void* actor)
+		{
+			c.handoffOrigin = {};
+			if (handoffOrigins.empty()) return;
+			const auto* entry = sceneActorRegistry.Find(actor);
+			if (!entry) return;
+			const auto it = handoffOrigins.find(entry->token);
+			if (it == handoffOrigins.end() || it->second.actor != actor) return;
+			auto& origin = it->second;
+			if (!origin.started)
+			{
+				origin.offsetAtStart = c.initialPositionOffset;
+				origin.started = true;
+				GM_DEBUG("[GakuMotion][PoseHandoff] actor=%d standing=(%.3f,%.3f,%.3f) offset=(%.3f,%.3f,%.3f)",
+					entry->instanceId, origin.standing.x, origin.standing.y, origin.standing.z,
+					origin.offsetAtStart.x, origin.offsetAtStart.y, origin.offsetAtStart.z);
+			}
+			c.handoffOrigin = origin;
+		}
+
+		bool AcquirePerformance() {
+			const auto wanted = player.state == PlaybackState::Stopped ? 0u :
+				PerformanceHandoff::Pose | (camera.settings.enabled ? PerformanceHandoff::Camera : 0u);
+			const bool entering = (wanted & PerformanceHandoff::Pose) && !(performanceClaim.held & PerformanceHandoff::Pose);
+			if (entering && (stageManager.ExternalBackgroundOwned() || (performancePanel.live && performancePanel.active)))
+				CaptureHandoffOrigins();
+			const bool ready = performanceClaim.Acquire(wanted, fnReleaseStage);
+			if (!handoffOrigins.empty() && !(performanceClaim.held & PerformanceHandoff::Pose)) handoffOrigins.clear();
+			return ready;
+		}
 		bool (*fnQueryStagePlacementAnchor)(Vector3& outPos, Quaternion& outRot, uint64_t& outRevision){nullptr};
 
 		void RefreshStagePlacementAnchor() noexcept
@@ -166,6 +319,29 @@ namespace GakuMotion
 		bool customWasActivated{false};
 		bool stageStoppedByTransport{false};
 		std::string injectionStatus;
+		struct ActorLightingStrengths
+		{
+			float key{0.40f}, fill{0.035f}, rim{0.25f};
+			bool operator==(const ActorLightingStrengths&) const = default;
+		};
+		struct ActorLightingAngles { float x, y; };
+		struct ActorLightingStyle {
+			ActorLightingAngles keyAngle{-15.f, 25.f}, rimAngle{35.f, 15.f};
+			Vector3 colors[3]{{1,1,1},{1,1,1},{1,1,1}};
+			float weight{1.f};
+		};
+		ActorLightingStyle actorLightingStyle;
+		uint64_t actorLightingStyleRevision{};
+		ActorLightingStrengths actorLightingStrengths;
+		static constexpr float actorLightingMax = 10.f;
+		uint64_t actorLightingSampleActor{};
+		uintptr_t actorLightingSampleOwner{};
+		bool actorLightingSampled{};
+		bool fixedActorLighting{false};
+
+		std::string fixedActorLightingNotice;
+#include "core/GkPerformanceOptions.inl"
+
 		bool (*fnBeforeInjection)(){nullptr};
 		bool InjectionAllowed() const { return !enforceInjectionPolicy || injectionPolicy.CanInject(); }
 		bool PrepareInjection();
@@ -288,6 +464,8 @@ namespace GakuMotion
 		performance::ClockConfiguration savedClockBeforeLease{};
 		bool savedLoopBeforeLease{true};
 		bool hasSavedLeaseState{false};
+		// Both Stage capture modes hold the reservation through encoder drain.
+		bool captureReserved{false};
 
 		// ---- 路径 ----
 		std::string localRoot;
@@ -370,6 +548,7 @@ namespace GakuMotion
 		void QueueSeek(float seconds) { QueueGui(PositionCommand(GuiAction::Seek, seconds)); }
 		void QueueSeekFrame(int64_t frame);
 		void QueueStepFrame(int delta) { QueueGui(PositionCommand(GuiAction::StepFrame, static_cast<float>(delta))); }
+		bool StepFrame(int delta);
 		void QueueReloadMotion() { QueueGui(PositionCommand(GuiAction::ReloadMotion)); }
 		void QueueScrubBegin(float seconds);
 		void QueueScrubUpdate(float seconds);
@@ -477,6 +656,28 @@ namespace GakuMotion
 		GakuStatus SetClockAutoMode(bool autoMode);
 		GakuStatus SetClockRunMode(uint32_t rawMode);
 		GakuStatus ConfigureClock(uint32_t clockSource, uint32_t fpsNumerator, uint32_t fpsDenominator);
+		bool CanStartCapture();
+		bool ReserveCapture(bool whole);
+		struct OfflineCaptureInfo
+		{
+			std::string audioPath;
+			double duration{}, playbackSpeed{}, audioOffset{}, audioSpeed{}, volume{};
+			// Timeline seconds of the first output sample and the exclusive cut.
+			double startSeconds{}, endSeconds{};
+			uint64_t preRollFrames{}, frames{};
+			uint32_t fps{};
+			bool muted{}, hasAudio{};
+			uint64_t TotalFrames() const { return preRollFrames + frames; }
+		};
+		bool ReserveOfflineCapture(uint32_t fps, OfflineCaptureInfo& out);
+		bool ReserveOfflineCapture(uint32_t fps, OfflineCaptureInfo& out, double startSeconds, double endSeconds);
+		// Absolute sample indices include the warm-up from timeline zero.
+		bool OfflineFrameReady(uint64_t index);
+		bool ConfirmOfflineFrame(uint64_t index);
+		bool StartCapturePlayback();
+		bool CaptureShouldStop();
+		void EndCapturePlayback();
+		void ReleaseCapture();
 		GakuStatus AcquireRecordingLease(const char* ownerName, uint32_t fpsNumerator, uint32_t fpsDenominator, uint64_t* outLeaseId);
 		GakuStatus ReleaseRecordingLease(uint64_t leaseId);
 		GakuStatus RecordingBegin(uint64_t leaseId, double startSeconds);
@@ -520,7 +721,7 @@ namespace GakuMotion
 		// 曲目目录若携带 aux_replay.json（官方实机录制的辅助骨逐帧局部四元数）则挂载为真值源。
 		// 文件不存在属正常情况，不报错、不刷日志噪音。
 		void TryLoadAuxGroundTruth(const std::string& motionDirectory);
-		bool SelectMotionByIndex(int index, bool autoPlay = false, bool forcePreview = false);
+		bool SelectMotionByIndex(int index, bool autoPlay = false, bool forcePreview = false, bool keepAutoHide = false);
 		// 上一曲 / 下一曲（delta = ±1）。若当前正在播放，则无缝续播新曲目。
 		// source 仅用于诊断日志（"hotkey" / "gui" / "config"），便于实机定位
 		// 「谁触发了切换」这类问题（参见 handoff：暂停后幽灵切换）。
@@ -547,6 +748,11 @@ namespace GakuMotion
 		// Called only from a fresh, pinned Unity-thread actor search in the owner scene.
 		// Missing actors are abandoned without touching possibly destroyed objects.
 		bool PublishSceneActors(const std::vector<SceneActorObservation>& observations);
+		bool PublishGameSceneActors(const std::vector<SceneActorObservation>& observations)
+		{
+			formation.newestFirst = true;
+			return PublishSceneActors(observations);
+		}
 		// Kept for offline/legacy callers; production publishes fresh typed snapshots.
 		void NoteActor(void* a);
 		unsigned KnownActorCount() const { return static_cast<unsigned>(sceneActorRegistry.Entries().size()); }
@@ -579,6 +785,27 @@ namespace GakuMotion
 
 		GuiContext BuildGuiContext();
 	private:
+		struct CaptureRun
+		{
+			bool whole{}, started{}, ended{};
+			uint64_t owner{}, session{}, generation{}, actorEpoch{};
+			int scene{}, seeks{};
+			std::string song;
+			PlaybackState initialState{};
+			double lastTime{};
+			std::chrono::steady_clock::time_point lastProgress{};
+			OfflineCaptureInfo offline;
+			performance::ClockConfiguration savedClock{};
+			performance::FixedStep savedFixedClock{};
+			bool offlineClock{}, discontinuity{}, actorFrameSeen{};
+			uint64_t frame{}, serial{}, physicalFrame{}, formationRevision{};
+			std::vector<std::pair<uint64_t, uint64_t>> actorSerials;
+		} captureRun_;
+		bool CaptureClockReadyLocked() const;
+		bool CaptureTrackReadyLocked();
+		bool SameCaptureTrackLocked() const;
+		bool SameOfflineSettingsLocked() const;
+		void RestoreOfflineClockLocked();
 		void NotifyMotionPlaying(bool playing) const;
 		void LogInfo(const std::string& message) const;
 		void LogWarn(const std::string& message) const;

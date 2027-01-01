@@ -18,13 +18,17 @@
 
 #define GKMOTION_CAPTURE_DIAGNOSTICS 1
 #define GKMOTION_SCRUB_TRACE 1
+#include "GkInjectionPolicy.hpp"
 #include "GkMotionData.hpp"
 #include "GkJsonLite.hpp"
 #include "GkBoneOverride.hpp"
 #include "GkActorGraphPolicy.hpp"
 #include "GkRuntimeConfig.hpp"
+#include "GkLiveActorPropPolicy.hpp"
 #include "GkIdolController.hpp"
+#include "GkLivePreEndLoop.hpp"
 #include "GkMotionPlayer.hpp"
+#include "GkPhotographyEnsembleProbe.hpp"
 #include "GkHotkey.hpp"
 #include "GkFaceRuntime.hpp"
 #include "GakuMotion.hpp"
@@ -106,6 +110,43 @@ static void WriteTextFile(const std::filesystem::path& path, const std::string& 
 // =============================================================================
 // 1. JSON 解析器
 // =============================================================================
+#include "GkDofRenderGate.hpp"
+#include "GkLiveWindLeasePolicy.hpp"
+static void TestEffects()
+{
+    BeginTest("performance_settings");
+    auto c = std::make_unique<GakuMotion::Core>();
+    Check(c->ValidEffect("aux",4) && !c->ValidEffect("aux",5) && !c->ValidEffect("aux",0.5),"aux modes");
+    Check(!c->ValidEffect("axis",91) && !c->ValidEffect("share",1.01),"bounded arm controls");
+    c->SetPerformanceOption("lockAxis",1);
+    Check(!c->ValidEffect("axis",15),"axis lock");
+    c->SetPerformanceOption("lockAxis",0);
+    c->SetPerformanceOption("initialize",1);
+    Check(c->effects.initialize && c->ValidEffect("axis",-90),"rebind and unlock");
+    Check(!c->ValidEffect("keyColor",-1) && !c->ValidEffect("keyColor",1.2), "invalid colors");
+    Check(!c->ValidEffect("weight",1.01) && !c->ValidEffect("rimX",181), "bounded light");
+    Check(!c->ValidEffect("unknown",1) && !c->ValidEffect("audioSeek",0), "invalid commands");
+    Check(!c->effects.photoDof && !c->effects.liveDof, "disable depth of field by default in both scenes");
+    c->SetPerformanceOption("dof",1);
+    Check(c->effects.photoDof && !c->effects.liveDof, "restore photo depth of field independently");
+    c->SetPerformanceOption("dof",0);
+    c->performancePanel.live=true;
+    c->SetPerformanceOption("dof",1);
+    Check(!c->effects.photoDof && c->effects.liveDof, "restore live depth of field independently");
+    c->SetPerformanceOption("dof",0);
+    Check(!c->effects.photoDof && !c->effects.liveDof, "disable live depth of field again");
+    c->effects.sources=1; c->effects.audioDuration=3;
+    Check(c->ValidEffect("audioSeek",2) && !c->ValidEffect("audioSeek",3), "seek duration");
+    GakuMotion::live_wind::Lease w;
+    Check(w.Begin(1,2,3,{4,5}) && w.OwnerLost(2,2,false), "wind owner");
+    w.Observe({6,0});
+    auto v=w.RestoreValues({0,7});
+    Check(v.power==6 && v.fluctuation==7, "preserve native wind writes");
+    int calls=0;
+    auto draw=[&](){ ++calls; return true; };
+    Check(!GakuMotion::InvokeDofRender(true,draw) && GakuMotion::InvokeDofRender(false,draw) && calls==1,"render gate");
+}
+
 static void TestJsonLite()
 {
 	BeginTest("jsonlite");
@@ -786,14 +827,33 @@ static void TestPlayerSeekSync()
 	Check(std::fabs(g_lastResumeArg - tPaused) < 1e-3f, "续播位置等于暂停时刻");
 	Check(g_playCalls == 1, "Resume 未重新触发「从头播放」");
 
-	// D. 非循环播到末尾后自动停止
+	// D. 自然结束保留末帧，重播起点与手动定位相互独立。
 	player.loop = false;
 	player.Seek(19.95f);
 	for (int i = 0; i < 20 && player.state == PlaybackState::Playing; ++i)
 	{
 		player.Tick(1.0f / 30.0f, actor, nullptr, nullptr);
 	}
-	Check(player.state == PlaybackState::Stopped, "非循环模式播放到结尾后自动停止");
+	Check(player.state == PlaybackState::Paused && player.currentTime == 20.f && player.endHeld && player.finished &&
+		!player.audioStarted && g_audioPos < 0, "非循环播完关闭音频，保留末帧和待处理的播放列表通知");
+	const auto serial = player.evaluatedFrameSerial;
+	player.Tick(1.f, actor, nullptr, nullptr);
+	Check(player.currentTime == 20.f && player.evaluatedFrameSerial > serial, "暂停保持期间继续写末帧");
+	player.fnCanOpenAudio = [](void*) { return false; };
+	player.Resume();
+	Check(player.currentTime == 20.f && player.endHeld && player.state == PlaybackState::Paused && g_playCalls == 1,
+		"音频文件变化导致重播被拒时保留末帧");
+	player.fnCanOpenAudio = nullptr;
+	player.Resume();
+	Check(player.state == PlaybackState::Playing && player.currentTime == 0.f && !player.endHeld &&
+		!player.finished && g_playCalls == 2 && g_resumeCalls == 1, "自然结束后重播从零打开音频");
+	player.Seek(20.f);
+	player.AdvancePerformance(.5f);
+	player.Seek(7.f);
+	player.Resume();
+	Check(player.currentTime == 7.f && !player.endHeld && !player.finished && g_lastSeekArg == 7.f,
+		"末帧手动定位后从选定时间继续");
+	player.Stop();
 	Check(player.clip.total_frames == 600, "Stop 后保留已载入的 clip 数据（不被抹零）");
 
 	// E. 活跃 Actor 实例变更生命周期安全保护
@@ -2670,9 +2730,14 @@ static void TestPlaylistLifecycle(const std::string& repoRoot)
 	const int last = index;
 	Check(core.playlist.Next(core.motions, index) != last, "shuffle does not repeat at round boundary");
 	core.player.fnPlayAudio = FakePlayAudio;
-	core.SelectMotionByIndex(0, true);
+	core.hideUnboundPhotographyActors = true;
+	Check(!core.SelectMotionByIndex(-1) && core.hideUnboundPhotographyActors, "invalid selection preserves visibility policy");
+	Check(core.SelectMotionByIndex(0, false, true) && !core.hideUnboundPhotographyActors, "preview releases unbound actors");
+	core.hideUnboundPhotographyActors = true;
+	Check(core.SelectMotionByIndex(0, true, false, true) && core.hideUnboundPhotographyActors, "playlist preserves explicit masking");
 	core.player.Pause();
 	core.SelectMotionByIndex(1, false);
+	Check(!core.hideUnboundPhotographyActors, "paused switch releases unbound actors");
 	g_playCalls = 0;
 	Check(core.player.state == PlaybackState::Paused, "switching songs while paused preserves pause state");
 	core.player.Resume();
@@ -2685,8 +2750,18 @@ static void TestPlaylistLifecycle(const std::string& repoRoot)
 	      "reaching end automatically starts next playlist song");
 	core.playlist.mode = PlaylistMode::Once;
 	core.OnLateUpdate(reinterpret_cast<void*>(0x1000), nullptr, nullptr, 1000);
-	Check(core.player.state == PlaybackState::Stopped, "play-once ends without changing song");
+	Check(core.currentMotionIndex == 1 && core.player.state == PlaybackState::Paused && core.player.endHeld &&
+		core.player.currentTime == core.player.TimelineDuration() && !core.player.finished,
+		"play-once consumes the playlist edge without releasing the final pose");
+	core.OnLateUpdate(reinterpret_cast<void*>(0x1000), nullptr, nullptr, 1000);
+	Check(core.currentMotionIndex == 1 && core.player.endHeld && !core.player.finished &&
+		core.player.currentTime == core.player.TimelineDuration(), "late ticks do not advance a held song");
+	Check(core.ReloadCurrentMotion() && core.player.state == PlaybackState::Paused && core.player.endHeld &&
+		core.player.currentTime == core.player.TimelineDuration(), "reload keeps the held endpoint");
+	core.player.Resume();
+	Check(core.player.currentTime == 0 && core.player.state == PlaybackState::Playing, "replay after reload starts at zero");
 	core.player.Stop();
+	Check(!core.player.endHeld && core.player.state == PlaybackState::Stopped, "explicit stop clears the hold");
 	restarted.player.Stop();
 	fs::remove_all(root);
 }
@@ -2945,6 +3020,7 @@ static void TestInjectionRuntimeBoundary()
 }
 
 #include "test_playback_timing.hpp"
+#include "test_offline_capture.hpp"
 #include "test_track_timing.hpp"
 #include "test_actorless_library.hpp"
 #include "test_control_api.hpp"
@@ -3118,6 +3194,107 @@ static void TestGroupSongLibrary()
 		      Near(scan2.motions[gi].positions[1].yawDegrees, 60.0f) &&
 		      scan2.motions[gi].positions[1].sourceVmdSha256 == "bbb",
 		      "placement update persists cleanly without altering source_vmd_sha256");
+	}
+
+	// Reassign only the secondary actor while the master timeline stays paused.
+	if (grpIdx>=0 && soloIdx>=0)
+	{
+		auto instance=std::make_unique<Core>();
+		auto& c=*instance;
+		int a{}, b{};
+		c.PublishSceneActors({{&a,1,"hski","A"},{&b,2,"ttmr","B"}});
+		c.motions=scan.motions;
+		c.currentMotionIndex=grpIdx;
+		c.loadedMotionKey="group_song";
+		c.player.controller.SetTargetActor(&a);
+		c.player.currentTime=0.1f;
+		c.player.state=PlaybackState::Paused;
+		const auto token=c.sceneActorRegistry.Find(&b)->token;
+		c.RebuildFormationForTrack(&c.motions[grpIdx]);
+		Check(c.formationTracks.size()==1 && c.PlayerForActor(&a) && !c.PlayerForActor(&b),
+			"only slot one is bound by default even for group tracks");
+		auto cameraFrame = [&](void* actor, bool first, uint64_t frame) {
+            c.OnLateUpdate(actor,nullptr,nullptr,0.f,first,0.f,frame);
+            return c.formationCameraTicked;
+        };
+        Check(cameraFrame(&a,true,41),"solo camera does not wait for an unbound second actor");
+        c.SetPerformanceOption("armSlot",1);
+        c.SetPerformanceOption("axis",25);
+        Check(c.config.forearmSlots.size()==2 && c.config.forearmSlots[0].degrees==0 &&
+            c.config.forearmSlots[1].degrees==25,"forearm calibration scoped to slot");
+        c.SetPerformanceOption("armReset",1);
+        Check(c.config.forearmSlots[1].degrees==45,"legacy forearm reset");
+        Check(!c.SetSlotSource(1,0), "cannot reuse primary for secondary");
+		const auto& positions = c.motions[grpIdx].positions;
+		Check(c.SetSlotOffset(0,{2,1,3},positions[0].yawDegrees + 90) &&
+			c.ApplySecondaryTrack(1,"",false) && c.HasMotionBinding(token) &&
+			c.PlayerForActor(&b)->currentMotionSlot==2 &&
+			Near(c.formation.slots[1].offset.x,2 + positions[1].z - positions[0].z) &&
+			Near(c.formation.slots[1].offset.z,3 - positions[1].x + positions[0].x),
+			"one click binds the embedded second track and rotates around the master");
+		Check(c.SetSlotOffset(1,{4,0,0},0) && c.ApplySecondaryTrack(1,"",false) &&
+			Near(c.formation.slots[1].offset.x,4), "selection preserves manual placement");
+		Check(c.ApplySecondaryTrack(1,"",true) && Near(c.formation.slots[1].offset.x,2 + positions[1].z - positions[0].z),
+			"explicit alignment restores the original formation");
+		Check(c.formation.active && c.BindPanelTrack(token,{"solo_song",0.25f,false}),
+			"panel attaches a different library motion");
+		Check(!cameraFrame(&a,true,42) && cameraFrame(&b,false,42),
+            "camera waits for both explicitly bound actors");
+        auto* secondary=c.PlayerForActor(&b);
+		Check(secondary && secondary->currentMotionDir==scan.motions[soloIdx].dir &&
+			Near(secondary->timing.motion.offsetSeconds,0.25f) &&
+			Near(secondary->timing.facial.offsetSeconds,0.25f), "per-actor body and facial delay");
+		Check(!c.BindPanelTrack(token,{"missing",0,false}) && c.PlayerForActor(&b)==secondary,
+			"unknown motion does not replace the current track");
+		const auto primary=c.sceneActorRegistry.Find(&a)->token;
+		Check(!c.BindPanelTrack(primary,{"solo_song",0,false}),"a solo motion cannot be repeated across actors");
+		Check(c.BindPanelTrack(primary,{}), "restore master slot");
+		Check(!c.BindPanelTrack(primary,{"",0,true}), "cannot release the clock owner");
+		Check(c.BindPanelTrack(token,{"",0,true}) && !c.PlayerForActor(&b), "detach secondary actor");
+		Check(cameraFrame(&a,true,43),"camera resumes immediately after secondary detach");
+        Check(c.SetSlotOffset(1,{7,0,0},0) && c.ApplySecondaryTrack(1,"solo_song",false,true) &&
+            Near(c.formation.slots[1].offset.x,2 + positions[1].z - positions[0].z) &&
+            !c.trackChoices.at(token).placement.token,
+            "auto-assigned standalone clip takes the song position before VMD fallback");
+        Check(c.BindPanelTrack(token,{"",0,true}), "release auto assignment");
+        c.handoffOrigins[token].actor = &b;
+        Check(c.SetSlotOffset(1,{7,0,0},0) && c.ApplySecondaryTrack(1,"solo_song",false,true) &&
+            Near(c.formation.slots[1].offset.x,7) && !c.trackChoices.at(token).placement.token,
+            "automatic secondary binding keeps the inherited stage position");
+        Check(c.BindPanelTrack(token,{"",0,true}), "release inherited assignment");
+        c.handoffOrigins.clear();
+        const auto savedPositions = positions;
+        c.motions[grpIdx].positions.resize(1);
+        Check(c.SetSlotOffset(1,{7,0,0},0) && c.ApplySecondaryTrack(1,"solo_song",false,true) &&
+            Near(c.formation.slots[1].offset.x,7) && c.trackChoices.at(token).placement.token==token,
+            "missing formation point preserves placement until original VMD is available");
+        Check(c.SetSlotOffset(1,{8,0,0},0) && !c.trackChoices.at(token).placement.token,
+            "manual move cancels deferred alignment");
+        c.motions[grpIdx].positions=savedPositions;
+        Check(c.BindPanelTrack(token,{"",0,true}), "release deferred assignment");
+        Check(c.BindPanelTrack(token,{"",-0.1f,false}) && c.PlayerForActor(&b) &&
+			Near(c.player.currentTime,0.1f) && c.player.state==PlaybackState::Paused,
+			"rejoin without changing master transport");
+		Check(c.PlayerForActor(&b)->currentMotionSlot==2,"manual group binding loads position two");
+		c.loadedMotionKey="solo_song";
+		c.currentMotionIndex=soloIdx;
+		c.RebuildFormationForTrack(&c.motions[soloIdx]);
+		Check(!c.PlayerForActor(&b) && !c.BindPanelTrack(token,{}) && !c.PlayerForActor(&b),
+			"switching to solo clears secondary and never duplicates master");
+		c.CheckTrackSession();
+		Check(c.trackChoices.empty(), "song change clears panel assignments");
+		Check(c.BindPanelTrack(primary,{"group_song",0.25f,false}) &&
+			c.loadedMotionKey=="group_song" && c.currentMotionIndex==grpIdx &&
+			c.player.currentMotionDir==c.motions[grpIdx].dir && c.PlayerForActor(&a) &&
+			Near(c.PlayerForActor(&a)->timing.motion.offsetSeconds,0.25f) &&
+			c.player.state==PlaybackState::Paused && !c.PlayerForActor(&b),
+			"primary binding switches master playback without auto-binding secondary");
+		c.StopPerformance();
+		Check(!c.BindEditorTrack(token,{"missing",0,false}) && c.player.state==PlaybackState::Stopped,
+			"invalid choice does not resume after unload");
+		Check(c.BindEditorTrack(token,{"solo_song",0,false}) && c.player.state==PlaybackState::Preview &&
+			c.PlayerForActor(&b) && c.PlayerForActor(&b)->state==PlaybackState::Preview,
+			"explicit editor binding after stop restores silent preview");
 	}
 
 	// Concurrent UpdateTrackInfoJsonPositionPlacement stress (4 threads x 25 iterations = 100 updates)
@@ -3464,6 +3641,7 @@ int main(int argc, char** argv)
   }
  }
  TestJsonLite();
+ TestEffects();
  TestConfigTemplate();
  TestCommandSeq();
  TestBoneOverride();
@@ -3495,6 +3673,7 @@ int main(int argc, char** argv)
  TestPlayerSeekSync();
  TestPlaybackSpeedAndClock();
  TestPlaybackTiming();
+ TestOfflineCapture();
  TestTrackTimingMetadata();
  TestActorlessLibraryCommands(repoRoot);
  TestPlaylistLifecycle(repoRoot);
@@ -3522,6 +3701,11 @@ int main(int argc, char** argv)
     Check(!StopBeforeDestroy([&]{return state;},[]{return false;},[&]{return destroyed=true;}) && !destroyed,"never destroy a running graph");
     Check(StopBeforeDestroy([&]{return state;},[&]{state=0;return true;},[&]{return destroyed=true;}),"stop then destroy");
     int mode=3; unsigned char running=0;
+    Check(AcceptSourceClock(1,0,true) && !AcceptSourceClock(1,0,false),"stopped GameTime accepts published actors only");
+    Check(AcceptSourceClock(1,1,false) && AcceptSourceClock(3,0,false),"existing playing and manual graphs");
+    Check(!AcceptSourceClock(2,0,true) && !AcceptSourceClock(3,1,true) && !AcceptSourceClock(1,-1,true),"reject unknown state");
+    Check(StillPaused(1,0,true) && !StillPaused(1,1,true) && !StillPaused(3,0,true),"yield to original graph resume or mode change");
+    Check(StillPaused(3,0,false) && !StillPaused(1,0,false),"suspended original must be manual");
     Check(RestoreRunningGraph([&](int& m,unsigned char& p){m=mode;p=running;return true;},[&]{mode=1;return true;},[&]{running=1;return true;}),"restore borrowed clock");
  }
  TestBurstBridgeMultiClient();
@@ -3530,11 +3714,54 @@ int main(int argc, char** argv)
  EnsemblePhysicsRuntimeFixture::TestPausedSixActorPreReleaseAndDepartedCleanup();
 #endif
  TestEnsemblePlacement();
+ {
+ BeginTest("Live roster is admission scoped");
+ using namespace GakuMotion::photography_ensemble_probe;
+ Check(AdmittedLiveRoster(true,true,true,1,2),"active owner");
+ Check(!AdmittedLiveRoster(false,true,true,1,2),"no takeover");
+ Check(!AdmittedLiveRoster(true,true,false,1,2),"other presenter");
+ Check(!AdmittedLiveRoster(true,true,true,0,2),"lost scene");
+ }
  TestPhotographyEnsembleProbe();
+ {
+ BeginTest("live takeover permission");
+ using namespace GakuMotion::injection;
+ OwnerSnapshot owner{true,1,2,true,OwnerRole::Live,false};
+ Check(PreviewContext("Live","Live",owner)==Context::Unknown,"no implicit access");
+ Check(LiveTakeoverContext(owner,1,2,true,true,true,true)==Context::Live,"confirmed session");
+ Check(LiveTakeoverContext(owner,1,3,true,true,true,true)==Context::Unknown,"scene replaced");
+ Check(LiveTakeoverContext(owner,1,2,true,true,false,true)==Context::Unknown,"running");
+ }
  TestClipGroundAnchor();
  TestSourceMatchedRootY();
  TestAutomaticSoleContacts();
+ {
+ BeginTest("Live pre-end repeat");
+ {
+    using GakuMotion::live_pre_end::StepTarget;
+    Check(Near(StepTarget(1.25f,2.f,60),1.25f+1.f/60.f), "60 fps preserves fractional position");
+    Check(Near(StepTarget(1.f,2.f,-30),1.f-1.f/30.f), "back one frame on 30 Hz grid");
+    Check(StepTarget(0.f,2.f,-60)==0 && StepTarget(2.f,2.f,60)<2.f, "clamp native endpoints");
+    Check(StepTarget(1.f,2.f,0)<0 && StepTarget(1.f,2.f,120)<0, "reject unknown time base");
+ }
+ using namespace GakuMotion::live_pre_end;
+ Loop loop;
+ Sample s{1,2,true,true,false,true,9.5f,10,1,1};
+ Check(loop.Step(s)==Action::None,"blocked");
+ s.blocked=false;
+ Check(loop.Step(s)==Action::SeekStart,"seek");
+ Check(loop.Step(s)==Action::None,"do not resend");
+ s.time=0;
+ Check(loop.Step(s)==Action::Confirmed,"readback");
+ }
  TestExperimentalSoleIkTarget();
+ {
+ BeginTest("Attached prop visibility");
+ using namespace GakuMotion::live_actor_props;
+ Check(IsSupportedPair("Root_Microphone","Prop_Microphone(Clone)"),"matched prop");
+ Check(!IsSupportedPair("Root_Hair","Prop_Hair"),"protected mesh");
+ Check(!IsSupportedPair("Root_A","Prop_B"),"unrelated");
+ }
  TestClipSwitchKeepsActorRest();
  {
  BeginTest("Wrist twist transfer");
@@ -3551,6 +3778,30 @@ int main(int argc, char** argv)
  TestSceneIsolation();
  {
  BeginTest("Linked folders");
+ {
+    auto instance=std::make_unique<GakuMotion::Core>();
+    auto& c=*instance;
+    const auto tmp=std::filesystem::temp_directory_path()/("gm_folder_verify_"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(tmp/"external");
+    std::filesystem::create_directories(tmp/"managed");
+    c.configRoot=GakuMotion::MotionPathToUtf8(tmp);
+    c.config.path=c.configRoot+"/control.json";
+    c.motionsRoot=c.configRoot+"/managed";
+    const auto path=GakuMotion::MotionPathToUtf8(tmp/"external");
+    std::ofstream(tmp/"folder_library.json")<<"{\"folders\":[\""<<GakuMotion::jsonlite::EscapeString(path)<<"\"]}";
+    c.config.ReadFolderList();
+    Check(c.config.motionFolders.size()==1,"legacy folders loaded once");
+    std::string why;
+    Check(!c.ChangeMotionFolder(path,true,why),"reject duplicate");
+    Check(c.ChangeMotionFolder(path,false,why),"unlink existing root");
+    c.WaitForLibraryRefresh();
+    c.config.ReadFolderList();
+    Check(c.config.motionFolders.empty() && std::filesystem::exists(tmp/"external"),"unlink persists without deletion");
+    Check(c.ChangeMotionFolder(path,true,why),"link existing directory");
+    c.WaitForLibraryRefresh();
+    c.config.motionFolders.clear(); c.config.ReadFolderList();
+    Check(c.config.motionFolders.size()==1,"folder selection persisted");
+ }
  using namespace GakuMotion;
  Check(FolderCacheKey("a")!=FolderCacheKey("b"),"distinct paths");
  Check(ScanFolderMotions({}).files.empty(),"disabled by default");

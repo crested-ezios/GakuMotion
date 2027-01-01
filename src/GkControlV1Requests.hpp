@@ -66,6 +66,9 @@ namespace GakuMotion::control::v1
 
         switch (command->kind)
         {
+        case CommandKind::FormationAssignTrack:
+            if (command->formation.slotIndex <= 0) return Error::InvalidArgument;
+            [[fallthrough]];
         case CommandKind::Load:
             if (!command->load.motionKey[0] || !detail::IsNullTerminated(command->load.motionKey, sizeof(command->load.motionKey)))
                 return Error::InvalidArgument;

@@ -1,8 +1,11 @@
+#include "GkVisualHandoff.hpp"
 // Exercise the production resource-name detour at its IL2CPP/host boundary.
 // A redirected string is not evidence that a scene finished loading.
 #include "GakuPlugin.h"
 #include "GkExactMethod.hpp"
 #include "GkStageLoadPolicy.hpp"
+#include "GkLiveAspectLifecycle.hpp"
+#include "GkLiveAspectProjection.hpp"
 #include "GkBgmSuppression.hpp"
 #include <array>
 #include <atomic>
@@ -270,6 +273,12 @@ namespace StageRuntimeHarness
             Check(GakuMotion::stage_load::receipt.target.empty(), "denied request cannot create a stage receipt");
         }
         Reset();
+        GakuMotion::VisualHandoff::Request(1);
+        void* forwarded = seam::GetEnvAssetId(background, 7, &methodToken);
+        Check(NativePreserved(background, 7, &methodToken, forwarded) && refreshCalls == 0,
+            "Actors request suppresses Motion replacement immediately");
+        GakuMotion::VisualHandoff::Request(0);
+        Reset();
         StageInterop::externalBackgroundOwned = true;
         void* result = seam::GetEnvAssetId(background, 7, &methodToken);
         Check(NativePreserved(background, 7, &methodToken, result) && refreshCalls == 0 &&
@@ -427,6 +436,128 @@ namespace StageRuntimeHarness
 int main()
 {
     using namespace StageRuntimeHarness;
+    {
+        using namespace GakuMotion::injection;
+        using namespace GakuMotion::stage_load;
+        OwnerSnapshot owner{true, 7, -62858, true, OwnerRole::Photography};
+        GakuMotion::live_takeover::AspectLifecycle aspect;
+        using namespace GakuMotion::live_aspect;
+        for (float zoom : {0.8f,1.5f,3.f}) {
+            Projection lens{};
+            lens[0]=zoom; lens[5]=2.35f*zoom; lens[9]=.2f;
+            Check(ExpandLiveCameraProjection(lens,2.35f,2.35f,16.f/9),"native lens expands");
+            Check(std::abs(lens[0]-zoom)<.001f && std::abs(lens[5]-zoom*16/9)<.001f &&
+                lens[9]<.16f,"preserve width and expand vertical lens shift");
+            Check(!ExpandLiveCameraProjection(lens,1.f,2.35f,16.f/9),"ignore unrelated camera");
+        }
+        {
+            constexpr float output=16.f/9.f;
+            const LensSample prior{31.2853f,{56.4015f,24.f}};
+            const float native=prior.Aspect();
+            Projection before{};
+            before[0]=1.10938f; before[5]=2.60711f;
+            Check(prior.MatchesNative(before,2.35f),"recognize the wide physical lens before switching");
+            Check(!LensSample{75.f,prior.sensor}.MatchesNative(before,2.35f),"reject stale lens calibration");
+            // Replay the same camera while its sensor narrows and Unity temporarily
+            // reports 40 degrees. Include both sides of that FOV and a long lens.
+            for (float focal : {31.2853f,36.501f,75.f,180.f,31.2853f}) {
+                const float expected=2.f*focal/prior.sensor[0];
+                for (float vertical : {focal/12.f,2.74748f}) {
+                    Projection lens{};
+                    lens[0]=vertical/output; lens[5]=vertical;
+                    lens[8]=.07f; lens[9]=.2f; lens[12]=-.09f; lens[13]=.1f; lens[11]=-1.f;
+                    const LensSample switched{focal,{42.6667f,24.f}};
+                    Check(ExpandLiveCameraProjection(lens,output,native,output,switched),"switched sensor expands per frame");
+                    Check(std::abs(lens[0]-expected)<.0001f && std::abs(lens[5]-expected*output)<.0001f,
+                        "preserve both horizontal edges while focal length changes");
+                    Check(lens[8]==.07f && lens[12]==-.09f && lens[11]==-1.f &&
+                        std::abs(lens[9]/output-.2f/native)<.00001f && std::abs(lens[13]/output-.1f/native)<.00001f,
+                        "keep off-center subject at the same pixel position");
+                }
+            }
+            Projection explicitWide=before;
+            Check(ExpandLiveCameraProjection(explicitWide,output,native,output,{75.f,prior.sensor}) &&
+                explicitWide[0]==before[0],"retain an explicit native matrix on a 16:9 camera");
+            for (auto lens : {LensSample{}, LensSample{75.f,{36.f,24.f}}, LensSample{75.f,{42.f,0.f}}}) {
+                Projection fallback{};
+                fallback[0]=3.f/output; fallback[5]=3.f;
+                Check(ExpandLiveCameraProjection(fallback,output,native,output,lens) &&
+                    std::abs(fallback[0]-3.f/native)<.0001f,"fallback uses current projection only");
+            }
+            Projection portrait{};
+            portrait[0]=16.f; portrait[5]=9.f;
+            Check(!ExpandLiveCameraProjection(portrait,output,native,output,prior) && portrait[0]==16.f,
+                "do not modify portrait or other unsupported projections");
+        }
+        aspect.camera=7;
+        Check(aspect.Allows(true,false,false,false),"in-Live preview can restore");
+        Check(!aspect.Allows(true,false,false,true) && aspect.camera==7,"exit confirmation suspends");
+        Check(aspect.Allows(true,false,false,false),"cancel exit resumes control");
+        Check(!aspect.Allows(false,false,false,false),"unknown lifecycle cannot write");
+        Check(!aspect.Allows(true,true,false,false) && !aspect.camera,"16:9 Home releases same camera");
+        Check(!aspect.Allows(true,false,false,false),"late native reset cannot reclaim camera");
+        aspect={};
+        Check(aspect.Allows(true,false,false,false),"new Live session");
+        Check(!aspect.Allows(true,false,true,false) && aspect.exited,"confirmed skip ends preview");
+        Receipt local;
+        constexpr auto room = "env_3d_photo_fixture-00-00-noon";
+        Check(local.Context(room,"Photography",owner)==Context::Unknown,"unobserved photo room");
+        local.RecordNative(owner,room);
+        Check(local.Context(room,"Photography",owner)==Context::Photography,"native photo key");
+        Check(local.Context(room,"OutGame",owner)==Context::Unknown,"prepare screen denied");
+        Check(local.Context("env_3d_photo_other","Photography",owner)==Context::Unknown,"different room");
+        auto next = owner;
+        ++next.presenterIdentity;
+        Check(local.Context(room,"Photography",next)==Context::Unknown,"no reuse on next owner");
+        local.Observe(next);
+        Check(local.Context(room,"Photography",owner)==Context::Unknown,"old receipt cleared");
+        local.RecordNative(owner,"env_3d_live_fixture");
+        Check(local.Context("env_3d_live_fixture","Photography",owner)==Context::Unknown,"no implicit Live");
+        local.RecordNative(owner,"env_3d_adv_fixture");
+        Check(local.Context("env_3d_adv_fixture","Photography",owner)==Context::Photography,"native adv room");
+        local.Clear();
+        GakuStageStatusSnapshot status{};
+        status.apiVersion=1; status.enabled=true; status.sourceKind=1;
+        bool owns=true, available=true;
+        int reads=0;
+        auto sample=[&](std::string_view name) {
+            return ResolvePreview(local,owner,"Photography",name,[&](auto& out){
+                ++reads; out=status; return owns && available;
+            });
+        };
+        for (const char* key : {"env_3d_live_all008-00-noon","env_3d_live_unit002-00-night","env_3d_prod_future"})
+        {
+            strcpy_s(status.activeStageId,key);
+            status.mountStatus=2;
+            Check(sample(key)==Context::Photography, "fresh matching Stage load");
+            status.mountStatus=1;
+            Check(sample(key)==Context::Photography && sample(key)==Context::Photography, "cached owner and same-frame read");
+            Check(sample(std::string(key)+"x")==Context::Unknown && sample("env_3d")==Context::Unknown, "no partial matches");
+            owns=false;
+            Check(sample(key)==Context::Unknown, "lease loss invalidates cached owner admission");
+            owns=true; available=false;
+            Check(sample(key)==Context::Unknown, "status failure fails closed");
+            available=true;
+            for (int state : {0,-1,3}) {
+                status.mountStatus=state;
+                Check(sample(key)==Context::Unknown, "unmount or invalid mount state");
+            }
+            Check(sample("Photography")==Context::Photography && local.target.empty(), "native return without forged receipt");
+        }
+        status.mountStatus=1;
+        auto denied=[&]{return sample(status.activeStageId)==Context::Unknown;};
+        owner.role=OwnerRole::Live; Check(denied(),"no Live bypass");
+        owner.role=OwnerRole::Photography; owner.sceneLoaded=false; Check(denied(),"departed presenter");
+        owner.sceneLoaded=true; status.enabled=false; Check(denied(),"disabled stage");
+        status.enabled=true; status.sourceKind=2; Check(denied(),"additive bundle");
+        status.sourceKind=1; status.apiVersion=2; Check(denied(),"unknown ABI");
+        status.apiVersion=1;
+        Check(!MatchesVenue(owner,"Live",status.activeStageId,true,status),"other presenter");
+        Check(!MatchesVenue(owner,"Photography",status.activeStageId,false,status),"Stage not owner");
+        const int before=reads;
+        Check(local.Record(owner,"env_3d_live_all001-00-noon") &&
+            sample(local.target)==Context::Photography && reads==before,"existing Motion replacement still works");
+    }
     TestDetour(); TestInstall(); TestShutdown(); TestSoundEffectSwitch();
     std::printf("Stage-load runtime detour: %d passed, %d failed\n", passed, failed);
     return failed ? 1 : 0;
